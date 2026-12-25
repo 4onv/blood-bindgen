@@ -168,14 +168,11 @@ A struct or union without a name is named after where it is: the type of `in` in
 an anonymous `struct { int d; };` join the parent, as in C, if it is of the same kind and no field moves. Otherwise they are in `anon0`.
 C comments become `///` docs.
 
-A C declaration does not say what a pointer means, so in doubt it stays C's pointer, `Ptr<T>` or `MutPtr<T>`. A struct
-is lent unless C returns it, three or more structs start with it, it is `const` and mostly function pointers, or it
-holds pointers and some function can write to it. A pointer next to an integer named like a count, or with a plural
-name, is a slice; a mutable `void *` needs that count after it, or before it and not after another pointer, in a
-function that does not return a pointer. One struct stays C's pointer next to a count behind a pointer, or when the
-result may point into it. `T **` is one output pointer unless it is `const`, unnamed, plural, or next to a count: of
-elements, not bytes and not taken by a `void *` or number pointer before it, or behind a pointer. In a function that
-frees, mutable pointers to anything but a struct are C's.
+C does not say what a pointer means. It stays C's, `Ptr<T>` or `MutPtr<T>`, if C may keep it: the function frees, is a
+`set`, returns an object, takes a callback or a `T **`, or writes a struct with pointers (text: only if it frees, or has
+a callback too). So does a struct that C returns, that starts a longer one (like `sockaddr`), lists functions, holds
+pointers C writes, or is a `key`. The rest is lent: numbers as a slice, a struct as one (a slice if plural or counted),
+`T **` as one output (not if a count is next to it and `T` is no struct). A mutable `void *` needs a count next to it.
 
 A wrong guess about lending is one flag away. `--pointer FUNCTION.PARAM` passes C's pointer and `--array FUNCTION.PARAM`
 lends a slice (not of pointers). Both take globs, can be repeated, are repeated by `verify`, and fail if they match
@@ -198,6 +195,8 @@ For a `const` parameter, `opt.map { move p => std.ffi.Ptr.as_const(p) }` turns a
 
 - `verify` proves that both sides agree on layouts and calls. It cannot know who frees a pointer, how long C keeps
   one, or if a rule above guessed wrong. Read the documentation of the C library.
+- Some headers do not show what C does: `LZ4_loadDict` and `ZSTD_CCtx_refPrefix` keep the buffer for a later call,
+  `png_read_image` takes many rows through a `T **`, and `strcpy` returns a pointer into your buffer. Use `--pointer`.
 - Blood frees a buffer or a string after its last use. If C keeps the address of one, as `sqlite3_bind_text` with
   `SQLITE_STATIC` does, use C memory or `defer` a use of it.
 - `std.ffi.MutPtr.from_raw<T>(a.raw())` turns an `Address` back into a pointer: it needs `std.Unsafe`, and `ffi: Ffi {}`

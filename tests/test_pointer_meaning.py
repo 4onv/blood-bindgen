@@ -7,40 +7,67 @@ from system import native
 from test_cli import cli, generated, needs_blood
 
 
-@pytest.mark.parametrize(
-    "c, blood",
-    [
-        ("int f(struct s *fds, unsigned long nfds);", "@ptr mut fds: [s], nfds: std.ffi.CULong"),
-        ("int f(int fd, const struct s *iov, int iovcnt);", "fd: i32, @ptr iov: Option<[s]>, iovcnt: i32"),
-        ("int f(void *d, struct s *points, int npoints);", "@ptr mut points: [s], npoints: i32"),
-        ("int f(void *d, struct s *, int);", "@ptr mut arg1_: [s], arg2_: i32"),
-        ("int f(struct s *, int);", "@ptr mut arg0_: [s], arg1_: i32"),
-        ("int f(struct s *spin, int numeric);", "mut spin: Option<s>, numeric: i32"),
-        ("void thing_free(char *s);", "s: Option<std.ffi.MutPtr<i8>>"),
-        ("void f_free_sized(void *p, unsigned long size);", "p: Option<std.ffi.MutPtr<()>>, size: std.ffi.CULong"),
-        ("int f(char **keys, char **values);", "keys: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>, values: Option<"),
-        ("int f(char **strv);", "strv: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>"),
-        ("int f(char **, int);", "arg0_: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>, arg1_: i32"),
-        ("long f(const char *s, char **, int);", "arg1_: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>"),
-        ("int f(void **configs, int size);", "configs: Option<std.ffi.MutPtr<std.ffi.MutPtr<()>>>, size: i32"),
-        ("int f(char **contents, unsigned long *length);", "contents: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>"),
-        ("#include <stdio.h>\nint f(FILE *stream);", "stream: Option<std.ffi.MutPtr<__FILE>>"),
-        ("const struct s **all(void); int f(const struct s *a);", "a: Option<std.ffi.Ptr<s>>"),
-        # The head of a longer struct, and a struct that the result may point into: C needs the original.
-        (
-            "struct h { int n; }; struct a { struct h h; }; struct b { struct h h; }; struct c { struct h h; }; "
-            "int f(const struct h *p);",
-            "Option<std.ffi.Ptr<h>>",
-        ),
-        ("char *f(const struct s *R);", "R: Option<std.ffi.Ptr<s>>"),
-        (
-            "typedef struct { void *c; } _k; struct _GTypeInstance { _k k; }; "
-            "struct o { struct _GTypeInstance i; }; int f(struct o *a);",
-            "a: Option<std.ffi.MutPtr<o>>",
-        ),
-    ],
-)
-def test_what_a_pointer_means(c, blood, tmp_path):
+def raw(t, mut="Mut"):
+    return f"Option<std.ffi.{mut}Ptr<{t}>>"
+
+
+# One case for each thing that tells two rules apart, after `struct s { int x; };`.
+CASES = [
+    # Nothing says that C keeps it: it is lent.
+    ("int f(const int *v);", "@ptr v: Option<[i32]>"),
+    ("int f(const char *text);", "text: Option<std.ffi.CStr>"),
+    ("int f(struct s *a);", "mut a: Option<s>"),
+    ("int f(int **out);", "mut out: Option<std.ffi.MutPtr<i32>>"),
+    # A new object, a callback, a `T **` to point into it, a stream that may store it, or it is freed.
+    ("struct o; struct o *f(const int *v);", f"v: {raw('i32', '')}"),
+    ("void *f(unsigned char *v, int n);", f"v: {raw('u8')}"),
+    ("struct o; int f(const int *v, struct o **out);", f"v: {raw('i32', '')}"),
+    ("int f(const void *v, int n, void (*done)(void *));", f"v: {raw('()', '')}"),
+    ("int f(const char *s, const char **end);", "s: Option<std.ffi.CStr>"),
+    ("int f(const unsigned char *v, const unsigned char **end);", f"v: {raw('u8', '')}"),
+    ("struct z { char *next; }; int f(struct z *z, const unsigned char *d);", f"d: {raw('u8', '')}"),
+    ("struct z { char *next; }; int f(struct z *z, const char *version);", "version: Option<std.ffi.CStr>"),
+    ("struct z { char *next; }; int f(const struct z *z, const int *v);", "@ptr v: Option<[i32]>"),
+    ("void s_free(const int *ids);", f"ids: {raw('i32', '')}"),
+    ("int s_realloc(void *p, int size);", f"p: {raw('()')}"),
+    ("int FreeType_init(const int *v);", "@ptr v: Option<[i32]>"),
+    # Text is kept less often.
+    ("struct o; struct o *f(const char *s);", "s: Option<std.ffi.CStr>"),
+    ("struct o; struct o *f(const char *s, void (*done)(void *));", f"s: {raw('i8', '')}"),
+    # A `void *` that C writes needs a count next to it.
+    ("int f(void *d);", f"d: {raw('()')}"),
+    ("int f(const void *d);", "@ptr d: Option<[u8]>"),
+    ("int f(void *d, int size);", "@ptr mut d: [u8]"),
+    ("int f(int *count, void *d);", "@ptr mut d: [u8]"),
+    # Structs that stay C's.
+    ("const struct s *g(void); int f(const struct s *a);", f"a: {raw('s', '')}"),
+    ("struct s **g(void); int f(struct s *a);", f"a: {raw('s')}"),
+    ("struct m { void (*go)(void); int n; int k; }; int f(const struct m *v);", f"v: {raw('m', '')}"),
+    ("struct a { short family; char data[14]; }; int f(const struct a *v);", f"v: {raw('a', '')}"),
+    ("int f(const struct s *key);", f"key: {raw('s', '')}"),
+    ("struct z { char *next; }; int init(struct z a[1]); int f(const struct z *a);", f"f(a: {raw('z', '')})"),
+    (
+        "struct h { int n; }; struct a { struct h h; }; struct b { struct h h; }; struct c { struct h h; }; "
+        "int f(const struct h *p);",
+        f"p: {raw('h', '')}",
+    ),
+    ("struct z { char *v; }; struct z f(struct s *a);", f"a: {raw('s')}"),
+    # One struct, or several.
+    ("int f(const struct s *a, int flags, int len);", "@ptr a: Option<[s]>"),
+    ("int f(struct s *, int);", "@ptr mut arg0_: [s]"),
+    ("int f(int *count, struct s *out);", "@ptr mut out: [s]"),
+    ("int f(const struct s *iov);", "@ptr iov: Option<[s]>"),
+    ("typedef const struct s cs3[3]; int f(cs3 v);", "@ptr v: Option<[s]>"),
+    # One output pointer, or several.
+    ("int f(int count, void **block);", f"block: {raw('std.ffi.MutPtr<()>')}"),
+    ("struct o; int f(const char *sql, int len, struct o **out);", "mut out: Option<std.ffi.MutPtr<o>>"),
+    ("int f(char **strv);", f"strv: {raw('std.ffi.MutPtr<i8>')}"),
+    ("int f(char **, int);", f"arg0_: {raw('std.ffi.MutPtr<i8>')}"),
+]
+
+
+@pytest.mark.parametrize("c, blood", CASES)
+def test_what_c_may_keep(c, blood, tmp_path):
     text, _ = generated(f"struct s {{ int x; }};\n{c}\n", tmp_path)
     assert native(blood) in text
 
@@ -49,7 +76,7 @@ def test_what_a_pointer_means(c, blood, tmp_path):
     "constructor, blood",
     [
         ("struct s *s_new(void);", "a: Option<std.ffi.MutPtr<s>>"),
-        ("struct s *s_init(struct s *a);", "mut a: Option<s>"),
+        ("struct s *s_copy(const struct s *a);", "mut a: Option<s>"),
     ],
 )
 def test_constructor_next_to_the_struct(constructor, blood, tmp_path):
@@ -143,57 +170,6 @@ def test_calls(tmp_path):
         bindings.write_text(good.replace(old, new))
         code, out, _ = cli("verify", "out", cwd=tmp_path)
         assert code == 1 and out["details"], out
-
-
-@pytest.mark.parametrize(
-    "c, blood",
-    [
-        # A count after a handle, several arrays for one count, and a count behind a pointer.
-        ("struct h; void f(struct h *q, unsigned n, const struct s *x);", "@ptr x: Option<[s]>"),
-        ("int f(const struct s *a, const struct s *b, int n);", "@ptr a: Option<[s]>, @ptr b: Option<[s]>"),
-        ("int f(int *count, struct s *out);", "out: Option<std.ffi.MutPtr<s>>"),
-        ("int f(int *count, int **out);", "out: Option<std.ffi.MutPtr<std.ffi.MutPtr<i32>>>"),
-        ("int f(struct s *item, unsigned char count);", "@ptr mut item: [s]"),
-        ("int f(struct s *item, int cap);", "@ptr mut item: [s]"),
-        ("int f(int count, void **block);", "block: Option<std.ffi.MutPtr<std.ffi.MutPtr<()>>>"),
-        # Arrays of structs, and a const that only the typedef has.
-        ("int f(const struct s items[], int n);", "@ptr items: Option<[s]>"),
-        ("typedef const struct s cs; int f(cs items[], int n);", "@ptr items: Option<[s]>"),
-        ("typedef int i3[3]; int f(const i3 v);", "@ptr v: Option<[i32]>"),
-        ("typedef const struct s cs3[3]; int f(cs3 v);", "@ptr v: Option<[s]>"),
-        # A struct that C may remember.
-        ("struct z { char *next; }; int init(struct z *a); int f(const struct z *a);", "f(a: Option<std.ffi.Ptr<z>>)"),
-        ("struct m { void (*go)(void); }; int f(const struct m *v);", "v: Option<std.ffi.Ptr<m>>"),
-        # A `void *` is only lent with a count of its own.
-        ("int f(int, void *);", "arg1_: Option<std.ffi.MutPtr<()>>"),
-        ("int f(void *d, int nfields, void *user);", "user: Option<std.ffi.MutPtr<()>>"),
-        # Freeing, and names that only look like it.
-        ("void s_free(int *ids);", "ids: Option<std.ffi.MutPtr<i32>>"),
-        ("int FreeType_init(struct s **out);", "mut out: Option<std.ffi.MutPtr<s>>"),
-    ],
-)
-def test_in_doubt_c_keeps_its_pointer(c, blood, tmp_path):
-    text, _ = generated(f"struct s {{ int x; }};\n{c}\n", tmp_path)
-    assert blood in text
-
-
-@pytest.mark.parametrize(
-    "c, blood",
-    [
-        ("int f(int **row, int **display_row, unsigned num_rows);", "row: Option<std.ffi.MutPtr<std.ffi.MutPtr<i32>>>"),
-        (
-            "struct a; struct a { struct s h; }; struct b; struct b { struct s h; }; int f(struct s *p);",
-            "mut p: Option<s>",
-        ),
-        (
-            "struct z { char *next; }; int init(struct z a[1]); int f(const struct z *a);",
-            "f(a: Option<std.ffi.Ptr<z>>)",
-        ),
-    ],
-)
-def test_rules_read_the_whole_header(c, blood, tmp_path):
-    text, _ = generated(f"struct s {{ int x; }};\n{c}\n", tmp_path)
-    assert blood in text
 
 
 def test_check_accepts_a_const_array(tmp_path):

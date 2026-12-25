@@ -232,7 +232,7 @@ void ok(void);
         ("int f(const struct s *a);", "a: Option<s>"),
         ("int f(struct s *a);", "mut a: Option<s>"),
         ("int f(struct s *file, unsigned long offset);", "mut file: Option<s>, offset: std.ffi.CULong"),
-        ("int f(void **out, unsigned long size);", "mut out: Option<std.ffi.MutPtr<()>>, size: std.ffi.CULong"),
+        ("int f(void **out, unsigned long n);", "out: Option<std.ffi.MutPtr<std.ffi.MutPtr<()>>>, n: std.ffi.CULong"),
         ("typedef unsigned long size_t; int f(size_t *used);", "@ptr mut used: [std.ffi.CSize]"),
         ("void f(void (*done)(struct s value));", "done: Option<std.ffi.CFn<fn(move s)>>"),
         ("int f(struct s *items, int count);", "@ptr mut items: [s], count: i32"),
