@@ -9,7 +9,7 @@ from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import probes, wrap
+from . import comments, probes, wrap
 from .model import (
     Address,
     Array,
@@ -441,4 +441,5 @@ class Reader:
         for name, why in rejected.items():
             self.skip(name, "macro", Skip(why))
         self.lib.constants += values
+        self.lib.docs = comments.collect(self.tu, self.typedefs)
         return self.lib

@@ -97,3 +97,4 @@ class Library:
     functions: list[Function] = field(default_factory=list)
     constants: list[Constant] = field(default_factory=list)
     skipped: list[dict] = field(default_factory=list)
+    docs: dict[tuple, str] = field(default_factory=dict)  # see comments.collect

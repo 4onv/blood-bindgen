@@ -35,6 +35,7 @@ To add a library, add a line to `tests/libraries.txt`.
 | Module | Job |
 |---|---|
 | `header.py` | Reads the header with libclang |
+| `comments.py` | Finds the comment of each declaration |
 | `model.py` | What the header declares |
 | `wrap.py` | The C wrappers of `--wrap` |
 | `blood.py` | Everything that depends on Blood's syntax or command line |

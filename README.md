@@ -129,6 +129,8 @@ pass `.Some(Callbacks.on_row())`. The type to write is in `bindings.blood`.
 | Function pointer | `Option<std.ffi.CFn<fn(...) -> R>>` |
 | Any other pointer | `Option<std.ffi.MutPtr<T>>`, or `Ptr<T>` if it is `const` |
 
+C comments become `///` docs. One that may head a whole section is left out.
+
 A C declaration does not say what a pointer means, so three rules decide:
 
 - **Arrays.** `S *` or `void *` next to an integer named like a size, as in `void *dst, size_t capacity`, is a slice.

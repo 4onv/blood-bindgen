@@ -150,6 +150,12 @@ def constant_value(c) -> str | None:
     return str(c.value)
 
 
+def doc(lib: Library, *key: str, indent: str = "") -> str:
+    """The `///` lines that go right above a declaration. A blank line after them is an error."""
+    text = lib.docs.get(key)
+    return "".join(f"{indent}/// {line}".rstrip() + "\n" for line in text.split("\n")) if text else ""
+
+
 def constants(lib: Library):
     """Constant declarations, plus the constants that Blood cannot spell."""
     lines, skipped = [], []
@@ -158,7 +164,8 @@ def constants(lib: Library):
         if value is None:
             skipped.append({"name": c.name, "kind": "macro", "why": "string that is not UTF-8"})
         else:
-            lines.append(f"pub const {top_level(c.name)}: {'str' if c.kind == 'string' else c.kind} = {value}")
+            kind = "str" if c.kind == "string" else c.kind
+            lines.append(doc(lib, "constant", c.name) + f"pub const {top_level(c.name)}: {kind} = {value}")
     return lines, skipped
 
 
@@ -172,17 +179,21 @@ def bindings(head: str, lib: Library, constant_lines: list[str]) -> str:
     out = [head + ADDRESS]
     for name in lib.opaque:
         out.append(
-            f"/// Opaque C type: only used behind a pointer.\n@repr(C) @derive(Copy)\n"
+            doc(lib, "struct", name) + f"/// Opaque C type: only used behind a pointer.\n@repr(C) @derive(Copy)\n"
             f"pub struct {top_level(name)} {{ priv opaque: u8 }}\n"
         )
     for s in lib.structs.values():
-        fields = "\n".join(f"    pub {ident(f)}: {type_text(t)}" for f, t in s.fields)
-        out.append(f"@repr(C) @derive(Copy)\npub struct {top_level(s.name)} {{\n{fields}\n}}\n")
+        fields = "\n".join(
+            doc(lib, "field", s.name, f, indent="    ") + f"    pub {ident(f)}: {type_text(t)}" for f, t in s.fields
+        )
+        out.append(
+            doc(lib, "struct", s.name) + f"@repr(C) @derive(Copy)\npub struct {top_level(s.name)} {{\n{fields}\n}}\n"
+        )
     out += constant_lines
     if not lib.functions:  # Blood rejects an empty service
         return "\n".join(out) + "\n"
     out.append("\npub extern service C {")
-    out += [declaration(f) for f in lib.functions]
+    out += [doc(lib, "function", f.name, indent="    ") + declaration(f) for f in lib.functions]
     out.append("}\n")
     return "\n".join(out)
 
@@ -319,7 +330,7 @@ def write(folder: pathlib.Path, files: dict[str, str]):
     for name, content in files.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        path.write_text(content, encoding="utf-8")
 
 
 # Command line
@@ -379,7 +390,7 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
     source = folder / "src/bindings.blood"
     if not source.is_file():
         raise Failure("bindings not found", "pass the folder that `generate -o` wrote", [str(source)])
-    text, head = source.read_text(), heading(name, header)
+    text, head = source.read_text(encoding="utf-8"), heading(name, header)
     check_wrappers(folder, text, header, cflags, lib)
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
         layouts, signatures = pathlib.Path(tmp, "layouts"), pathlib.Path(tmp, "signatures")

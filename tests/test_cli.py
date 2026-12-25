@@ -264,3 +264,60 @@ def test_enum_constants_fit_enum_parameters(tmp_path):
         ["blood", "check", "--db", tmp_path / ".store"], cwd=tmp_path / "out", capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+COMMENTED = """\
+/** A point. */
+typedef struct point {
+    int x; /* from the left */
+} point;
+typedef struct handle handle; // opaque
+
+/* Window functions */
+int open_window(void);   // Open it
+void close_window(void); // Close it
+
+/// @brief Adds `*/` to /* and "\u00e9" \\.\r
+/// @param[in] a first
+/// @returns the sum
+int add(int a);
+
+/******** Misc ********/
+int misc(void);
+int below(void);
+/*
+   below() is documented under it.
+*/
+
+/* Error codes */
+#define OK 0
+#define BAD 1 /* broken */
+"""
+
+
+def test_comments_become_docs(tmp_path):
+    text, _ = generated(COMMENTED, tmp_path)
+    assert "/// A point.\n@repr(C)" in text
+    assert "    /// from the left\n    pub x: i32" in text
+    assert "/// opaque\n/// Opaque C type" in text
+    assert '    /// Adds `*/` to /* and "\u00e9" \\.\n    /// `a`: first\n    /// Returns: the sum\n    fn add' in text
+    assert "    /// below() is documented under it.\n    fn below" in text
+    assert "    /// Open it\n    fn open_window" in text
+    assert "/// broken\npub const BAD" in text
+    assert "Window functions" not in text and "Misc" not in text and "Error codes" not in text
+
+
+@needs_blood
+@pytest.mark.parametrize(
+    "good, bad",
+    [("    /// Open it", "    Open it"), ("/// A point.\n", "/// A point.\n\n")],
+    ids=["unescaped", "detached"],
+)
+def test_verify_rejects_a_broken_doc(good, bad, tmp_path):
+    text, _ = generated(COMMENTED, tmp_path)
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+    assert good in text
+    (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad), encoding="utf-8")
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 1, out
