@@ -239,9 +239,9 @@ def accessor(struct: str, m: Member, word: int, docs: str = "") -> str:
     if kind == "bool":
         value, bits = f"{raw} != 0", "if v { 1u64 } else { 0u64 }"
     elif kind == "f32":
-        value, bits = f"f32.from_bits({raw}.to_u32())", "v.to_bits().to_u64()"
+        value, bits = f"std.f32.from_bits({raw}.to_u32())", "v.to_bits().to_u64()"
     elif kind == "f64":
-        value, bits = f"f64.from_bits({raw})", "v.to_bits()"
+        value, bits = f"std.f64.from_bits({raw})", "v.to_bits()"
     elif kind == "address":
         value, bits = f"Address {{ bits: {raw} }}", "v.bits"
     else:
@@ -348,8 +348,8 @@ def write_leaf(lib: Library, struct, path, source: str) -> str:
     """The Blood statement that copies one leaf from `source` into `t`."""
     at = next((i for i, p in enumerate(path) if isinstance(p, Member)), None)
     if at is None:
-        return f"{place(path, 't')} = {source}"
-    t, target = Record(struct.name), "t"  # walk to the struct that owns the member
+        return f"{place(path, 'bindgen_t')} = {source}"
+    t, target = Record(struct.name), "bindgen_t"  # walk to the struct that owns the member
     for p in path[:at]:
         if isinstance(p, int):
             t, target = t.element, f"{target}[{p}]"
@@ -366,16 +366,20 @@ def layout_checks(lib: Library, s) -> list[tuple]:
         checks, rounds = [], 1
         for n, (path, _, t, value) in enumerate(leaves):
             kind = getattr(t, "kind", "address")
+            lines = []
             if isinstance(value, tuple):  # one value in each round
-                checks.append(f"let w{n}: [{type_text(t)}; {len(value)}] = [{', '.join(map(str, value))}]")
-                want, rounds = f"w{n}[round.to_u64() % {len(value)}]", max(rounds, len(value))
+                lines.append(f"let bindgen_w{n}: [{type_text(t)}; {len(value)}] = [{', '.join(map(str, value))}]")
+                want, rounds = f"bindgen_w{n}[bindgen_round.to_u64() % {len(value)}]", max(rounds, len(value))
             elif kind == "bool":
-                want, rounds = f"((({value} >> round) & 1) == 1)", max(rounds, value.bit_length())
+                # One round past the highest bit, so that every bool is also false in one.
+                want, rounds = f"((({value} >> bindgen_round) & 1) == 1)", max(rounds, value.bit_length() + 1)
             else:
                 want = f"{value}.0" if kind in ("f32", "f64") else str(value)
             # The explicit type matters: a wider field could read its extra bytes from padding.
-            checks.append(f"let v{n}: {type_text(t)} = {place(path, 's')}")
-            checks.append(f"assert v{n}{CONVERSIONS.get(kind, '')} == {want}")
+            lines.append(f"let bindgen_v{n}: {type_text(t)} = {place(path, 'bindgen_s')}")
+            lines.append(f"assert bindgen_v{n}{CONVERSIONS.get(kind, '')} == {want}")
+            # A block for each value: Blood limits how many names can be in scope, and a struct can have hundreds.
+            checks.append("{ " + "\n              ".join(lines) + " }")
         out.append((leaves, checks, rounds))
     return out
 
@@ -397,18 +401,21 @@ def layout_tests(head: str, lib: Library) -> str:
                 # Behind pointers, and also the other way: Blood writes every member and C reads it.
                 service.append(f'    fn {maker}(mut s: {name}, round: i32) = "{probes.MAKER_PREFIX}{c_name}"')
                 service.append(f'    fn {checker}(s: {name}, round: i32) -> i32 = "{probes.CHECKER_PREFIX}{c_name}"')
-                made = [f"let s = {zero(lib, Record(s.name))}", f"BindgenProbe.{maker}(mut s, round)"]
+                made = [
+                    f"let bindgen_s = {zero(lib, Record(s.name))}",
+                    f"BindgenProbe.{maker}(mut bindgen_s, bindgen_round)",
+                ]
                 # Both orders over both fills, so that a setter cannot hide what it does to other members.
                 for fill, order in ((0, leaves), (255, leaves[::-1])):
-                    checks.append(f"{'t =' if fill else 'let t ='} {zero(lib, Record(s.name), fill)}")
-                    checks += [write_leaf(lib, s, path, place(path, "s")) for path, *_ in order]
-                    checks.append(f"assert BindgenProbe.{checker}(t, round) == 0")
+                    checks.append(f"{'bindgen_t =' if fill else 'let bindgen_t ='} {zero(lib, Record(s.name), fill)}")
+                    checks += [write_leaf(lib, s, path, place(path, "bindgen_s")) for path, *_ in order]
+                    checks.append(f"assert BindgenProbe.{checker}(bindgen_t, bindgen_round) == 0")
             else:
                 service.append(f'    fn {maker}(round: i32) -> {name} = "{probes.MAKER_PREFIX}{c_name}"')
-                made = [f"let s = BindgenProbe.{maker}(round)"]
+                made = [f"let bindgen_s = BindgenProbe.{maker}(bindgen_round)"]
             tests.append(
                 f'test "layout of {s.name} matches C{f", case {case}" if case else ""}" {{\n{size}'
-                f"    provide {{ BindgenProbe{unsafe} }} {{\n        for round in 0i32..{rounds}i32 {{\n"
+                f"    provide {{ BindgenProbe{unsafe} }} {{\n        for bindgen_round in 0i32..{rounds}i32 {{\n"
                 + "".join(f"            {line}\n" for line in made + checks)
                 + "        }\n    }\n}"
             )

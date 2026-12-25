@@ -288,7 +288,7 @@ def describe(source: Source, cursor, kind: str) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def collect(tu, typedefs: dict[str, str]) -> dict[tuple, str]:
+def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple]) -> dict[tuple, str]:
     """{(kind, name) or ("field", struct, field): text}"""
     sources: dict[str, Source] = {}
     docs: dict[tuple, str] = {}
@@ -322,7 +322,8 @@ def collect(tu, typedefs: dict[str, str]) -> dict[tuple, str]:
                 for child in c.get_children():
                     walk(child, name)
         elif kind(c) == K.FIELD_DECL:
-            add(("field", owner, c.spelling), c, "field")
+            # A nameless record has another name in the bindings, or its fields joined the parent.
+            add(fields.get(c.hash, ("field", owner, c.spelling)), c, "field")
 
     children = list(tu.cursor.get_children())
     for c in children:

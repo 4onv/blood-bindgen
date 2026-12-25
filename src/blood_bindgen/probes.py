@@ -179,10 +179,11 @@ def has_bool(structs, t) -> bool:
 
 
 def patterns(k: int, width: int, signed: bool, bits: int) -> tuple:
-    """The values of the k-th bit-field, one per round: all ones where bit r of k is set, the inverse, 1, the sign."""
+    """The values of the k-th bit-field, one per round: all ones where bit r of k is set, the inverse, 1, the sign,
+    and different bytes, so that no two parts of a wide value can trade places."""
     ones, top = (1 << width) - 1, 1 << (width - 1)
     raw = [ones * (k >> r & 1) for r in range(bits)]
-    raw += [ones ^ v for v in raw] + [1, top]
+    raw += [ones ^ v for v in raw] + [1, top, fill(8, "u64", k % 256) & ones]
     return tuple(v - (1 << width) if signed and v & top else v for v in raw)
 
 
@@ -289,9 +290,15 @@ def makers(header: str, structs) -> str:
                 member, expected = member_of(path), c_value(t, value)
                 address = getattr(t, "kind", "address") == "address"
                 if any(isinstance(p, Member) for p in path):
-                    # A bit-field has no __typeof__ and no address, but it is never const here.
-                    cast = f"(__typeof__(s{member}))" if address else ""
-                    sets.append(f"  s{member} = {cast}{expected};")
+                    # A bit-field has no __typeof__ and no address. The struct that owns it may be const,
+                    # so write a copy, which `__auto_type` makes without the const.
+                    at = next(i for i, p in enumerate(path) if isinstance(p, Member))
+                    owner, inner = "s" + member_of(path[:at]), member_of(path[at:])
+                    cast = f"(__typeof__(o{inner}))" if address else ""
+                    sets.append(
+                        f"  {{ __auto_type o = {owner}; o{inner} = {cast}{expected}; "
+                        f"memcpy((void *)&{owner}, &o, sizeof o); }}"
+                    )
                 else:
                     # memcpy, because the member may be const.
                     sets.append(

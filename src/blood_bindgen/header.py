@@ -149,6 +149,7 @@ class Reader:
         self.lent: set[str] = set()  # USRs of structs that C hands out by pointer
         self.symbols: dict[str, str] = {}  # function -> linker symbol, which a redeclaration may change
         self.anonymous: dict[int, str] = {}  # hash of a record without a name -> the name given to it
+        self.fields: dict[int, tuple] = {}  # hash of a C field -> the doc key of where it ended up
         self.taken: set[str] = set()  # names that C declares, which a given name must avoid
         self.linked: set[str] = set()  # names and symbols of every function and variable
         self.macros: set[str] = set()
@@ -364,6 +365,7 @@ class Reader:
                 unnamed.add(field)
             value = None if f.is_bitfield() else self.value(f.type, True, (name, field), made)
             named.append((f, field, offset, value))
+            self.fields[f.hash] = ("field", name, field)
         if union:
             return self.union_fields(t, named), [], frozenset(unnamed)
         fields, accessors = self.struct_fields(t, named)
@@ -373,7 +375,7 @@ class Reader:
         fields = [(field, value) for _, field, _, value in named]
         if not fields:
             raise Skip("empty union")
-        size, widest = max(f.type.get_size() for f, *_ in named), max(f.type.get_align() for f, *_ in named)
+        size, widest = max(f.type.get_size() for f, *_ in named), max(self.alignment(x) for _, x in fields)
         if (t.get_size(), t.get_align()) != (round_up(size, widest), widest):
             raise Skip("packed or aligned union")
         by_value = not any(has_storage(self.lib.structs, x) for _, x in fields)
@@ -386,7 +388,8 @@ class Reader:
         plain, others, end, widest = [], [], 0, 1  # plain and others: (offset in bytes or bits, ...)
         bitfields = packed = shifted = False
         for f, field, offset, value in named:
-            natural = f.type.get_align()
+            # What Blood aligns to, which `aligned` on a typedef can make differ from C.
+            natural = f.type.get_align() if f.is_bitfield() else self.alignment(value)
             if f.is_bitfield():
                 bitfields = True
                 if not f.spelling:
@@ -394,14 +397,16 @@ class Reader:
                 scalar = self.scalar(f.type)
                 if not scalar:
                     raise Skip(f"type {f.type.spelling}")
-                if f.type.is_const_qualified():
+                if f.type.get_canonical().is_const_qualified():
                     raise Skip(f"const bit-field {f.spelling}")
                 others.append((f.spelling, fixed(scalar), offset, f.get_bitfield_width()))
             else:
-                packed |= offset % (8 * natural) != 0
+                # clang passes a struct by value in memory if a field is off the alignment of its C type.
+                aligned = offset % (8 * max(natural, f.type.get_align())) == 0
+                packed |= not aligned
                 shifted |= offset != 8 * round_up(end, natural)
                 end = offset // 8 + f.type.get_size()
-                if offset % (8 * natural) == 0 and natural <= align:
+                if aligned and natural <= align:
                     plain.append((offset // 8, field, value, f.type.get_size(), natural))
                 else:
                     others.append(self.unaligned(f, value, offset))
@@ -439,9 +444,9 @@ class Reader:
         element = value.element if isinstance(value, Array) else value
         if not isinstance(element, (Scalar, Address)):
             raise Skip(f"unaligned member {f.spelling}")
-        if f.type.is_const_qualified():
+        c = f.type.get_canonical()  # sees the const of a typedef, and of the elements of an array
+        if c.is_const_qualified():
             raise Skip(f"const unaligned member {f.spelling}")
-        c = f.type.get_canonical()
         width = c.element_type.get_size() if isinstance(value, Array) else c.get_size()
         return f.spelling, value, offset, 8 * width
 
@@ -868,5 +873,5 @@ class Reader:
             self.variable(c)
         self.compile_wrappers()
         self.constants(macros, seen)
-        self.lib.docs = comments.collect(self.tu, self.typedefs)
+        self.lib.docs = comments.collect(self.tu, self.typedefs, self.fields)
         return self.lib

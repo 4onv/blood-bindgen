@@ -16,7 +16,7 @@ def docs(tmp_path, source, **others):
         for c in tu.cursor.get_children()
         if c.kind == cindex.CursorKind.TYPEDEF_DECL and not c.underlying_typedef_type.is_const_qualified()
     }
-    return {key[1:] if key[0] == "field" else key[1]: doc for key, doc in comments.collect(tu, typedefs).items()}
+    return {key[1:] if key[0] == "field" else key[1]: doc for key, doc in comments.collect(tu, typedefs, {}).items()}
 
 
 CASES = {
