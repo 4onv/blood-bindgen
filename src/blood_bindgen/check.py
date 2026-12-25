@@ -9,7 +9,7 @@ import re
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import source
+from . import comments, source
 from .header import ARRAY_TYPES, FUNCTION_TYPES, INTS, Reader
 from .model import Failure
 from .source import Type
@@ -117,7 +117,9 @@ class Checker:
                 return
             if c.kind == T.ENUM:
                 enum = c.get_declaration()
-                negative = any(e.enum_value < 0 for e in enum.get_children())
+                negative = any(
+                    e.enum_value < 0 for e in enum.get_children() if comments.kind(e) == K.ENUM_CONSTANT_DECL
+                )
                 if kind != "int" or size != c.get_size() or (negative and not signed):
                     raise Wrong(differ)
                 return

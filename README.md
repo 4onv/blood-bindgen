@@ -167,6 +167,10 @@ A C declaration does not say what a pointer means, so three rules decide:
   never passes a copy to a function that expects the original.
 - **Output pointers.** Any other `T **` is one pointer that C writes.
 
+Some names change the answer. A struct pointer next to `nfds`, `iovcnt` or `npoints` is a slice. A function like
+`thing_free` or `g_strfreev` gets C's own pointer, and so does `char **strv`, an array of strings. `FILE` and GObject
+instances always belong to C.
+
 `std.ffi.Ptr.as_const` turns a `MutPtr` into the `Ptr` of a `const` parameter.
 
 ## Limits

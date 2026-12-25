@@ -131,7 +131,7 @@ def test_generated_bindings_are_never_incorrect(header, tmp_path):
         return
     assert out["incorrect"] == [], out
     # `check` does not compare unions, nor storage, which has no C member of its own.
-    if not re.search(r"\bunion\b|: \d|packed", header.read_text()):
+    if not re.search(r"\bunion\b|: \d|packed|FILE", header.read_text()):
         assert out["unchecked"] == [], out
 
 

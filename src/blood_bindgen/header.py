@@ -10,6 +10,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import comments, probes, wrap
+from .comments import kind
 from .model import (
     Address,
     Array,
@@ -56,10 +57,34 @@ ELEMENTS = r"(?i:^(n|argc|nmemb)$|(count|len|length)$|(^|_)num$)|[a-z]Num$|^(n|n
 COUNT = re.compile(ELEMENTS + r"|(?i:^sz$|(size|capacity|bytes?)$)")
 ELEMENTS = re.compile(ELEMENTS)
 VA_LIST = re.compile(r"\b(__builtin_|__gnuc_)?va_list\b|\b__va_list_tag\b")
+# Structs have more names for a count, `pollfd *fds, nfds_t nfds`: ITEMS alone, SOME_ITEMS next to a plural.
+ITEMS = re.compile(r"(?i:cnt$|^_*vlen$|^_*n_?(items|fds|iov|iv|ov|elts?|consts|types?)_?$)")
+SOME_ITEMS = re.compile(r"(?i:^_*n_?[a-z]+$|^max[a-z]+s$|num|rank$|^space$|_nr$|^nr$)")
+PLURAL = re.compile(r"(?i:((?<=[^s])s(?<!extents)(?<!^ts)(?<!pos)|strv|array|list|^iv|^ov)(_in|_out|_inout)?_*$)")
+ARRAYS = re.compile(r"(?i:^_*(iovecs?|entries|callbacks|dims|howmany_dims|l)$)")
+# `void g_free(void *mem)` or `void g_strfreev(char **str_array)`: C wants its own pointer back.
+FREES = re.compile(
+    r"(?i:free(v|1|_sized|con|conary|command|_str|_string|_strv|_char|_string_array|_unparsed_name|_default_realm"
+    r"|_chain\w*)?$|free_?\w*(list|names|path|hints?)$|unmap$|dallocx$|_string_release$)"
+)
+CHARS = (T.CHAR_S, T.CHAR_U, T.UCHAR)
 
 
 class Skip(Exception):
     pass
+
+
+def same_file(a, b) -> bool:
+    return bool(a.location.file and b and b.location.file) and a.location.file.name == b.location.file.name
+
+
+def takes(function, struct) -> bool:
+    pointees = (a.type.get_canonical().get_pointee() for a in function.get_arguments())
+    return any(p.get_declaration().get_usr() == struct.get_usr() for p in pointees)
+
+
+def is_int(arguments, i: int) -> bool:
+    return 0 <= i < len(arguments) and arguments[i].type.get_canonical().kind == T.INT
 
 
 def round_up(n: int, to: int) -> int:
@@ -107,8 +132,11 @@ class Reader:
             ).stdout.strip()
         except (OSError, subprocess.CalledProcessError) as e:
             raise Failure("clang is not available", "install clang and put it on PATH", [str(e)]) from e
+        # Included, not parsed as the main file: `#pragma once` and __INCLUDE_LEVEL__ guards need that.
+        main = "blood_bindgen_main.c"
         tu = cindex.Index.create().parse(
-            self.header,
+            main,
+            unsaved_files=[(main, f'#include "{self.header}"\n')],
             # The pip libclang may be older than clang and fail on its intrinsics, which no library API needs.
             args=["-x", "c", "-D__IMMINTRIN_H", "-isystem", resources + "/include", *self.cflags],
             options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
@@ -135,7 +163,7 @@ class Reader:
         """Every global name, including the tags and constants declared inside records."""
         for c in cursor.get_children():
             yield c.spelling
-            if c.kind in (K.STRUCT_DECL, K.UNION_DECL, K.ENUM_DECL):
+            if kind(c) in (K.STRUCT_DECL, K.UNION_DECL, K.ENUM_DECL):
                 yield from self.declared(c)
 
     def scan(self):
@@ -145,19 +173,27 @@ class Reader:
                 t = c.underlying_typedef_type.get_canonical()
                 if t.kind == T.RECORD and not t.is_const_qualified():
                     self.typedefs.setdefault(t.get_declaration().get_usr(), c.spelling)
-            elif c.kind == K.FUNCTION_DECL and self.allowed(c):
-                self.symbols[c.spelling] = c.mangled_name
+            elif c.kind == K.FUNCTION_DECL:
+                allowed = self.allowed(c)
+                if allowed:
+                    self.symbols[c.spelling] = c.mangled_name
                 # `S *new()` or `int open(S **out)`: S belongs to C, so a copy of it must never go back.
                 out = [a.type.get_canonical().get_pointee() for a in c.get_arguments()]
-                self.lend([c.result_type.get_canonical(), *out])
+                self.lend([c.result_type.get_canonical(), *out], c, allowed)
             elif c.kind == K.VAR_DECL and self.package and self.allowed(c):
-                self.lend([c.type.get_canonical()])
+                self.lend([c.type.get_canonical()], c, True)
 
-    def lend(self, types):
+    def lend(self, types, by, allowed: bool):
         for t in types:
-            p = t.get_pointee()
-            if t.kind == T.POINTER and p.kind == T.RECORD and not p.is_const_qualified():
-                self.lent.add(p.get_declaration().get_usr())
+            p, deep = t.get_pointee(), False
+            while p.kind == T.POINTER:  # also `const S **all(void)`, an array of C's own
+                p, deep = p.get_pointee().get_canonical(), True
+            if t.kind == T.POINTER and p.kind == T.RECORD and (deep or not p.is_const_qualified()):
+                d = p.get_declaration()
+                # A constructor that is not bound still counts if it is next to the struct,
+                # unlike `S *init(S *s)` or `S *copy(const S *s)`.
+                if allowed or (same_file(by, d.get_definition()) and not takes(by, d)):
+                    self.lent.add(d.get_usr())
 
     # Types
 
@@ -479,14 +515,62 @@ class Reader:
             if counted and a.type.get_canonical().get_pointee().kind == T.POINTER:
                 # `char **lines, int count` is an array, but `void **out, size_t size` is one pointer.
                 counted = bool(ELEMENTS.search(arguments[i + 1 if after else i - 1].spelling))
-            params.append(self.param(a.spelling, a.type, counted))
+            if not counted and a.type.get_canonical().get_pointee().kind == T.RECORD:
+                counted = self.is_struct_array(arguments, i)
+            raw = self.is_raw(function.spelling, arguments, i)
+            params.append(self.param(a.spelling, a.type, counted, raw))
         return params
+
+    def is_struct_array(self, arguments, i: int) -> bool:
+        name = arguments[i].spelling
+        if not name:  # `XDrawPoints(..., XPoint *, int, int)`; the first parameter is usually one object
+            return i > 0 and is_int(arguments, i + 1)
+        sizes = [a.spelling for a in arguments[max(i - 1, 0) : i + 2] if self.is_integer(a)]
+        plural = PLURAL.search(name)
+        return bool(ARRAYS.search(name)) or any(ITEMS.search(n) or (plural and SOME_ITEMS.search(n)) for n in sizes)
+
+    def is_raw(self, function: str, arguments, i: int) -> bool:
+        """A pointer that must reach C as it is, neither lent as a slice nor as a slot that C writes."""
+        t = arguments[i].type.get_canonical()
+        p = t.get_pointee()
+        if t.kind != T.POINTER or p.is_const_qualified():
+            return False
+        inner = p.get_pointee().get_canonical()
+        if inner.kind in FUNCTION_TYPES:
+            return False
+        if FREES.search(function):
+            return p.kind in (T.VOID, *CHARS) or (p.kind == T.POINTER and inner.kind in (T.VOID, T.CHAR_S))
+        if p.kind != T.POINTER:
+            return False
+        if not arguments[i].spelling:  # `char **, int` or `int, char **` at the end: an array, not one slot
+            end = i > 0 and arguments[i - 1].type.get_canonical().kind == T.POINTER  # `const char *s, char **end`
+            return not end and (is_int(arguments, i + 1) or (i + 1 == len(arguments) and is_int(arguments, i - 1)))
+        if not PLURAL.search(arguments[i].spelling):
+            return False
+        following = arguments[i + 1] if i + 1 < len(arguments) else None
+        if inner.kind == T.CHAR_S:  # an array of strings, unless it is one string that C returns with its length
+            length = following.type.get_canonical().get_pointee().kind if following else T.INVALID
+            return length not in INTS or length in CHARS
+        # `T **configs, int config_size`: C may write that many.
+        return following is not None and self.is_integer(following) and bool(COUNT.search(following.spelling))
 
     def is_integer(self, a) -> bool:
         scalar = self.scalar(a.type)
         return bool(scalar) and scalar.kind not in ("bool", "f32", "f64")
 
-    def param(self, name: str, t, counted: bool) -> Param:
+    def is_gobject(self, t) -> bool:
+        """GLib instances and classes, which only C creates: a copy would lose what follows the struct."""
+        while t.kind == T.RECORD:
+            d = t.get_declaration()
+            if d.spelling in ("_GTypeInstance", "_GTypeClass", "_GTypeInterface"):
+                return True
+            first = next(iter(t.get_fields()), None)
+            if not first:
+                break
+            t = first.type.get_canonical()
+        return False
+
+    def param(self, name: str, t, counted: bool, raw: bool = False) -> Param:
         c = t.get_canonical()
         if VA_LIST.search(t.spelling):
             raise Skip("va_list")
@@ -503,12 +587,22 @@ class Reader:
         const = p.is_const_qualified()
         if p.kind in FUNCTION_TYPES:
             return Param(name, "value", self.callback(p))
+        if raw and p.kind != T.VOID:
+            if p.kind == T.POINTER and name in ("argv", "envp"):
+                raise Skip("array of pointers")
+            return Param(name, "nullable", self.pointer(c))
         if p.kind == T.VOID:
+            if raw:
+                return Param(name, "void_pointer")
             return Param(name, "bytes" if const else "mut_bytes" if counted else "void_pointer")
         if p.kind == T.RECORD:
             target = self.pointee(p)
             known = isinstance(target, Record) and target.name in self.lib.structs
-            if not known or p.get_declaration().get_usr() in self.lent:
+            d = p.get_canonical().get_declaration()
+            # FILE is made by stdio.h, which the header may only include. A spa_pod, and the `const R *R` of xcb,
+            # are the head of a longer buffer.
+            owned = d.get_usr() in self.lent or d.spelling in ("_IO_FILE", "spa_pod") or (const and name == "R")
+            if not known or owned or self.is_gobject(p.get_canonical()):
                 return Param(name, "nullable", self.pointer(c))
             if counted:
                 return Param(name, "slice" if const else "mut_slice", target)
@@ -546,9 +640,9 @@ class Reader:
     def enums(self, cursor):
         """Also the enums declared inside structs, which are global in C."""
         for c in cursor.get_children():
-            if c.kind == K.ENUM_DECL and c.is_definition():
+            if kind(c) == K.ENUM_DECL and c.is_definition():
                 yield c
-            elif c.kind in (K.STRUCT_DECL, K.UNION_DECL):
+            elif kind(c) in (K.STRUCT_DECL, K.UNION_DECL):
                 yield from self.enums(c)
 
     def variable(self, c):
@@ -601,6 +695,10 @@ class Reader:
                         raise Skip("variadic")
                     if c.get_definition() and not static:
                         raise Skip("inline")
+                    if (
+                        not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1
+                    ):  # the library does not export it
+                        raise Skip("hidden symbol")
                     f = Function(name, self.symbols[name], self.params(c), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         wrap.function(self.package, c, f)
@@ -636,10 +734,12 @@ class Reader:
                 self.skip(name, "macro", Skip("function-like macro"))
         for c in self.enums(self.tu.cursor):
             if self.allowed(c) or any(map(self.allowed, c.get_children())):
-                kind = INTS[c.enum_type.get_canonical().kind]
-                kind = FIXED.get(kind, kind)
+                width = INTS[c.enum_type.get_canonical().kind]
+                width = FIXED.get(width, width)
                 self.lib.constants += [
-                    Constant(e.spelling, kind, e.enum_value) for e in c.get_children() if self.allowed(e)
+                    Constant(e.spelling, width, e.enum_value)
+                    for e in c.get_children()
+                    if kind(e) == K.ENUM_CONSTANT_DECL and self.allowed(e)  # an attribute is a child too
                 ]
         known = {c.name for c in self.lib.constants}
         macros = [m for m in dict.fromkeys(macros) if m not in known and m not in seen]

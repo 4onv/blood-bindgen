@@ -33,7 +33,8 @@ jobs:
           sudo apt-get install -y clang libasound2-dev libbz2-dev libcairo2-dev libcurl4-openssl-dev libexpat1-dev \
             libgit2-dev libglfw3-dev libjpeg-dev liblz4-dev liblzma-dev libncurses-dev libopus-dev libpcre2-dev \
             libpng-dev libreadline-dev libsdl2-dev libsodium-dev libsqlite3-dev libssl-dev libuv1-dev libvulkan-dev \
-            libx11-dev libzstd-dev portaudio19-dev zlib1g-dev
+            libx11-dev libzstd-dev portaudio19-dev zlib1g-dev \
+            libbrotli-dev libglib2.0-dev libjack-jackd2-dev libmariadb-dev libmicrohttpd-dev libsystemd-dev libxcb1-dev
       - name: Install pinned Blood, checked against SHA256SUMS
         run: |
           cd "$RUNNER_TEMP"

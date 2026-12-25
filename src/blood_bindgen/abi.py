@@ -4,7 +4,7 @@ import re
 
 ATTRIBUTES = re.compile(
     r"\b(noundef|nonnull|noalias|nocapture|readonly|writeonly|writable|dead_on_unwind|dso_local|"
-    r"captures\([^)]*\)|dereferenceable\(\d+\))\s*"
+    r"captures\([^)]*\)|dereferenceable\(\d+\)|extern_weak)\s*"
 )
 INTEGER_REGISTERS = 6  # x86-64 System V
 

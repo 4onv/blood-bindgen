@@ -52,6 +52,13 @@ TITLED = {
 }
 
 
+def kind(c) -> K | None:
+    try:
+        return c.kind
+    except ValueError:  # an attribute that these Python bindings do not know, such as flag_enum
+        return None
+
+
 class Source:
     """One C file, split into lines of code and comments. Offsets are in bytes, as in libclang."""
 
@@ -296,21 +303,23 @@ def collect(tu, typedefs: dict[str, str]) -> dict[tuple, str]:
             docs[key] = found
 
     def walk(c, owner: str):
-        if c.kind == K.FUNCTION_DECL:
+        if kind(c) == K.FUNCTION_DECL:
             add(("function", c.spelling), c, "function")
-        elif c.kind == K.MACRO_DEFINITION:
+        elif kind(c) == K.MACRO_DEFINITION:
             docs.pop(("constant", c.spelling), None)  # the last `#define` is the one that counts
             add(("constant", c.spelling), c, "constant")
-        elif c.kind == K.ENUM_DECL:
+        elif kind(c) == K.ENUM_DECL:
             for e in c.get_children():
+                if kind(e) != K.ENUM_CONSTANT_DECL:
+                    continue
                 add(("constant", e.spelling), e, "constant")
-        elif c.kind in (K.STRUCT_DECL, K.UNION_DECL):
+        elif kind(c) in (K.STRUCT_DECL, K.UNION_DECL):
             name = typedefs.get(c.get_usr()) or c.spelling
             if c.is_definition():
                 add(("struct", name), c, "struct")
                 for child in c.get_children():
                     walk(child, name)
-        elif c.kind == K.FIELD_DECL:
+        elif kind(c) == K.FIELD_DECL:
             add(("field", owner, c.spelling), c, "field")
 
     children = list(tu.cursor.get_children())
