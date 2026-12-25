@@ -1,5 +1,6 @@
 """Read a C header with libclang into the model."""
 
+import contextlib
 import ctypes
 import fnmatch
 import os
@@ -7,7 +8,7 @@ import re
 import subprocess
 from collections import Counter
 from dataclasses import replace
-from itertools import takewhile
+from itertools import count, takewhile
 
 from clang import cindex
 from clang.cindex import CursorKind as K
@@ -242,9 +243,10 @@ class Reader:
                 args = [a.type.get_canonical() for a in c.get_arguments()]
                 for t in (a.type for a in c.get_arguments()):
                     k = t.get_canonical()
-                    if k.kind in (T.POINTER, *ARRAY_TYPES) and not read_only(t):
-                        p = k.element_type if k.kind in ARRAY_TYPES else k.get_pointee()
-                        self.written.add(p.get_declaration().get_usr())
+                    with contextlib.suppress(ValueError):  # a type that this libclang does not know: `_Float16`
+                        if k.kind in (T.POINTER, *ARRAY_TYPES) and not read_only(t):
+                            p = k.element_type if k.kind in ARRAY_TYPES else k.get_pointee()
+                            self.written.add(p.get_declaration().get_usr())
                 # `S *new()` or `int open(S **out)`: S belongs to C, so a copy of it must never go back.
                 self.lend([c.result_type.get_canonical(), *(t.get_pointee() for t in args)], c, allowed)
             elif c.kind == K.VAR_DECL and self.package and self.allowed(c):
@@ -407,7 +409,8 @@ class Reader:
         for f, offset, anonymous in members:
             field = f.spelling
             if anonymous:
-                [field] = names.unique([f"anon{len(unnamed)}"], used)
+                field = next(x for n in count() if (x := f"anon{n}") not in used)
+                used.add(field)
                 unnamed.add(field)
             value = None if f.is_bitfield() else self.value(f.type, True, (name, field), made)
             named.append((f, field, offset, value))

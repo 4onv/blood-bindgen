@@ -3,7 +3,13 @@
 import re
 from dataclasses import dataclass
 
-TOKEN = re.compile(r'(//[^\n]*)|("(?:\\.|[^"\\\n])*")|(->|r#\w+|@?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|\d\w*|\S)')
+TOKEN = re.compile(
+    r"""(//[^\n]*)"""
+    r"""|(r(?P<pounds>\#*)"[\s\S]*?"(?P=pounds)|"(?:\\.|[^"\\])*"|'(?:\\.[^'\n]*|[^'\\\n])')"""
+    r"""|(->|@?(?:r\#)?[A-Za-z_]\w*(?:\.(?:r\#)?[A-Za-z_]\w*)*|\d\w*|\S)"""
+)
+# Names that a namespace in front turns into the name of another type.
+BUILTIN = re.compile(r"[iu](8|16|32|64)|f32|f64|bool|C(Long|Size|Ssize|Off|ULong|Str|Fn)|(Mut)?Ptr|Option")
 OPEN, CLOSE = "([{<", ")]}>"
 
 
@@ -46,7 +52,7 @@ class Struct:
 
 class Tokens:
     def __init__(self, text: str):
-        self.items = [m[2] or m[3] for m in TOKEN.finditer(text) if not m[1]]
+        self.items = [m[2] or m[4] for m in TOKEN.finditer(text) if not m[1]]
         self.at = 0
 
     def peek(self) -> str:
@@ -73,38 +79,37 @@ class Tokens:
             depth += (token in ("(", "[", "{")) - (token in (")", "]", "}"))
         return self.items[start : self.at - 1]
 
-    def type(self, lengths: dict) -> Type:
+    def arguments(self) -> list[tuple[str, Type]]:
+        """(mode, type) of each, up to the closing parenthesis."""
+        args = []
+        while not self.accept(")"):
+            args.append((self.take() if self.peek() in ("mut", "move") else "", self.type()))
+            self.accept(",")
+        return args
+
+    def type(self) -> Type:
         token = self.take()
         if token == "[":
-            element, length = self.type(lengths), None
+            element, length = self.type(), None
             if self.accept(";"):
-                text = self.take()
-                text = lengths.get(text, text).replace("_", "")
-                number = re.fullmatch(r"(\d+)(?:[iu](?:8|16|32|64))?", text)
+                number = re.fullmatch(r"(\d+)(?:[iu](?:8|16|32|64))?", self.peek().replace("_", ""))
                 if not number:
-                    raise Unreadable(f"array length {text}")
+                    raise Unreadable(f"array length {self.peek()}")
                 length = int(number[1])
+                self.take()
             self.take("]")
             return Type("[]", (element,), length)
         if token == "(":
-            args = []
-            while not self.accept(")"):
-                self.accept("move")
-                args.append(self.type(lengths))
-                self.accept(",")
+            args = [a for _, a in self.arguments()]
             if self.accept("->"):  # a Blood closure, which crosses to C in its own way
-                return Type("closure", tuple(args), self.type(lengths))
+                return Type("closure", tuple(args), self.type())
             if args:
                 raise Unreadable("tuple")
             return Type("()")
         if token == "fn":
             self.take("(")
-            args = []
-            while not self.accept(")"):
-                mode = self.take() if self.peek() in ("mut", "move") else ""
-                args.append((mode, self.type(lengths)))
-                self.accept(",")
-            return Type("fn", tuple(args), self.type(lengths) if self.accept("->") else None)
+            args = self.arguments()
+            return Type("fn", tuple(args), self.type() if self.accept("->") else None)
         if token.isdigit():  # a lane count, as in simd<f32, 4>
             return Type(token)
         if not re.fullmatch(r"(r#)?[A-Za-z_][\w.]*", token) or token in ("mut", "view", "move"):
@@ -112,13 +117,24 @@ class Tokens:
         args = []
         if self.accept("<"):
             while not self.accept(">"):
-                args.append(self.type(lengths))
+                args.append(self.type())
                 self.accept(",")
-        # `ui.engine.Rect` is the struct `Rect` of another namespace.
-        return Type(token.removeprefix("std.ffi.").rsplit(".")[-1], tuple(args))
+        return Type(unqualified(token.removeprefix("std.ffi.")), tuple(args))
 
 
-def function(t: Tokens, service: str, symbol: str, lengths: dict) -> Function:
+def unqualified(name: str) -> str:
+    """`ui.engine.Rect` is the struct `Rect` of another namespace, but `other.i32` is not `i32`."""
+    last = name.rsplit(".")[-1].removeprefix("r#")
+    return name if BUILTIN.fullmatch(last) else last
+
+
+def quoted(token: str) -> str | None:
+    """The text of a string literal, plain or raw."""
+    m = re.fullmatch(r'(?:r(\#*))?"(.*)"(?(1)\1)', token, re.S)
+    return m[2] if m else None
+
+
+def function(t: Tokens, service: str, symbol: str) -> Function:
     name = t.take().removeprefix("r#")
     f = Function(f"{service}.{name}", symbol or name, [], None, by_attribute=bool(symbol))
     try:
@@ -130,39 +146,56 @@ def function(t: Tokens, service: str, symbol: str, lengths: dict) -> Function:
             mode = t.take() if t.peek() in ("mut", "move") else ""
             parameter = t.take().removeprefix("r#")
             t.take(":")
-            f.params.append(Param(parameter, mode, flat, t.type(lengths)))
+            f.params.append(Param(parameter, mode, flat, t.type()))
             if not t.accept(","):
                 t.take(")")
                 break
         if t.accept("->"):
-            f.result = t.type(lengths)
+            f.result = t.type()
     except Unreadable as e:
         f.problem = f"could not read the declaration: {e}"
     # What follows: effects, then the symbol. It ends where the next declaration starts.
     while t.peek() not in ("", "fn", "pub", "priv", "}") and not t.peek().startswith("@"):
         token = t.take()
-        if token == "=" and t.peek().startswith('"'):
-            f.symbol, f.by_attribute = t.take()[1:-1], False
+        if token == "=" and quoted(t.peek()) is not None:
+            f.symbol, f.by_attribute = quoted(t.take()), False
         elif token in ("{", "(", "["):
             t.block()
     return f
 
 
-def service(t: Tokens, name: str, lengths: dict) -> list[Function]:
-    found, symbol = [], ""
+INDIRECT = "@indirect calls a function pointer, not a symbol"
+
+
+def off_linux(inside: list[str]) -> bool:
+    """Whether `@target(...)` leaves Linux out."""
+    systems = [inside[i + 2] for i, x in enumerate(inside[:-2]) if x == "os"]
+    return bool(systems) and '"linux"' not in systems
+
+
+def service(t: Tokens, name: str) -> list[Function]:
+    found, symbol, off, problem = [], "", False, ""
     while not t.accept("}"):
         token = t.take()
         if token == "fn":
-            found.append(function(t, name, symbol, lengths))
-            symbol = ""
+            f = function(t, name, symbol)
+            f.problem = problem or f.problem
+            found += [] if off else [f]
+            symbol, off, problem = "", False, ""
+        elif token == "@indirect":
+            problem = INDIRECT
         elif token.startswith("@") and t.accept("("):
             inside = t.block()
             if token == "@c_symbol":
-                symbol = inside[0][1:-1]
+                symbol = quoted(inside[0]) if len(inside) == 1 else None
+                if symbol is None:
+                    raise Unreadable("@c_symbol without a name in quotes")
+                problem = "@c_symbol takes the address of the symbol, and does not call it"
+            off |= token == "@target" and off_linux(inside)
     return found
 
 
-def struct(t: Tokens, name: str, layout: str, lengths: dict) -> Struct:
+def struct(t: Tokens, name: str, layout: str) -> Struct:
     s = Struct(name, layout, [])
     if t.accept("<"):
         s.problem = "generic struct"
@@ -179,7 +212,7 @@ def struct(t: Tokens, name: str, layout: str, lengths: dict) -> Struct:
                 body.take()
             field = body.take().removeprefix("r#")
             body.take(":")
-            s.fields.append((field, body.type(lengths)))
+            s.fields.append((field, body.type()))
             body.accept(",")
     except Unreadable as e:
         s.problem = f"could not read the fields: {e}"
@@ -187,28 +220,37 @@ def struct(t: Tokens, name: str, layout: str, lengths: dict) -> Struct:
 
 
 def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct]]:
-    functions, structs, layout = [], {}, ""
-    lengths = {m[1]: m[2] for text in texts for m in re.finditer(r"\bconst (\w+)\s*:\s*\w+\s*=\s*(\d\w*)", text)}
+    functions, structs = [], {}
+    layout, seen = "", set()  # the attributes of the declaration that follows them
     for text in texts:
         t = Tokens(text)
         while t.peek():
             token = t.take()
-            if token == "@repr" and t.accept("("):
-                layout = " ".join(t.block())  # "C , align ( 16 )" is not plain C
+            if token.startswith("@"):
+                inside = t.block() if t.accept("(") else []
+                if token == "@repr":  # "C , align ( 16 )" is not plain C
+                    layout = " ".join(inside).removesuffix(" , nopad")
+                else:
+                    seen.add("off" if token == "@target" and off_linux(inside) else token)
                 continue
-            elif token.startswith("@") and t.accept("("):
-                t.block()
+            if token in ("pub", "priv", "linear", "shareable"):
+                if t.accept("("):
+                    t.block()
                 continue
-            elif token in ("pub", "priv", "linear"):
-                continue
-            elif token == "extern" and t.accept("service"):
+            if token == "extern" and t.accept("service"):
                 name = t.take()
                 t.take("{")
-                functions += service(t, name, lengths)
-            elif token == "struct" and re.fullmatch(r"[A-Za-z_]\w*", t.peek()):
-                s = struct(t, t.take(), layout, lengths)
-                if structs.get(s.name, s) != s:
-                    s.problem = "declared more than once, with differences"
-                structs[s.name] = s
-            layout = ""  # an attribute only belongs to the declaration that follows it
+                found = service(t, name)
+                for f in found:
+                    f.problem = INDIRECT if "@indirect" in seen else f.problem
+                functions += [] if "off" in seen else found
+            elif token == "struct" and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
+                s = struct(t, unqualified(t.take()), layout)
+                if "@align" in seen:
+                    s.problem = "@align changes its layout"
+                if "off" not in seen:
+                    if structs.get(s.name, s) != s:
+                        s.problem = "declared more than once, with differences"
+                    structs[s.name] = s
+            layout, seen = "", set()
     return functions, structs
