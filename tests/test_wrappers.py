@@ -222,4 +222,4 @@ def test_verify_wants_wrappers_c_in_the_manifest(tmp_path):
     manifest = tmp_path / "out/package.blood"
     manifest.write_text(manifest.read_text().replace("common: Link {", "common: Link { // ") + "// ")
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 1 and "package.blood does not compile native/wrappers.c" in out["details"], out
+    assert (code, out["error"]) == (1, "the package is not what generate writes"), out

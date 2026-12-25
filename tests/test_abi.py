@@ -1,6 +1,5 @@
 """What `verify` says about function signatures."""
 
-import pytest
 from test_cli import cli, needs_blood
 
 from blood_bindgen import abi
@@ -25,32 +24,3 @@ def test_functions_named_like_those_of_the_runtime(tmp_path):
     generate(tmp_path, "double free(double x);\ndouble memcmp(double x);\ndouble strtod(double x);\n")
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
-
-
-@needs_blood
-@pytest.mark.parametrize(
-    "error, edit",
-    [
-        # Each name calls the other function, which has the same types.
-        (
-            "function signatures differ from C",
-            lambda text: (
-                text.replace('= "first"', "= ?").replace('= "second"', '= "first"').replace("= ?", '= "second"')
-            ),
-        ),
-        # Nobody calls it, so Blood does not look at its types.
-        (
-            "bindings.blood declares what was not compared",
-            lambda text: text.replace("    fn first(", '    fn ghost(x: i64) = "second"\n    fn first('),
-        ),
-    ],
-    ids=["swapped", "added"],
-)
-def test_verify_rejects_a_binding_to_another_symbol(tmp_path, error, edit):
-    generate(tmp_path, "int first(int x);\nint second(int x);\n")
-    bindings = tmp_path / "out/src/bindings.blood"
-    text = bindings.read_text()
-    assert edit(text) != text
-    bindings.write_text(edit(text))
-    code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert (code, out["error"]) == (1, error), out

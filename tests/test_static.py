@@ -111,7 +111,7 @@ def test_verify_does_not_pass_what_it_did_not_compare(tmp_path):
     changed["options"]["allow"] = ["nothing*"]
     report.write_text(json.dumps(changed))
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert (code, out["details"]) == (1, ["ONE", "f"]), out
+    assert (code, out["error"]) == (1, "the package is not what generate writes"), out
 
 
 @needs_blood
@@ -124,7 +124,7 @@ def test_verify_does_not_pass_a_struct_that_became_opaque(tmp_path):
     changed["options"]["define"] = ["HIDE"]
     report.write_text(json.dumps(changed))
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert (code, out["details"]) == (1, ["S"]), out
+    assert (code, out["error"]) == (1, "the package is not what generate writes"), out
 
 
 def test_clang_that_hangs_is_stopped(tmp_path, monkeypatch):

@@ -108,7 +108,7 @@ def verify(a) -> dict:
     if not pathlib.Path(options["header"]).is_file():
         raise Failure("header not found", "run verify from the folder where you ran generate", [options["header"]])
     reader, lib = read(options, docs=False)
-    return blood.verify(folder, options["name"], reader.header, reader.cflags, lib)
+    return blood.verify(folder, options["name"], reader.header, reader.cflags, options["lib"], lib)
 
 
 def check(a) -> dict:

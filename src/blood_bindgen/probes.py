@@ -313,6 +313,13 @@ def makers(header: str, structs) -> str:
                         f"memcpy((void *)&s{member}, &v, sizeof v); }}"
                     )
                 read = f"(unsigned long long)(*p){member}" if address else f"(*p){member}"
+                kind = getattr(t, "kind", "bool")
+                if kind not in ("bool", "f32", "f64") and not any(isinstance(p, Member) for p in path):
+                    # The values do not show a wrong sign: the cast makes any of them fit.
+                    sets.append(
+                        f"  _Static_assert(((__typeof__(s{member}))-1 < 1) == {int(kind in SIGNED)}, "
+                        f'"{s.name}{member}: the sign differs from C");'
+                    )
                 checks.append(f"  if ({read} != {expected}) return {n};")
             body = f"  {s.c_name} s; memset(&s, 0xAA, sizeof s);\n" + "\n".join(sets)
             if stored:

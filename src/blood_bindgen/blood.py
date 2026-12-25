@@ -3,6 +3,7 @@
 The language changes often. A new Blood release should only need changes in this module.
 """
 
+import itertools
 import json
 import pathlib
 import re
@@ -28,7 +29,6 @@ from .model import (
     Void,
     has_storage,
 )
-from .source import read as read_blood
 
 # Releases that the whole test suite passes with. CI runs the first and the last.
 TESTED = ("0.0.21", "0.0.22", "0.0.23")
@@ -619,30 +619,15 @@ def needs(lib: Library, f) -> tuple:
     return result, [eightbytes(lib, p.type) if p.how == "move" else (0, 0) for p in f.params]
 
 
-def rebound(text: str, lib: Library) -> list[str]:
-    """Functions of bindings.blood that call another symbol than the header gives, or that it does not give.
-    Blood compares the types with those of the calls, but any symbol with the same ones would pass."""
-    expected = {f"C.{f.name}": f.symbol for f in lib.functions}
-    return [
-        f"{f.name}: calls {f.symbol}, the header gives {expected.get(f.name, 'no such function')}"
-        for f in read_blood([text])[0]
-        if expected.get(f.name) != f.symbol
-    ]
-
-
 ABI = "bindgen_abi_"
 
 
-def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib: Library) -> dict:
+def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], libs: list[str], lib: Library) -> dict:
     """Check the bindings in `folder` against C. Works in a temporary folder and needs no compiled library."""
     source = folder / "src/bindings.blood"
     if not source.is_file():
         raise Failure("bindings not found", "pass the folder that `generate -o` wrote", [str(source)])
     text, head = source.read_text(encoding="utf-8"), heading(name, header)
-    # A changed report.json must not pass by comparing less than the bindings declare.
-    if extra := sorted(declared(text) - declared(bindings(head, lib, constants(lib)[0]))):
-        raise Failure("bindings.blood declares what was not compared", REGENERATE, extra[:10], code=1)
-    check_wrappers(folder, text, header, cflags, lib)
     doubt = version_doubt()
     if doubt:
         print(f"blood-bindgen: {doubt}", file=sys.stderr)
@@ -652,6 +637,9 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
         if doubt:
             e.details.insert(0, f"{doubt}: the version may be the cause")
         raise
+    # C cannot tell if the symbol, the mode or the name is the right one, so nothing may differ.
+    if wrong := edits(folder, package(name, header, cflags, libs, lib)[0]):
+        raise Failure("the package is not what generate writes", REGENERATE, wrong, code=1)
     return {"ok": True, "structs_checked": len(lib.structs), "functions_checked": len(lib.functions)}
 
 
@@ -712,31 +700,25 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
             prototypes = "".join(f"{f.prototype};\n" for f in lib.functions if f.body)
             theirs = probes.declarations_ir(header, cflags, names, prototypes)
             wrong = abi.differences(symbols, ours, theirs, {f.symbol: needs(lib, f) for f in lib.functions})
-        wrong = rebound(text, lib) + wrong
         if wrong:
             raise Failure("function signatures differ from C", REGENERATE, wrong[:10], code=1)
 
 
-def check_wrappers(folder: pathlib.Path, text: str, header: str, cflags: list[str], lib: Library):
-    """A wrapper is C that we wrote, so it must be exactly what the header gives now."""
-    wrappers = [f for f in lib.functions if f.body]
-    if not wrappers:
-        return
-    lines = set(text.splitlines())
-    wrong = [f"{f.name}: its declaration in bindings.blood changed" for f in wrappers if declaration(f) not in lines]
-    source, manifest_ = folder / wrap.SOURCE, folder / "package.blood"
-    if not source.is_file() or source.read_text() != wrap.source(header, cflags, lib.functions):
-        wrong.append(f"{wrap.SOURCE} is missing or is not the C generated from the header")
-    # A commented out line compiles nothing.
-    listed = rf'\bc_sources:\s*\[[^\]]*"{re.escape(wrap.SOURCE)}"'
-    if not manifest_.is_file() or not re.search(listed, re.sub(r"//.*", "", manifest_.read_text())):
-        wrong.append(f"package.blood does not compile {wrap.SOURCE}")
-    if wrong:
-        raise Failure("C wrappers differ from the header", REGENERATE, wrong[:10], code=1)
-
-
-def declared(text: str) -> set[str]:
-    return set(re.findall(r"^(?:    fn |pub const |pub struct )([\w#]+(?: \{ priv opaque)?)", text, re.M))
+def edits(folder: pathlib.Path, files: dict[str, str]) -> list[str]:
+    """For each file that is not what `generate` writes, the first line that differs. Comments of Blood do not count."""
+    found = []
+    for name, expected in files.items():
+        path = folder / name
+        actual = path.read_text(encoding="utf-8") if path.is_file() else ""
+        ours, theirs = (
+            [line for line in text.splitlines() if name == wrap.SOURCE or not line.lstrip().startswith("//")]
+            for text in (actual, expected)
+        )
+        for a, b in itertools.zip_longest(ours, theirs, fillvalue="nothing"):
+            if a != b:
+                found.append(f"{name}: found `{a.strip()}`, generate writes `{b.strip()}`")
+                break
+    return found
 
 
 def expect(error: str, out: dict):

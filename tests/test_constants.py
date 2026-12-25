@@ -92,8 +92,7 @@ def test_verify_rejects_a_wrong_constant(good, bad, package, tmp_path):
     assert good in text
     bindings.write_text(text.replace(good, bad))
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    error = "bindings.blood declares what was not compared" if "OTHER" in bad else "constants differ from C"
-    assert (code, out["error"]) == (1, error), out
+    assert (code, out["error"]) == (1, "constants differ from C"), out
 
 
 @needs_blood
