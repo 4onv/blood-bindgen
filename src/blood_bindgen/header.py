@@ -1,5 +1,6 @@
 """Read a C header with libclang into the model."""
 
+import ctypes
 import fnmatch
 import os
 import re
@@ -87,6 +88,13 @@ def takes(function, struct) -> bool:
 
 def is_int(arguments, i: int) -> bool:
     return 0 <= i < len(arguments) and arguments[i].type.get_canonical().kind == T.INT
+
+
+def c_convention(t) -> bool:
+    """Whether a function type is called as C calls by default, the only way Blood knows: not `ms_abi` and the like."""
+    convention = cindex.conf.lib.clang_getFunctionTypeCallingConv
+    convention.argtypes, convention.restype = [cindex.Type], ctypes.c_int
+    return convention(t) == 1  # CXCallingConv_C
 
 
 def round_up(n: int, to: int) -> int:
@@ -545,6 +553,8 @@ class Reader:
         f = p.get_canonical()
         if f.kind != T.FUNCTIONPROTO or f.is_function_variadic():
             raise Skip("callback without a fixed prototype")
+        if not c_convention(f):
+            raise Skip("calling convention")
         args = tuple(self.argument(x) for x in f.argument_types())
         r = f.get_result()
         return Callback(args, None if r.get_canonical().kind == T.VOID else self.nested(r))
@@ -855,6 +865,8 @@ class Reader:
                     # The library does not export a hidden one.
                     if not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
                         raise Skip("hidden symbol")
+                    if not static and not c_convention(c.type.get_canonical()):
+                        raise Skip("calling convention")
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
                     f = Function(name, self.symbols[name], self.params(d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):

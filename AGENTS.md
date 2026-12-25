@@ -17,7 +17,7 @@ If a function is missing, look for its name in `report.json`:
 
 | `why` | What to do |
 |---|---|
-| `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `array of pointers`, `returns a function pointer`, `pointer to a function pointer`, `no prototype` | Write a C function with a plain signature that calls it (below) |
+| `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `array of pointers`, `returns a function pointer`, `pointer to a function pointer`, `no prototype`, `calling convention` | Write a C function with a plain signature that calls it (below) |
 | `union`, `packed or aligned struct`, `anonymous struct`, `const bit-field`, `unaligned member`, `const unaligned member`, `names clash with the generated ones`, `empty struct` | Write C functions that read and write the value |
 | `by-value struct with bit-fields or packed members` | Write a C function that takes a pointer to it |
 | `global variable`, `not a constant`, `pointer`, `struct or union value`, `long double`, `unsupported number type`, `wide string`, `string that is not UTF-8` | Write a C function that returns it |

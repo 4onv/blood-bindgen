@@ -27,6 +27,7 @@ from .model import (
     Void,
     has_storage,
 )
+from .source import read as read_blood
 
 # `enum Keyword` in compiler/syntax/parse/token/kinds.blood
 KEYWORDS = frozenset(
@@ -562,12 +563,70 @@ REGENERATE = (
 )
 
 
+def extent(lib: Library, t) -> tuple[int, int]:
+    """(size, alignment) of a type that is passed by value, so that has its natural layout."""
+    match t:
+        case Array():
+            size, align = extent(lib, t.element)
+            return t.count * size, align
+        case Record():
+            return lib.structs[t.name].size, lib.structs[t.name].align
+    return t.size, t.size
+
+
+def data(lib: Library, t, at: int = 0):
+    """(start, end) of every value in such a type that starts before byte 16: no register holds the rest."""
+    match t:
+        case Array():
+            size = extent(lib, t.element)[0]
+            for i in range(min(t.count, 16)):
+                yield from data(lib, t.element, at + i * size)
+        case Record():
+            s, end = lib.structs[t.name], 0
+            for _, member in s.fields:
+                size, align = extent(lib, member)
+                offset = 0 if s.union else (end + align - 1) // align * align
+                end = offset + size
+                yield from data(lib, member, at + offset)
+        case _:
+            yield at, at + t.size
+
+
+def eightbytes(lib: Library, t) -> tuple[int, int]:
+    """The bytes that hold data in each of the two registers of a struct."""
+    ends = list(data(lib, t))
+    return tuple(max((e - i for a, e in ends if i <= a < i + 8), default=0) for i in (0, 8))
+
+
+def needs(lib: Library, f) -> tuple:
+    """What `abi.same` must know about one function."""
+    result = eightbytes(lib, f.result) if isinstance(f.result, Record) else (0, 0)
+    return result, [eightbytes(lib, p.type) if p.how == "move" else (0, 0) for p in f.params]
+
+
+def rebound(text: str, lib: Library) -> list[str]:
+    """Functions of bindings.blood that call another symbol than the header gives, or that it does not give.
+    Blood compares the types with those of the calls, but any symbol with the same ones would pass."""
+    expected = {f"C.{f.name}": f.symbol for f in lib.functions}
+    return [
+        f"{f.name}: calls {f.symbol}, the header gives {expected.get(f.name, 'no such function')}"
+        for f in read_blood([text])[0]
+        if expected.get(f.name) != f.symbol
+    ]
+
+
+ABI = "bindgen_abi_"
+
+
 def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib: Library) -> dict:
     """Check the bindings in `folder` against C. Works in a temporary folder and needs no compiled library."""
     source = folder / "src/bindings.blood"
     if not source.is_file():
         raise Failure("bindings not found", "pass the folder that `generate -o` wrote", [str(source)])
     text, head = source.read_text(encoding="utf-8"), heading(name, header)
+    # A changed report.json must not pass by comparing less than the bindings declare.
+    if extra := sorted(declared(text) - declared(bindings(head, lib, constants(lib)[0]))):
+        raise Failure("bindings.blood declares what was not compared", REGENERATE, extra[:10], code=1)
     check_wrappers(folder, text, header, cflags, lib)
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
         layouts, signatures = pathlib.Path(tmp, "layouts"), pathlib.Path(tmp, "signatures")
@@ -601,8 +660,9 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
         write(
             signatures,
             {
-                "package.blood": manifest(name, [f.symbol for f in lib.functions], "libs: []"),
-                "src/bindings.blood": text,
+                "package.blood": manifest(name, [ABI + f.symbol for f in lib.functions], "libs: []"),
+                # Under its own name, a symbol like `free` would mix with the runtime's declaration of it.
+                "src/bindings.blood": re.sub(r'(?m)^( *fn .*= )"', rf'\1"{ABI}', text),
                 "src/calls.blood": calls(head, lib),
             },
         )
@@ -612,18 +672,21 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
         with ThreadPoolExecutor() as pool:
             for (error, _), out in zip(checks, pool.map(lambda c: run(*c[1]), checks), strict=True):
                 expect(error, out)
+        wrong = []
         if lib.functions:
-            ours = "\n".join(p.read_text() for p in sorted(pathlib.Path(tmp, "ir").glob("*.ll")))
+            ir = "\n".join(p.read_text() for p in sorted(pathlib.Path(tmp, "ir").glob("*.ll")))
+            # Only the declarations of the renamed symbols, with the prefix taken off again.
+            found = re.findall(rf'^(declare .*@"?){ABI}(.*)$', ir, re.M)
+            ours = "\n".join(before + after for before, after in found)
             symbols = [f.symbol for f in lib.functions]
             # Blood calls a wrapper, so C declares the wrapper: its types are those of the header.
             names = [f.symbol if f.body else f.name for f in lib.functions]
             prototypes = "".join(f"{f.prototype};\n" for f in lib.functions if f.body)
-            wrong = abi.differences(symbols, ours, probes.declarations_ir(header, cflags, names, prototypes))
-            if wrong:
-                raise Failure("function signatures differ from C", REGENERATE, wrong[:10], code=1)
-    # A changed report.json must not pass by comparing less than the bindings declare.
-    if extra := sorted(declared(text) - declared(bindings(head, lib, constants(lib)[0]))):
-        raise Failure("bindings.blood declares what was not compared", REGENERATE, extra[:10], code=1)
+            theirs = probes.declarations_ir(header, cflags, names, prototypes)
+            wrong = abi.differences(symbols, ours, theirs, {f.symbol: needs(lib, f) for f in lib.functions})
+        wrong = rebound(text, lib) + wrong
+        if wrong:
+            raise Failure("function signatures differ from C", REGENERATE, wrong[:10], code=1)
     return {"ok": True, "structs_checked": len(lib.structs), "functions_checked": len(lib.functions)}
 
 
