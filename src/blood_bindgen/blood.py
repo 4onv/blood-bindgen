@@ -8,6 +8,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+import unicodedata
 
 from . import abi, probes, wrap
 from .model import Address, Array, Callback, CString, Failure, Library, Pointer, Record, Scalar, Void
@@ -116,17 +117,48 @@ def signature(function):
     return params, f" -> {result_text(r)}"
 
 
+ESCAPES = {'"': '\\"', "\\": "\\\\", "$": "$$", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\0": "\\0"}
+
+
+def string_literal(value: bytes) -> str | None:
+    """A Blood literal with exactly these bytes, or None: a `str` is always UTF-8."""
+    try:
+        text = value.decode()
+    except UnicodeDecodeError:
+        return None
+    out = []
+    for c in text:
+        if c in ESCAPES:
+            out.append(ESCAPES[c])
+        elif unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp"):  # invisible in an editor
+            out.append(f"\\x{ord(c):02x}" if c.isascii() else f"\\u{{{ord(c):x}}}")
+        else:
+            out.append(c)
+    return '"' + "".join(out) + '"'
+
+
+def constant_value(c) -> str | None:
+    match c.kind:
+        case "string":
+            return string_literal(c.value)
+        case "f32":
+            return f"std.f32.from_bits(0x{c.value:08x}u32)"
+        case "f64":
+            return f"std.f64.from_bits(0x{c.value:016x}u64)"
+        case "bool":
+            return "true" if c.value else "false"
+    return str(c.value)
+
+
 def constants(lib: Library):
     """Constant declarations, plus the constants that Blood cannot spell."""
     lines, skipped = [], []
     for c in lib.constants:
-        if c.kind == "string":
-            if all(32 <= x < 127 and x not in b'"\\$' for x in c.value):
-                lines.append(f'pub const {top_level(c.name)}: str = "{c.value.decode()}"')
-            else:
-                skipped.append({"name": c.name, "kind": "macro", "why": "string with special characters"})
+        value = constant_value(c)
+        if value is None:
+            skipped.append({"name": c.name, "kind": "macro", "why": "string that is not UTF-8"})
         else:
-            lines.append(f"pub const {top_level(c.name)}: {c.kind} = {c.value}")
+            lines.append(f"pub const {top_level(c.name)}: {'str' if c.kind == 'string' else c.kind} = {value}")
     return lines, skipped
 
 
@@ -221,6 +253,30 @@ def layout_tests(head: str, lib: Library) -> str:
             f"            let s = BindgenProbe.{maker}(round)\n" + "\n".join(checks) + "\n        }\n    }\n}"
         )
     return head + "priv extern service BindgenProbe {\n" + "\n".join(service) + "\n}\n\n" + "\n\n".join(tests) + "\n"
+
+
+def constant_tests(head: str, lib: Library) -> str:
+    """Blood reads every constant and compares it with the number or the bytes that C computed."""
+    checks = []
+    for c in lib.constants:
+        if constant_value(c) is None:
+            continue
+        kind, name = "str" if c.kind == "string" else c.kind, top_level(c.name)
+        lines = [f"    let v: {kind} = {name}"]  # the explicit type catches a changed one
+        if c.kind == "string":
+            lines += ["    let b: [u8] = v", f"    assert b.len() == {len(c.value)}"]
+            lines += [f"    assert b == [{', '.join(f'{x}u8' for x in c.value)}]"] if c.value else []
+        elif c.kind in ("f32", "f64"):
+            lines.append(f"    assert v.to_bits() == {c.value}u{c.kind[1:]}")
+        else:
+            lines.append(f"    assert v == {constant_value(c)}")
+        checks.append((c.name, "\n".join(lines)))
+    # One test each would be slow to build; blocks keep the names apart.
+    tests = []
+    for i in range(0, len(checks), 100):
+        body = "".join(f"    {{  // {n}\n{lines}\n    }}\n" for n, lines in checks[i : i + 100])
+        tests.append(f'test "constants from {checks[i][0]} match C" {{\n{body}}}')
+    return head + "\n\n".join(tests) + "\n"
 
 
 def manifest(name: str, symbols: list[str], link: str) -> str:
@@ -327,18 +383,30 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
     check_wrappers(folder, text, header, cflags, lib)
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
         layouts, signatures = pathlib.Path(tmp, "layouts"), pathlib.Path(tmp, "signatures")
+        types = {"src/bindings.blood": text.split("\npub extern service C {")[0] + "\n"}
         if lib.structs:
             # Blood compiles C without our -I and -D, so it gets the preprocessed probe.
             write(
                 layouts,
                 {
                     "package.blood": manifest(name, [f"{probes.MAKER_PREFIX}*"], 'c_sources: ["native/probe.c"]'),
-                    "src/bindings.blood": text.split("\npub extern service C {")[0] + "\n",
+                    **types,
                     "src/layout_tests.blood": layout_tests(head, lib),
                     "native/probe.c": probes.preprocess(probes.makers(header, lib.structs), cflags),
                 },
             )
             expect("struct layouts differ from C", run(layouts, "test", "--json"))
+        if lib.constants:
+            values = pathlib.Path(tmp, "constants")
+            write(
+                values,
+                {
+                    "package.blood": manifest(name, [], "libs: []"),
+                    **types,
+                    "src/constant_tests.blood": constant_tests(head, lib),
+                },
+            )
+            expect("constants differ from C", run(values, "test", "--json"))
         write(
             signatures,
             {

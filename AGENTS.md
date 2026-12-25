@@ -19,7 +19,10 @@ If a function is missing, look for its name in `report.json`:
 |---|---|
 | `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `array of pointers`, `returns a function pointer`, `pointer to a function pointer`, `no prototype` | Write a C function with a plain signature that calls it, and bind that |
 | `union`, `bit-field`, `packed or aligned struct`, `anonymous struct` | Write C functions that read and write the value |
-| `global variable`, `not an integer or string constant` | Write a C function that returns it |
+| `global variable`, `not a constant`, `pointer`, `struct or union value`, `long double`, `unsupported number type`, `wide string`, `string that is not UTF-8` | Write a C function that returns it |
+| `function alias` | Bind the function that the macro names |
+| `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
+| `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
 | `array variable`, `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
 | `the pointer would outlive the call`, `the name is taken` | With `--wrap`: there is no `set_NAME`; write it in C |
 

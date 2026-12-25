@@ -86,8 +86,8 @@ class Struct:
 @dataclass
 class Constant:
     name: str
-    kind: str  # an integer Scalar.kind, or "string"
-    value: int | bytes
+    kind: str  # an integer Scalar.kind, "bool", "f32", "f64" or "string"
+    value: int | bytes  # the bits of a float
 
 
 @dataclass

@@ -43,7 +43,7 @@ A wrong binding often compiles, and then corrupts memory or reads an argument fr
 - **Functions.** Blood and clang both compile a declaration of every function, and `verify` compares how they pass
   each argument and result.
 
-It takes a second or two and does not need the compiled library. C also computes the values of all constants.
+It takes a second or two and does not need the compiled library. C also computes the values of all constants, and Blood compares each one, floats bit by bit.
 
 ## Use
 

@@ -1,7 +1,5 @@
-// skipped: F: not an integer or string constant
-// skipped: PTR: not an integer or string constant
-// skipped: S: string with special characters
-// skipped: TY: not an integer or string constant
+// skipped: PTR: pointer
+// skipped: TY: type
 #define A 1
 #define B (A<<3)
 #define S "x\"y\n"

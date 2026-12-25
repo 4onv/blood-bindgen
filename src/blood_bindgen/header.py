@@ -438,7 +438,7 @@ class Reader:
         known = {c.name for c in self.lib.constants}
         macros = [m for m in dict.fromkeys(macros) if m not in known and m not in seen]
         values, rejected = probes.evaluate_constants(self.header, self.cflags, macros)
-        for name in rejected:
-            self.skip(name, "macro", Skip("not an integer or string constant"))
+        for name, why in rejected.items():
+            self.skip(name, "macro", Skip(why))
         self.lib.constants += values
         return self.lib
