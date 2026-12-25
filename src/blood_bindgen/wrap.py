@@ -81,7 +81,8 @@ def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[
 
     def build(some):
         source = definitions(header, some)
-        return subprocess.run([*command, *cflags, "-x", "c", "-"], input=source, capture_output=True, text=True)
+        args = [*command, *cflags, "-x", "c", "-"]
+        return subprocess.run(args, input=source, capture_output=True, text=True, timeout=probes.TIMEOUT)
 
     left, bad = [f for f in functions if f.body], []
     # Again after dropping some: an error can hide the ones of a later stage.

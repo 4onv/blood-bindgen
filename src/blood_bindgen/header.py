@@ -139,6 +139,9 @@ class Reader:
             )
         # Absolute, because the C probes are compiled from other folders.
         self.header = os.path.abspath(header)
+        # Both go inside `#include "..."`, where a quote would end the name and include another file.
+        if bad := [p for p in (self.header, *before) if re.search(r'["\r\n]', p)]:
+            raise Failure("unusable header path", "rename it: no quotes or line breaks", [repr(p) for p in bad])
         self.allow = allow
         self.package = package  # set by --wrap
         self.include = [os.path.abspath(p) for p in include]
@@ -162,7 +165,7 @@ class Reader:
     def parse(self):
         try:
             resources = subprocess.run(
-                ["clang", "-print-resource-dir"], capture_output=True, text=True, check=True
+                ["clang", "-print-resource-dir"], capture_output=True, text=True, check=True, timeout=probes.TIMEOUT
             ).stdout.strip()
         except (OSError, subprocess.CalledProcessError) as e:
             raise Failure("clang is not available", "install clang and put it on PATH", [str(e)]) from e
@@ -856,6 +859,9 @@ class Reader:
                     f = Function(name, self.symbols[name], self.params(d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         wrap.function(self.package, d, f)
+                    # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", f.symbol):
+                        raise Skip("symbol that Blood cannot write")
                     self.lib.functions.append(f)
                 except Skip as e:
                     self.skip(name, "function", e)

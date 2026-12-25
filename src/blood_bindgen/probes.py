@@ -1,4 +1,4 @@
-"""The C side: constants are evaluated by C, and struct values are built by C."""
+"""The C side: clang evaluates the constants, and struct values are built by C."""
 
 import os
 import pathlib
@@ -10,94 +10,81 @@ from .model import Array, Constant, Failure, Member, Record, Storage, has_storag
 
 MAKER_PREFIX = "bindgen_make_"
 CHECKER_PREFIX = "bindgen_check_"
+TIMEOUT = 600  # seconds for one run of clang or Blood
 SIGNED = ("i8", "i16", "i32", "i64", "long", "ssize_t", "off_t")
 
-PRINTERS = r"""
-#include <stdio.h>
-#include <string.h>
-#undef main
-// Every name here has a prefix: a macro of the header may be called `n` or `v`.
-#define BINDGEN_PRINTER(name, type, format) \
-    static void bindgen_##name(const char *bindgen_n, type bindgen_v) { \
-        printf(#name " %s %" format "\n", bindgen_n, bindgen_v); }
-BINDGEN_PRINTER(i8, signed char, "d")
-BINDGEN_PRINTER(u8, unsigned char, "u")
-BINDGEN_PRINTER(i16, short, "d")
-BINDGEN_PRINTER(u16, unsigned short, "u")
-BINDGEN_PRINTER(bool, _Bool, "d")
-BINDGEN_PRINTER(i32, int, "d")
-BINDGEN_PRINTER(u32, unsigned, "u")
-BINDGEN_PRINTER(i64, long long, "lld")
-BINDGEN_PRINTER(u64, unsigned long long, "llu")
-// Floats travel as their bits, so that no digit, sign or NaN payload is lost.
-static void bindgen_f32(const char *bindgen_n, float bindgen_v) {
-    unsigned bindgen_b; memcpy(&bindgen_b, &bindgen_v, 4); printf("f32 %s %u\n", bindgen_n, bindgen_b); }
-static void bindgen_f64(const char *bindgen_n, double bindgen_v) {
-    unsigned long long bindgen_b; memcpy(&bindgen_b, &bindgen_v, 8); printf("f64 %s %llu\n", bindgen_n, bindgen_b); }
+# The order of `BINDGEN_NUMBER`: kind 1 is i8.
+KINDS = ("i8", "u8", "i16", "u16", "bool", "i32", "u32", "i64", "u64", "f32", "f64")
+
+# Nothing is run: each constant initializes a static variable, whose value is read in the IR of clang.
+GLOBALS = r"""
+// Every name here has a prefix: a macro of the header may be called `n` or `v`. These three would change the result.
+#undef static
+#undef _Generic
+#undef __builtin_bit_cast
 // A second argument is an error: `#define RGB 1, 2, 3` is not one value.
 static void bindgen_one(_Bool bindgen_v) {}
-// `+ 0` promotes the narrow types that a cast gives, so they are matched first.
-#define BINDGEN_NUMBER(n, x) { (void)sizeof((bindgen_one(x), 0)); static __typeof__((x) + 0) bindgen_k = (x); \
-    _Generic((x), char: bindgen_i8, signed char: bindgen_i8, unsigned char: bindgen_u8, short: bindgen_i16, \
-    unsigned short: bindgen_u16, _Bool: bindgen_bool, default: _Generic(bindgen_k, int: bindgen_i32, \
-    unsigned: bindgen_u32, long: bindgen_i64, long long: bindgen_i64, unsigned long: bindgen_u64, \
-    unsigned long long: bindgen_u64, float: bindgen_f32, double: bindgen_f64))(n, bindgen_k); }
+// The kind and the value: integers are extended to 64 bits and floats are their bits, so nothing is lost.
+// `+ 0` promotes the narrow types that a cast gives, so they are matched first. No braces around `x`: a macro
+// with a `;` would end the function there, and the next line would be blamed too.
+#define BINDGEN_NUMBER(i, x) { (void)sizeof((bindgen_one(x), 0)); static int bindgen_k##i = \
+    _Generic((x), char: (char)-1 < 0 ? 1 : 2, signed char: 1, unsigned char: 2, short: 3, unsigned short: 4, \
+    _Bool: 5, default: _Generic((x) + 0, int: 6, unsigned: 7, long: 8, long long: 8, unsigned long: 9, \
+    unsigned long long: 9, float: 10, double: 11)); static unsigned long long bindgen_v##i = _Generic((x) + 0, \
+    float: __builtin_bit_cast(unsigned, _Generic((x) + 0, float: (x), default: 0.f)), \
+    double: __builtin_bit_cast(unsigned long long, _Generic((x) + 0, double: (x), default: 0.)), \
+    default: (x)); }
 // Only a string literal can initialize an array.
-#define BINDGEN_STRING(n, x) { (void)sizeof(x); static const char bindgen_k[] = x; printf("string %s ", n); \
-    for (unsigned long bindgen_i = 0; bindgen_i + 1 < sizeof bindgen_k; bindgen_i++) \
-        printf("%02x", (unsigned char)bindgen_k[bindgen_i]); puts(""); }
-int main(void) {
+#define BINDGEN_STRING(i, x) { (void)sizeof(x); static const char bindgen_v##i[] = x; }
+void bindgen_constants(void) {
 """
+# A variable in the IR. An address, as in `(long)&errno`, is not a number, so it does not match.
+VARIABLE = r"^@bindgen_constants\.bindgen_{}(\d+) = internal (?:global|constant) "
 
 
 def evaluate_constants(header: str, cflags: list[str], names: list[str]):
-    """Returns ([Constant], {rejected_name: why}). C computes every value and its type."""
-    values, lines = {}, {}
+    """Returns ([Constant], {rejected_name: why}). clang computes every value and its type."""
+    values, found = {}, {}
     for macro in ("BINDGEN_NUMBER", "BINDGEN_STRING"):
-        left = [n for n in names if n not in values]
-        for line in print_constants(header, cflags, left, macro).splitlines():
-            kind, name, value = (line.split(" ", 2) + [""])[:3]
-            values[name] = Constant(name, kind, bytes.fromhex(value) if kind == "string" else int(value))
-            lines.setdefault(macro, {})[name] = line
+        found[macro] = compile_constants(header, cflags, [n for n in names if n not in values], macro)
+        values |= found[macro]
     # A second time, as if from another file, line and day: `__LINE__` and friends are not constants.
     moved = set()
-    for macro, first in lines.items():
-        again = print_constants(header, cflags, list(first), macro, moved=True).splitlines()
-        moved |= {n for n, line in first.items() if line not in again}
+    for macro, first in found.items():
+        again = compile_constants(header, cflags, list(first), macro, moved=True)
+        moved |= {n for n, c in first.items() if again.get(n) != c}
     rejected = rejection_reasons(header, cflags, [n for n in names if n not in values])
     rejected |= dict.fromkeys([n for n in names if n in moved], "depends on where it is used")
     return [values[n] for n in names if n in values and n not in moved], rejected
 
 
-def print_constants(header: str, cflags: list[str], names: list[str], macro: str, moved: bool = False) -> str:
-    """Compile one line per name, drop the lines that fail, and run the rest."""
-    head = f'#include "{header}"\n' + PRINTERS
-    env = None
-    if moved:
-        epoch = "86401" if os.environ.get("SOURCE_DATE_EPOCH") == "0" else "0"
-        env = {**os.environ, "SOURCE_DATE_EPOCH": epoch}
+def compile_constants(header: str, cflags: list[str], names: list[str], macro: str, moved: bool = False) -> dict:
+    """Compile one line per name, drop the lines that fail, and read the values of the rest."""
+    head = f'#include "{header}"\n' + GLOBALS
+    epoch = "86401" if os.environ.get("SOURCE_DATE_EPOCH") == "0" else "0"
+    env = {**os.environ, "SOURCE_DATE_EPOCH": epoch} if moved else None
     with tempfile.TemporaryDirectory() as tmp:
-        source, program = pathlib.Path(tmp, "constants.c"), f"{tmp}/constants"
+        source = pathlib.Path(tmp, "constants.c")
         # Moved, the lines are in an included file: another `__INCLUDE_LEVEL__`, `__FILE__` and `__LINE__`.
         lines_file = pathlib.Path(tmp, "elsewhere.h") if moved else source
         first_line = 9000 if moved else head.count("\n") + 1
         while names:
-            body = "".join(f'{macro}("{n}", {n})\n' for n in names) + "return 0; }\n"
+            body = "".join(f"{macro}({i}, {n})\n" for i, n in enumerate(names)) + "}\n"
             if moved:
                 source.write_text(head + '(void)__COUNTER__;\n#include "elsewhere.h"\n')
                 lines_file.write_text("#line 9000\n" + body)
             else:
                 source.write_text(head + body)
             r = subprocess.run(
-                ["clang", "-w", "-ferror-limit=0", *cflags, str(source), "-o", program],
+                ["clang", "-w", "-ferror-limit=0", *cflags, "-S", "-emit-llvm", "-O0", str(source), "-o", "-"],
                 capture_output=True,
                 text=True,
                 env=env,
+                timeout=TIMEOUT,
             )
             if r.returncode == 0:
-                return subprocess.run([program], capture_output=True, text=True, check=True).stdout
-            errors = re.findall(rf"{re.escape(str(lines_file))}:(\d+):\d+: error", r.stderr)
-            bad = {int(m) - first_line for m in errors}
+                return read_constants(r.stdout, names, macro)
+            bad = {int(m) - first_line for m in re.findall(rf"{re.escape(str(lines_file))}:(\d+):\d+: error", r.stderr)}
             good = [n for i, n in enumerate(names) if i not in bad]
             if len(good) == len(names):
                 raise Failure(
@@ -106,7 +93,26 @@ def print_constants(header: str, cflags: list[str], names: list[str], macro: str
                     r.stderr.replace(tmp, "<tmp>").strip().splitlines()[-10:],
                 )
             names = good
-    return ""
+    return {}
+
+
+def read_constants(ir: str, names: list[str], macro: str) -> dict:
+    """{name: Constant} from the variables of `compile_constants`."""
+    # An `__asm__` label of the header may take the name of a variable, and clang then renames ours to `name.1`.
+    if re.search(r"^@bindgen_constants\.\w+\.\d", ir, re.M):
+        raise Failure("could not evaluate constants", "the header must not define symbols named bindgen_*", [])
+    if macro == "BINDGEN_NUMBER":
+        kinds = dict(re.findall(VARIABLE.format("k") + r"i32 (\d+)", ir, re.M))
+        numbers = re.findall(VARIABLE.format("v") + r"i64 (-?\d+)", ir, re.M)
+        found = [(i, KINDS[int(kinds[i]) - 1], int(v)) for i, v in numbers]
+        return {names[int(i)]: Constant(names[int(i)], k, v if k[0] == "i" else v % 2**64) for i, k, v in found}
+    out = {}
+    for i, size, text in re.findall(VARIABLE.format("v") + r'\[(\d+) x i8\] (?:zeroinitializer|c"([^"]*)")', ir, re.M):
+        # LLVM writes `\\` and `\xx`, and all zeros as `zeroinitializer`. The last byte is the NUL.
+        text = text.replace(r"\\", r"\5C").encode()
+        value = re.sub(rb"\\(..)", lambda m: bytes.fromhex(m[1].decode()), text) or bytes(int(size))
+        out[names[int(i)]] = Constant(names[int(i)], "string", value[:-1])
+    return out
 
 
 # Why a macro is not a constant: the first test that compiles names it. Each asks C about the macro `x`.
@@ -155,6 +161,7 @@ def compiling(header: str, cflags: list[str], names: list[str], test: str) -> li
             input=source,
             capture_output=True,
             text=True,
+            timeout=TIMEOUT,
         )
         if r.returncode == 0:
             break
@@ -325,7 +332,7 @@ def makers(header: str, structs) -> str:
 
 def compile_c(source: str, *args: str, env: dict | None = None) -> str:
     command = ["clang", "-w", *args, "-x", "c", "-", "-o", "-"]
-    r = subprocess.run(command, input=source, capture_output=True, text=True, env=env)
+    r = subprocess.run(command, input=source, capture_output=True, text=True, env=env, timeout=TIMEOUT)
     if r.returncode:
         raise Failure(
             "clang could not compile the checks",

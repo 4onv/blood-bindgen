@@ -470,7 +470,7 @@ def heading(name: str, header: str) -> str:
 def package(name: str, header: str, cflags: list[str], libs: list[str], lib: Library):
     """The package for the user: ({relative path: content}, report)."""
     constant_lines, skipped = constants(lib)
-    link = "libs: [" + ", ".join(f'"{x}"' for x in libs) + "]"
+    link = "libs: [" + ", ".join(string_literal(x.encode()) for x in libs) + "]"
     wrapped = any(f.body for f in lib.functions)
     if wrapped:
         link = f'c_sources: ["{wrap.SOURCE}"], {link}'
@@ -515,7 +515,9 @@ def run(folder: pathlib.Path, *args: str) -> dict:
     try:
         # Without --db, Blood would keep about 80 MB in ~/.cache for every temporary folder.
         command = ["blood", *args, "--db", f"{folder}/.store"]
-        r = subprocess.run(command, cwd=folder, capture_output=True, text=True, errors="replace")
+        r = subprocess.run(
+            command, cwd=folder, capture_output=True, text=True, errors="replace", timeout=probes.TIMEOUT
+        )
     except FileNotFoundError as e:
         raise Failure("blood is not available", "install Blood and add ~/.blood/bin to PATH", [str(e)]) from e
     try:
@@ -619,6 +621,9 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
             wrong = abi.differences(symbols, ours, probes.declarations_ir(header, cflags, names, prototypes))
             if wrong:
                 raise Failure("function signatures differ from C", REGENERATE, wrong[:10], code=1)
+    # A changed report.json must not pass by comparing less than the bindings declare.
+    if extra := sorted(declared(text) - declared(bindings(head, lib, constants(lib)[0]))):
+        raise Failure("bindings.blood declares what was not compared", REGENERATE, extra[:10], code=1)
     return {"ok": True, "structs_checked": len(lib.structs), "functions_checked": len(lib.functions)}
 
 
@@ -638,6 +643,10 @@ def check_wrappers(folder: pathlib.Path, text: str, header: str, cflags: list[st
         wrong.append(f"package.blood does not compile {wrap.SOURCE}")
     if wrong:
         raise Failure("C wrappers differ from the header", REGENERATE, wrong[:10], code=1)
+
+
+def declared(text: str) -> set[str]:
+    return set(re.findall(r"^(?:    fn |pub const |pub struct )([\w#]+(?: \{ priv opaque)?)", text, re.M))
 
 
 def expect(error: str, out: dict):
