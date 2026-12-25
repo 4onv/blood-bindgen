@@ -7,6 +7,7 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +29,9 @@ from .model import (
     has_storage,
 )
 from .source import read as read_blood
+
+# Releases that the whole test suite passes with. CI runs the first and the last.
+TESTED = ("0.0.21", "0.0.22", "0.0.23")
 
 # `enum Keyword` in compiler/syntax/parse/token/kinds.blood
 KEYWORDS = frozenset(
@@ -528,6 +532,18 @@ def run(folder: pathlib.Path, *args: str) -> dict:
     return out
 
 
+def version_doubt() -> str | None:
+    """Why the installed Blood may be what makes `verify` fail."""
+    try:
+        r = subprocess.run(["blood", "--version"], cwd=tempfile.gettempdir(), capture_output=True, text=True)
+    except OSError:
+        return None  # `run` reports it
+    version = (r.stdout.split() + ["", "unknown"])[1]
+    if version in TESTED:
+        return None
+    return f"Blood {version} is not tested with blood-bindgen (tested: {TESTED[0]} to {TESTED[-1]})"
+
+
 def stable(text: str) -> str:
     """Drop temporary paths, which change on every run."""
     text = re.sub(r"\s*\(link [^)]*\)", "", text)
@@ -627,6 +643,19 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
     if extra := sorted(declared(text) - declared(bindings(head, lib, constants(lib)[0]))):
         raise Failure("bindings.blood declares what was not compared", REGENERATE, extra[:10], code=1)
     check_wrappers(folder, text, header, cflags, lib)
+    doubt = version_doubt()
+    if doubt:
+        print(f"blood-bindgen: {doubt}", file=sys.stderr)
+    try:
+        compare(text, head, name, header, cflags, lib)
+    except Failure as e:
+        if doubt:
+            e.details.insert(0, f"{doubt}: the version may be the cause")
+        raise
+    return {"ok": True, "structs_checked": len(lib.structs), "functions_checked": len(lib.functions)}
+
+
+def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib: Library):
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
         layouts, signatures = pathlib.Path(tmp, "layouts"), pathlib.Path(tmp, "signatures")
         types = {"src/bindings.blood": text.split("\npub extern service C {")[0] + "\n"}
@@ -686,7 +715,6 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
         wrong = rebound(text, lib) + wrong
         if wrong:
             raise Failure("function signatures differ from C", REGENERATE, wrong[:10], code=1)
-    return {"ok": True, "structs_checked": len(lib.structs), "functions_checked": len(lib.functions)}
 
 
 def check_wrappers(folder: pathlib.Path, text: str, header: str, cflags: list[str], lib: Library):

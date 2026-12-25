@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Works with Blood 0.0.21 to 0.0.23. `verify` warns about any other version.
 - Structs have `T.zero()`.
 - A `const T x[4]` parameter is read-only in Blood too.
 - `check` rejects a pointer or slice of `CStr`, and accepts your own struct where C takes `void *`.

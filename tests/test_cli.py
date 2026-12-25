@@ -339,3 +339,30 @@ def test_generate_keeps_the_files_of_the_user(file, header, tmp_path):
     code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
     assert code == 2 and out["details"] == [str(mine)], out
     assert tree(tmp_path / "out") == {file: b"mine"}
+
+
+def blood_of_version(version, tmp_path, otherwise):
+    """PATH with a `blood` that reports `version` and runs the shell line `otherwise` for anything else."""
+    script = tmp_path / "bin/blood"
+    script.parent.mkdir()
+    script.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "blood {version} (#0)" && exit\n{otherwise}\n')
+    script.chmod(0o755)
+    return {"PATH": f"{script.parent}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("version, doubted", [("9.9.9", True), ("0.0.23", False)], ids=["untested", "tested"])
+def test_a_failure_with_an_untested_blood_says_so(version, doubted, header, tmp_path):
+    cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    code, out, r = cli("verify", tmp_path / "out", env=blood_of_version(version, tmp_path, "echo broken >&2; exit 1"))
+    assert code == 1 and out["details"]
+    assert ("Blood 9.9.9 is not tested" in out["details"][0]) == doubted, out
+    assert ("not tested" in r.stderr) == doubted, r.stderr
+
+
+@needs_blood
+def test_verify_goes_on_with_an_untested_blood(header, tmp_path):
+    cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    env = blood_of_version("9.9.9", tmp_path, f'exec "{shutil.which("blood")}" "$@"')
+    code, out, r = cli("verify", tmp_path / "out", env=env)
+    assert (code, out["ok"]) == (0, True), out
+    assert len(r.stderr.splitlines()) == 1 and "Blood 9.9.9 is not tested" in r.stderr, r.stderr
