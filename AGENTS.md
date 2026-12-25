@@ -31,4 +31,7 @@ For `static inline`, function pointers and global variables, try `generate --wra
 
 If the name is not there either, an included header declares it: add `--allow 'prefix*'`.
 
+To check bindings that somebody wrote by hand, run `blood-bindgen check HEADER BINDINGS.blood`. An `unchecked` entry
+is not a correct one.
+
 To change blood-bindgen itself, read [CONTRIBUTING.md](CONTRIBUTING.md).

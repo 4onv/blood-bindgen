@@ -1,6 +1,6 @@
 """Commands. stdout is one JSON object, except for --help; stderr is for people.
 
-Exit codes: 0 success, 1 verification failed, 2 usage error or invalid header.
+Exit codes: 0 success, 1 verification failed or wrong bindings, 2 usage error or invalid header.
 """
 
 import argparse
@@ -46,6 +46,13 @@ def arguments(argv):
     g.add_argument("-o", dest="out", required=True, metavar="DIR")
     v = commands.add_parser("verify", help="check a generated package against the C header")
     v.add_argument("dir")
+    c = commands.add_parser("check", help="compare hand-written Blood declarations with the C header")
+    c.add_argument("header")
+    c.add_argument("bindings", nargs="+", metavar="BINDINGS.blood")
+    c.add_argument("-I", dest="include", action="append", default=[], metavar="DIR")
+    c.add_argument("-D", dest="define", action="append", default=[], metavar="X")
+    c.add_argument("--include", dest="before", action="append", default=[], metavar="HEADER")
+    c.add_argument("--struct", action="append", default=[], metavar="BLOOD=C", help="pair two structs (repeatable)")
     return parser.parse_args(argv)
 
 
@@ -96,11 +103,20 @@ def verify(a) -> dict:
     return blood.verify(folder, options["name"], reader.header, reader.cflags, lib)
 
 
+def check(a) -> dict:
+    try:
+        from .check import check  # here, so a broken libclang is reported as JSON
+    except ImportError as e:
+        raise Failure("libclang is not available", "pip install libclang", [str(e)]) from e
+    return check(a.header, a.bindings, a.include, a.define, a.before, a.struct)
+
+
 def main(argv=None):
     code = 0
     try:
         a = arguments(argv)
-        result = generate(a) if a.command == "generate" else verify(a)
+        result = {"generate": generate, "verify": verify, "check": check}[a.command](a)
+        code = 1 if a.command == "check" and result["incorrect"] else 0
     except Failure as e:
         code, result = e.code, {"ok": False, "error": e.error, "details": e.details, "fix": e.fix}
     except Exception as e:  # the caller always gets JSON
@@ -113,7 +129,7 @@ def main(argv=None):
                 "fix": "check paths and permissions; otherwise report a blood-bindgen bug",
             },
         )
-    if code:
+    if "error" in result:
         print(f"blood-bindgen: {result['error']}. {result['fix']}", *result["details"], sep="\n", file=sys.stderr)
     print(json.dumps(result))
     sys.exit(code)

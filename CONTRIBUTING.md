@@ -41,6 +41,8 @@ To add a library, add a line to `tests/libraries.txt`.
 | `blood.py` | Everything that depends on Blood's syntax or command line |
 | `probes.py` | The C side of the checks |
 | `abi.py` | Compares how Blood and clang pass arguments |
+| `source.py` | Reads Blood files written by hand |
+| `check.py` | Compares them with the header |
 
 ## Rules
 

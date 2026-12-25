@@ -51,6 +51,7 @@ It takes a second or two and does not need the compiled library. C also computes
 blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
                        [--include HEADER] [-I DIR] [-D MACRO] [--wrap]
 blood-bindgen verify DIR
+blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
 ```
 
 - `generate` binds what `HEADER` itself declares. If the declarations are in headers that it includes, add
@@ -74,6 +75,26 @@ blood-bindgen verify DIR
 
 Both commands print one JSON object on stdout, and messages for people on stderr. The exit code is 0 for success, 1 if
 the bindings are wrong, and 2 for a usage error or an invalid header. Errors have `error`, `details` and `fix`.
+
+### Check bindings written by hand
+
+`check` compares the `extern service` declarations and `@repr(C)` structs of any Blood files with a C header. Pass
+every file that declares a type the services use.
+
+```console
+$ blood-bindgen check raylib.h src/api.blood src/types.blood -I vendor/raylib
+```
+
+The JSON has three lists: `correct`, `incorrect` with each difference, and `unchecked` with the reason. `ok` is false,
+and the exit code is 1, only if something is incorrect: read `unchecked` too.
+
+Functions are found by their symbol. A struct is paired with the C struct that the signatures put in its place, or else
+by an equal or similar name. A pair guessed from a similar name is never reported as incorrect: confirm it with
+`--struct Blood=C`.
+
+A correct entry says that the types agree. It cannot say who frees a pointer or how long a buffer lives. `not_stated`
+lists what a handle, a `u64` or an untyped pointer does not say, so nothing was compared there. `check` does not run
+Blood, so it does not tell you if the files compile.
 
 ### From another package
 
