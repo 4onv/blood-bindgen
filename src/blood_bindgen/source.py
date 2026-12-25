@@ -14,7 +14,7 @@ class Unreadable(Exception):
 @dataclass(frozen=True)
 class Type:
     name: str  # "[]" for a slice or array, "()", "fn", or the name without std.ffi.
-    args: tuple = ()  # element, type arguments, or ((move, type), ...) of a fn
+    args: tuple = ()  # element, type arguments, or ((mode, type), ...) of a fn
     extra: object = None  # array length, or result of a fn
 
 
@@ -33,6 +33,7 @@ class Function:
     params: list
     result: Type | None
     problem: str = ""
+    by_attribute: bool = False  # the symbol is from `@c_symbol`: with `= "..."` Blood calls it
 
 
 @dataclass
@@ -100,8 +101,8 @@ class Tokens:
             self.take("(")
             args = []
             while not self.accept(")"):
-                move = self.accept("move")
-                args.append((move, self.type(lengths)))
+                mode = self.take() if self.peek() in ("mut", "move") else ""
+                args.append((mode, self.type(lengths)))
                 self.accept(",")
             return Type("fn", tuple(args), self.type(lengths) if self.accept("->") else None)
         if token.isdigit():  # a lane count, as in simd<f32, 4>
@@ -119,7 +120,7 @@ class Tokens:
 
 def function(t: Tokens, service: str, symbol: str, lengths: dict) -> Function:
     name = t.take().removeprefix("r#")
-    f = Function(f"{service}.{name}", symbol or name, [], None)
+    f = Function(f"{service}.{name}", symbol or name, [], None, by_attribute=bool(symbol))
     try:
         t.take("(")
         while not t.accept(")"):
@@ -141,7 +142,7 @@ def function(t: Tokens, service: str, symbol: str, lengths: dict) -> Function:
     while t.peek() not in ("", "fn", "pub", "priv", "}") and not t.peek().startswith("@"):
         token = t.take()
         if token == "=" and t.peek().startswith('"'):
-            f.symbol = t.take()[1:-1]
+            f.symbol, f.by_attribute = t.take()[1:-1], False
         elif token in ("{", "(", "["):
             t.block()
     return f

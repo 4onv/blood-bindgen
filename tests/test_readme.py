@@ -1,0 +1,87 @@
+"""Runs the commands and snippets of README.md and AGENTS.md as they are written."""
+
+import json
+import pathlib
+import re
+import shlex
+import subprocess
+
+import pytest
+from test_cli import cli, needs_blood
+
+from blood_bindgen.cli import arguments
+
+ROOT = pathlib.Path(__file__).parent.parent
+README = (ROOT / "README.md").read_text()
+AGENTS = (ROOT / "AGENTS.md").read_text()
+needs = {name: pytest.mark.skipif(not pathlib.Path("/usr/include", name).is_file(), reason=f"no {name}")
+         for name in ("sqlite3.h", "zlib.h", "zstd.h")}  # fmt: skip
+
+
+def blocks(text: str, language: str) -> list[str]:
+    return [body for found, body in re.findall(r"^```(\w*)\n(.*?)^```$", text, re.M | re.S) if found == language]
+
+
+def run(command: str, folder) -> dict:
+    program, *args = shlex.split(command)
+    assert program == "blood-bindgen", command
+    code, out, _ = cli(*args, cwd=folder)
+    assert (code, out["ok"]) == (0, True), out
+    return out
+
+
+def blood(folder, *args) -> str:
+    r = subprocess.run(["blood", *args, "--db", folder / ".store"], cwd=folder, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout
+
+
+@needs_blood
+@needs["zstd.h"]
+def test_first_example(tmp_path):
+    lines = blocks(README, "console")[0].strip().splitlines()
+    for command, shown in zip(lines[::3], lines[1::3], strict=True):
+        # The counts depend on the version of the library.
+        assert run(command.removeprefix("$ "), tmp_path).keys() == json.loads(shown).keys()
+    snippet = next(b for b in blocks(README, "blood") if b.startswith("// zstd/"))
+    (tmp_path / "zstd/src/zstd_tests.blood").write_text(snippet)
+    blood(tmp_path / "zstd", "test")
+
+
+@needs_blood
+@needs["sqlite3.h"]
+def test_workspace(tmp_path):
+    run(re.search(r"`(blood-bindgen generate .*?sqlite3\.h.*?)`", AGENTS)[1], tmp_path)
+    run("blood-bindgen verify sqlite", tmp_path)
+    snippet = next(b for b in blocks(README, "blood") if b.startswith("// workspace.blood"))
+    for name, content in zip(*[iter(re.split(r"^// (\S+\.blood)\n", snippet, flags=re.M)[1:])] * 2, strict=True):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(content)
+    assert blood(tmp_path, "run", "app.main") == "2 rows\n"
+    check = next(b for b in blocks(README, "console") if " check " in b)
+    out = run(check.strip().removeprefix("$ "), tmp_path)
+    assert not out["unchecked"] and any(e["function"] == "Sql.exec" for e in out["correct"])
+
+
+@needs_blood
+@needs["zlib.h"]
+def test_c_function_of_your_own(tmp_path):
+    (tmp_path / "mine.h").write_text(blocks(AGENTS, "c")[0])
+    run(blocks(AGENTS, "sh")[0].strip(), tmp_path)
+    run("blood-bindgen verify zlib", tmp_path)
+    assert "fn mine_deflate_init(" in (tmp_path / "zlib/src/bindings.blood").read_text()
+
+
+def test_links_to_headings_exist():
+    anchors = {re.sub(r"[^\w -]", "", h).lower().replace(" ", "-") for h in re.findall(r"^#+ (.+)$", README, re.M)}
+    assert set(re.findall(r"\]\(#([^)]+)\)", README)) <= anchors
+
+
+def test_usage_lists_the_real_options():
+    usage = next(b for b in blocks(README, "") if b.startswith("blood-bindgen generate HEADER"))
+    for command, required in (("generate", ["h", "--name", "n", "-o", "o"]), ("verify", ["d"]), ("check", ["h", "b"])):
+        line = re.search(rf"blood-bindgen {command} .*?(?=\nblood-bindgen|\Z)", usage, re.S)[0]
+        options = vars(arguments([command, *required]))
+        assert len(set(re.findall(r"(?<![\w-])--?[A-Za-z]+", line))) == len(options) - 1 - ("header" in options) - (
+            "dir" in options or "bindings" in options
+        )

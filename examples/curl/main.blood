@@ -1,0 +1,60 @@
+/// Downloads a URL into memory: `blood run app.main -- http://localhost:8000/`.
+/// Bindings, with the C functions of easy.h:
+/// `blood-bindgen generate app/easy.h --name curl --lib curl --wrap --allow 'curl_*' --allow 'CURL*' --allow 'easy_*' -o curl`
+namespace app
+
+/// What the callback fills. It is `@repr(C)`, so its address can cross C.
+@repr(C)
+struct Body { length: u64, bytes: [u8; 65536] }
+
+@derive(Copy)
+struct CurlError { code: u32 }
+
+/// curl calls this with each piece of the body. To return less than it got makes curl stop with an error.
+@c_fn("app_on_data")
+fn on_data(data: std.ffi.Ptr<u8>, size: std.ffi.CSize, count: std.ffi.CSize, mut body: Body) -> std.ffi.CSize {
+    let n = size.to_u64() * count.to_u64()
+    if body.length + n > body.bytes.len() { return std.ffi.CSize.from_u64(0) }
+    provide { std.Unsafe } {
+        for i in 0..n { body.bytes[body.length + i] = data.read_at(i) }
+    }
+    body.length += n
+    count
+}
+
+/// `easy_fetch` with our own struct as the context, instead of `void *`.
+extern service Curl {
+    @c_symbol("app_on_data")
+    fn on_data() -> std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.CSize, std.ffi.CSize, mut Body) -> std.ffi.CSize>
+    fn fetch(
+        easy: Option<std.ffi.MutPtr<()>>,
+        write: std.ffi.CFn<fn(std.ffi.Ptr<u8>, std.ffi.CSize, std.ffi.CSize, mut Body) -> std.ffi.CSize>,
+        mut body: Body,
+    ) -> u32 = "curl_wrap_easy_fetch"
+}
+
+fn check(code: u32) needs { curl.C, std.sys.Stdio } fails { CurlError, std.Malformed } {
+    if code == curl.CURLE_OK { return }
+    if curl.C.curl_easy_strerror(code) is .Some(message) { std.sys.Stdio.eprintln("curl: ${message.to_str()?}") }
+    fail CurlError { code }
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { CurlError, std.Malformed, std.sys.IoError } {
+    provide { curl.C, Curl, std.mem.Arena } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            std.sys.Stdio.eprintln("usage: blood run app.main -- URL")
+            return
+        }
+        let url = std.ffi.CStr.from_str(args[0])?
+        let easy = curl.C.curl_easy_init()
+        defer curl.C.curl_easy_cleanup(easy)
+        check(curl.C.easy_set_string(easy, curl.CURLOPT_URL, .Some(url)))?
+        check(curl.C.easy_set_string(easy, curl.CURLOPT_NOPROXY, .Some(c"localhost")))?
+        check(curl.C.easy_set_long(easy, curl.CURLOPT_FAILONERROR, std.ffi.CLong.from_i64(1)))?
+
+        let body = Body { length: 0, bytes: [0u8; 65536] }
+        check(Curl.fetch(easy, Curl.on_data(), mut body))?
+        std.sys.Stdio.write_out(body.bytes[0..body.length])?
+    }
+}

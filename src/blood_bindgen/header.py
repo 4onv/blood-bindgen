@@ -134,7 +134,9 @@ class Reader:
         package: str | None = None,
     ):
         if not os.path.isfile(header):
-            raise Failure("header not found", "pass the path of an existing C header", [header])
+            raise Failure(
+                "header not found", "pass the path of an existing C header, such as /usr/include/zlib.h", [header]
+            )
         # Absolute, because the C probes are compiled from other folders.
         self.header = os.path.abspath(header)
         self.allow = allow
@@ -651,7 +653,11 @@ class Reader:
             p = c.element_type.get_canonical()
             if p.kind not in INTS:
                 raise Skip("array parameter")
-            return Param(name, "slice" if p.is_const_qualified() else "mut_slice", self.pointee(c.element_type))
+            # libclang may leave the `const` of `const T x[4]` on the array and not on its elements.
+            const = p.is_const_qualified() or c.is_const_qualified()
+            if const and p.kind == T.CHAR_S:
+                return Param(name, "nullable", CString())
+            return Param(name, "slice" if const else "mut_slice", self.pointee(c.element_type))
         if c.kind != T.POINTER:
             return Param(name, "move" if c.kind == T.RECORD else "value", self.value(t))
         p = c.get_pointee()

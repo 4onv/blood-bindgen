@@ -1,13 +1,11 @@
 import json
 import os
-import pathlib
 import shutil
 import subprocess
 import sys
 
 import pytest
 
-EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 HEADER = """
 #define ANSWER 42
 #define GREETING "hi"
@@ -134,21 +132,6 @@ def test_verify_rejects_a_wrong_binding(good, bad, header, tmp_path):
     bindings.write_text(text.replace(good, bad))
     code, out, _ = cli("verify", tmp_path / "out")
     assert code == 1 and out["details"] and out["fix"]
-
-
-@needs_blood
-@pytest.mark.parametrize(
-    "name, header, lib", [("zlib", "zlib.h", "z"), ("sqlite", "sqlite3.h", "sqlite3"), ("zstd", "zstd.h", "zstd")]
-)
-def test_example_calls_the_library(name, header, lib, tmp_path):
-    path = pathlib.Path("/usr/include", header)
-    if not path.is_file():
-        pytest.skip(f"{path} is not installed")
-    code, out, _ = cli("generate", path, "--name", name, "--lib", lib, "-o", tmp_path)
-    assert code == 0, out
-    shutil.copy(EXAMPLES / f"{name}_tests.blood", tmp_path / "src")
-    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=tmp_path, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
 
 
 @needs_blood
@@ -319,3 +302,30 @@ def test_verify_rejects_a_broken_doc(good, bad, tmp_path):
     (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad), encoding="utf-8")
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 1, out
+
+
+def test_const_array_parameters_stay_const(tmp_path):
+    text, _ = generated("void f(const int a[4], const char b[], int c[2]);\n", tmp_path)
+    assert "fn f(@ptr a: Option<[i32]>, b: Option<std.ffi.CStr>, @ptr mut c: [i32])" in text
+
+
+def test_only_macros_is_nothing_to_bind(tmp_path):
+    (tmp_path / "case.h").write_text("#define SQUARE(x) ((x) * (x))\n")
+    code, out, _ = cli("generate", "case.h", "--name", "case", "-o", "out", cwd=tmp_path)
+    assert (code, out["error"]) == (2, "nothing to bind"), out
+
+
+@pytest.mark.parametrize("args, warned", [([], True), (["--lib", "m"], False)], ids=["without", "with"])
+def test_a_missing_lib_is_mentioned(args, warned, header, tmp_path):
+    code, _, r = cli("generate", header, "--name", "geo", "-o", tmp_path / "out", *args)
+    assert code == 0 and ("no --lib" in r.stderr) == warned
+
+
+@needs_blood
+def test_zero_fills_every_member(tmp_path):
+    generated("struct inner { char c[3]; };\nstruct s { long n; struct inner i[2]; void *p; };\n", tmp_path)
+    (tmp_path / "out/src/case_tests.blood").write_text(
+        'namespace case\n\ntest "zero" {\n    let v = s.zero()\n    assert v.n == 0 && v.i[1].c[2] == 0i8\n}\n'
+    )
+    r = subprocess.run(["blood", "test", "--db", ".store"], cwd=tmp_path / "out", capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

@@ -191,3 +191,61 @@ def test_accepted_bindings_call_c(tmp_path):
     (tmp_path / "src/hand.blood").write_text(BINDINGS + TESTS)
     r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_const_arrays_and_your_own_types(tmp_path):
+    (tmp_path / "h.h").write_text(
+        "struct info { int a; long b; };\nvoid keep(void *p);\nint salt(const unsigned char k[4]);\n"
+        "void text(const void *p);\nint on_event(void);\ntypedef struct obj obj;\nvoid list(const char *const *v);\n"
+        "void each(int (*cb)(const struct info *p));\nvoid all(int (*cb)(obj **p));\n"
+    )
+    (tmp_path / "a.blood").write_text(
+        """namespace a
+@repr(C) struct info { a: i32, b: i32 }
+@repr(C) struct mine { n: i32 }
+@repr(C, union) struct either { i: i32, f: f32 }
+@c_fn("on_event")
+fn on_event() -> f64 { 0.0 }
+@c_fn("app_row")
+fn row(n: i32) -> i32 { n }
+// @c_fn("nope")
+@repr(transparent) struct handle { bits: u64 }
+struct plain { n: i32 }
+@repr(C) struct text { s: str }
+extern service S {
+    fn keep(mut p: info) = "keep"
+    fn keep_mine(mut p: mine) = "keep"
+    fn salt(@ptr k: [u8]) -> i32 = "salt"
+    fn text(p: std.ffi.Ptr<std.ffi.CStr>) = "text"
+    fn on_event() -> f64 = "on_event"
+    fn list(@ptr v: [std.ffi.CStr]) = "list"
+    fn each(cb: std.ffi.CFn<fn(mut info) -> i32>) = "each"
+    fn all(cb: std.ffi.CFn<fn(mut handle) -> i32>) = "all"
+    @c_symbol("app_row")
+    fn getter() -> std.ffi.CFn<fn(i32) -> i32>
+    fn called() -> std.ffi.CFn<fn(i32) -> i32> = "app_row"
+    fn nope() -> i32 = "nope"
+    fn keep_plain(mut p: plain) = "keep"
+    fn keep_text(mut p: text) = "keep"
+}
+"""
+    )
+    code, out, _ = cli("check", "h.h", "a.blood", cwd=tmp_path)
+    assert code == 1, out
+    names = {
+        kind: {e.get("function", e.get("struct")) for e in out[kind]} for kind in ("correct", "incorrect", "unchecked")
+    }
+    assert names == {
+        "correct": {"S.keep", "S.keep_mine", "S.salt", "S.text"},
+        "incorrect": {"info", "S.on_event", "S.list"},
+        "unchecked": {
+            "either",
+            "text",
+            "S.each",
+            "S.all",
+            "S.called",
+            "S.nope",
+            "S.keep_plain",
+            "S.keep_text",
+        },
+    }

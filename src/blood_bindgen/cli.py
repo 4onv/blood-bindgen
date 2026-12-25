@@ -30,7 +30,7 @@ def arguments(argv):
         action="append",
         default=[],
         metavar="GLOB",
-        help="bind matching names, also from included headers (repeatable)",
+        help="bind only the names that match, from any included header (repeatable)",
     )
     g.add_argument("-I", dest="include", action="append", default=[], metavar="DIR")
     g.add_argument("-D", dest="define", action="append", default=[], metavar="X")
@@ -79,12 +79,16 @@ def generate(a) -> dict:
         )
     options = {k: getattr(a, k) for k in ("header", "name", "lib", "allow", "include", "define", "before", "wrap")}
     reader, lib = read(options)
-    if not (lib.functions or lib.structs or lib.constants or lib.skipped):
+    if not (
+        lib.functions or lib.structs or lib.opaque or lib.constants or any(s["kind"] != "macro" for s in lib.skipped)
+    ):
         raise Failure(
             "nothing to bind",
             "the declarations may be in an included header: name them with --allow 'prefix*'",
             [reader.header],
         )
+    if not a.lib and lib.functions:
+        print("blood-bindgen: no --lib, so the package links no library (only libc is there)", file=sys.stderr)
     files, report = blood.package(a.name, reader.header, reader.cflags, a.lib, lib)
     files["report.json"] = json.dumps({**report, "options": options}, indent=1) + "\n"
     blood.write(pathlib.Path(a.out), files)

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Structs have `T.zero()`.
+- A `const T x[4]` parameter is read-only in Blood too.
+- `check` rejects a pointer or slice of `CStr`, and accepts your own struct where C takes `void *`.
+- `generate` fails if only macros were skipped and nothing was bound, and says so when there is no `--lib`.
 - `generate --wrap` binds `static inline` functions, function pointers and global variables through C wrappers.
 - A callback that takes or returns a callback keeps its type instead of a `void` pointer. A function whose callback returns one that Blood cannot describe is left out.
 

@@ -277,6 +277,11 @@ def bindings(head: str, lib: Library, constant_lines: list[str]) -> str:
             doc(lib, "struct", s.name)
             + f"@repr({layout}) @derive(Copy)\npub struct {top_level(s.name)} {{\n{fields}\n}}\n"
         )
+        # Blood refuses `fn r#self.zero`.
+        if s.name != "self" and "zero" not in [f for f, _ in s.fields] + [m.name for m in s.members]:
+            name, value = top_level(s.name), zero(lib, Record(s.name))
+            what = "The first member" if s.union else "Every member"
+            out.append(f"/// {what} zero, as `{{0}}` in C.\npub fn {name}.zero() -> {name} {{ {value} }}\n")
         for m in s.members:
             out.append(accessor(top_level(s.name), m, words[s.name, m.storage], doc(lib, "field", s.name, m.name)))
     out += constant_lines
@@ -292,9 +297,9 @@ def zero(lib: Library, t, fill: int = 0) -> str:
     """Any valid value of a type. `fill` is the value of every byte of storage."""
     match t:
         case Array():
-            return "[" + ", ".join([zero(lib, t.element, fill)] * t.count) + "]"
+            return f"[{zero(lib, t.element, fill)}; {t.count}]"
         case Storage():
-            return "[" + ", ".join([str(256**t.unit - 1 if fill else 0)] * t.count) + "]"
+            return f"[{256**t.unit - 1 if fill else 0}; {t.count}]"
         case Record():
             s = lib.structs[t.name]
             fields = ", ".join(f"{ident(f)}: {zero(lib, x, fill)}" for f, x in s.fields[: 1 if s.union else None])

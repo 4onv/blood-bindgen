@@ -36,7 +36,7 @@ def text(t: Type) -> str:
     if t.name == "[]":
         return f"[{text(t.args[0])}]" if t.extra is None else f"[{text(t.args[0])}; {t.extra}]"
     if t.name == "fn":
-        args = ", ".join(("move " if move else "") + text(a) for move, a in t.args)
+        args = ", ".join(f"{mode} {text(a)}".lstrip() for mode, a in t.args)
         return f"fn({args})" + (f" -> {text(t.extra)}" if t.extra else "")
     return t.name + (f"<{', '.join(map(text, t.args))}>" if t.args else "")
 
@@ -68,6 +68,7 @@ class Checker:
             self.chosen[blood] = self.records[c.removeprefix("struct ")]
         self.uses: dict[str, list] = {}  # Blood struct -> C records it stands for in signatures
         self.open: set = set()
+        self.ours: set = set()  # Blood structs that C only sees as `void *`
         self.notes: list = []  # what a declaration does not state, so nothing could be compared
 
     def declared(self, t: Type):
@@ -136,6 +137,8 @@ class Checker:
     def target(self, b: Type, c):
         """What a raw pointer points to."""
         c = c.get_canonical()
+        if b.name == "CStr" and c.kind != T.VOID:  # in Blood memory it also has a length
+            raise Wrong(f"CStr takes 16 bytes, C's {c.spelling} takes {c.get_size()}: use Ptr<i8>")
         if b == Type("()") or (b in UNTYPED and c.kind not in BYTES):
             if c.kind != T.VOID:  # an untyped pointer: Blood cannot read it without std.Unsafe
                 self.notes.append(f"{text(b)} does not say that the pointer is to {c.spelling}")
@@ -165,10 +168,18 @@ class Checker:
                 raise Unknown(f"a callback with a {text(a)} parameter")
         if c.is_function_variadic() or len(args) != len(b.args):
             raise Wrong(f"the callback takes {len(b.args)} arguments in Blood, {len(args)} in C")
-        for (move, a), t in zip(b.args, args, strict=True):
-            if t.get_canonical().kind == T.RECORD:
+        for (mode, a), t in zip(b.args, args, strict=True):
+            if mode == "mut":  # our struct, where C passes a pointer
                 self.declared(a)
-                if not move or a.name not in self.structs:
+                if a.name not in self.structs or self.handle(a.name):
+                    raise Unknown(f"a callback with a mut {text(a)} parameter")
+                pointee = t.get_canonical().get_pointee()
+                if pointee.is_const_qualified():
+                    raise Unknown(f"C passes {t.spelling}, const, and Blood may write to it")
+                self.lend(a.name, mode, t.get_canonical())
+            elif t.get_canonical().kind == T.RECORD:
+                self.declared(a)
+                if mode != "move" or a.name not in self.structs:
                     raise Wrong(f"the callback takes {t.spelling} by value, Blood has {text(a)}")
                 self.same_struct(a.name, t.get_canonical())
             else:
@@ -251,7 +262,8 @@ class Checker:
         if c.get_declaration().get_definition() is None:
             raise Unknown(f"{c.spelling} is opaque: the header does not give its layout")
         if self.structs[name].repr != "C":
-            raise Unknown(f"{name} is not @repr(C)")
+            union = "union" in self.structs[name].repr
+            raise Unknown(f"{name} is a union, which is not compared" if union else f"{name} is not @repr(C)")
         size, align, ours = self.layout_of(Type(name))
         theirs = list(self.members(c))
         differences = []
@@ -295,6 +307,13 @@ class Checker:
             if c.kind != T.RECORD:
                 raise Wrong(f"Blood passes {name} by value, C takes {c.spelling}")
             return self.same_struct(name, c)
+        if c.kind == T.POINTER and c.get_pointee().get_canonical().kind == T.VOID:
+            if mode != "mut" and not c.get_pointee().is_const_qualified():
+                raise Unknown(f"C takes {c.spelling}, not const, and Blood lends it read-only: C may write to it")
+            self.layout_of(Type(name))  # Blood only passes a flat `@repr(C)` struct
+            self.ours.add(name)
+            self.notes.append(f"{name} goes to a {c.spelling}: its members were not compared")
+            return
         if c.kind != T.POINTER or c.get_pointee().get_canonical().kind != T.RECORD:
             raise Wrong(f"Blood passes a pointer to {name}, C takes {c.spelling}")
         self.same_struct(name, c.get_pointee())
@@ -310,12 +329,16 @@ class Checker:
             pointee = c.element_type.get_canonical()
         elif c.kind in FUNCTION_TYPES:  # `int f(int g(int))` is a pointer too
             pointee = c
+        # The `const` of `const T x[4]` may be on the array and not on its elements.
         const = pointee is not None and pointee.is_const_qualified()
+        const |= c.kind in ARRAY_TYPES and c.is_const_qualified()
         inner = b.args[0] if b.name == "Option" and len(b.args) == 1 else b
         if inner.name == "[]" and inner.extra is None:
             if pointee is None:
                 raise Wrong(f"Blood passes a slice, C takes {c.spelling}")
             element = inner.args[0]
+            if element.name == "CStr" and pointee.kind != T.VOID:
+                raise Wrong(f"CStr takes 16 bytes, C's {pointee.spelling} takes {pointee.get_size()}: use Ptr<i8>")
             if pointee.kind == T.VOID:
                 if element not in UNTYPED:
                     raise Unknown(f"C takes {c.spelling}: nothing says it holds {text(element)}")
@@ -431,6 +454,8 @@ class Checker:
 
     def struct(self, s: source.Struct) -> tuple[str, dict]:
         entry = {"struct": s.name}
+        if "union" in s.repr:
+            return "unchecked", {**entry, "why": f"{s.name} is a union, which is not compared"}
         found, how = self.candidates(s.name)
         if len(found) != 1:
             why = "no C struct with a matching name" if not found else "more than one C struct could be this one"
@@ -480,7 +505,12 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
     reader = Reader(header, [], include, define, before)
     checker = Checker(reader, structs, chosen)
     report = {"ok": True, "correct": [], "incorrect": [], "unchecked": []}
+    # `fn name() -> CFn<...>` with the symbol of a `@c_fn` gives C one of our own functions.
+    defined = {m for text in texts for m in re.findall(r'@c_fn\("(\w+)"\)', re.sub(r"//.*", "", text))}
     for f in functions:
+        getter = f.by_attribute and not f.params and f.result and "CFn" in text(f.result)
+        if getter and f.symbol in defined and f.symbol not in checker.functions:
+            continue
         checker.notes = []
         wrong, unknown = checker.function(f)
         entry = {"function": f.name, "symbol": f.symbol}
@@ -500,9 +530,11 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
     for s in structs.values():
         if s.repr == "transparent" or checker.placeholder(s.name):
             continue
+        if s.name in checker.ours and not checker.candidates(s.name)[0]:
+            continue
         if s.name == "Address" and s.fields == [("bits", Type("u64"))]:
             continue  # the helper that stands for any pointer: checked where it is used
-        if s.repr != "C" and s.name not in checker.uses:
+        if s.repr != "C" and "union" not in s.repr and s.name not in checker.uses:
             continue  # an ordinary Blood struct
         results[s.name] = checker.struct(s)
     for name, (kind, entry) in results.items():

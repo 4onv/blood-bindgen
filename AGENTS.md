@@ -4,8 +4,8 @@
    package. `--lib` is the name for the linker, as in `-lsqlite3`.
 2. Run `blood-bindgen verify sqlite`.
 3. Read `sqlite/src/bindings.blood` for the exact signatures. Functions and constants keep their C names.
-4. Write a test that calls the library in `sqlite/src/sqlite_tests.blood`, and run `blood test` in
-   `sqlite`. See [examples](examples).
+4. Call the library: put a test in `sqlite/src/sqlite_tests.blood` and run `blood test` in `sqlite`, or use the
+   package from your own, as the programs in [examples](examples) do.
 
 Each command prints one JSON object on stdout. If `ok` is false, read `details` and follow `fix`.
 Do not edit `bindings.blood`: change the command and generate again.
@@ -17,11 +17,11 @@ If a function is missing, look for its name in `report.json`:
 
 | `why` | What to do |
 |---|---|
-| `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `array of pointers`, `returns a function pointer`, `pointer to a function pointer`, `no prototype` | Write a C function with a plain signature that calls it, and bind that |
+| `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `array of pointers`, `returns a function pointer`, `pointer to a function pointer`, `no prototype` | Write a C function with a plain signature that calls it (below) |
 | `union`, `packed or aligned struct`, `anonymous struct`, `const bit-field`, `unaligned member`, `const unaligned member`, `names clash with the generated ones`, `empty struct` | Write C functions that read and write the value |
 | `by-value struct with bit-fields or packed members` | Write a C function that takes a pointer to it |
 | `global variable`, `not a constant`, `pointer`, `struct or union value`, `long double`, `unsupported number type`, `wide string`, `string that is not UTF-8` | Write a C function that returns it |
-| `function alias` | Bind the function that the macro names |
+| `function alias` | Call the function that the macro names: it is usually bound already |
 | `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
 | `name that is not ASCII` | Write the value in your code, under another name |
 | `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
@@ -32,7 +32,21 @@ If a function is missing, look for its name in `report.json`:
 
 For `static inline`, function pointers and global variables, try `generate --wrap` first.
 
-If the name is not there either, an included header declares it: add `--allow 'prefix*'`.
+If the name is not there either, an included header declares it: add `--allow 'prefix*'`. Then only names that match
+are bound, so give a pattern for every prefix that you need, constants too.
+
+To write a C function, put it in a header of your own as `static inline`, and generate that header with `--wrap`. For
+`deflateInit` of zlib, a function-like macro:
+
+```c
+// mine.h
+#include <zlib.h>
+static inline int mine_deflate_init(z_stream *stream, int level) { return deflateInit(stream, level); }
+```
+
+```sh
+blood-bindgen generate mine.h --name zlib --lib z --wrap --allow 'mine_*' --allow 'deflate*' --allow 'Z_*' -o zlib
+```
 
 To check bindings that somebody wrote by hand, run `blood-bindgen check HEADER BINDINGS.blood`. An `unchecked` entry
 is not a correct one.
