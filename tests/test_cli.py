@@ -198,7 +198,6 @@ def test_omissions_are_reported(tmp_path):
         """#include <stdarg.h>
 extern int counter;
 #define SQUARE(x) ((x) * (x))
-union number { int i; float f; };
 int print_all(const char *format, va_list args);
 int sum(int values[4][4]);
 void ok(void);
@@ -208,7 +207,6 @@ void ok(void);
     assert skipped == {
         "counter": "global variable",
         "SQUARE": "function-like macro",
-        "number": "union",
         "print_all": "va_list",
         "sum": "array parameter",
     }

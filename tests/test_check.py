@@ -2,6 +2,7 @@
 
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -129,7 +130,8 @@ def test_generated_bindings_are_never_incorrect(header, tmp_path):
     if out.get("error") == "nothing to check":
         return
     assert out["incorrect"] == [], out
-    if header.stem not in ("bit_fields", "packed_struct"):  # their storage has no C member to compare with
+    # `check` does not compare unions, nor storage, which has no C member of its own.
+    if not re.search(r"\bunion\b|: \d|packed", header.read_text()):
         assert out["unchecked"] == [], out
 
 

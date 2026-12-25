@@ -96,11 +96,13 @@ class Function:
 @dataclass
 class Struct:
     name: str
-    c_name: str
+    c_name: str | None  # None for a type without a C name, which its parent's checks cover
     size: int
     align: int
     fields: list[tuple[str, object]]
     members: list[Member] = field(default_factory=list)
+    union: bool = False
+    unnamed: frozenset[str] = frozenset()  # fields that hold a C anonymous member, so C paths skip them
 
 
 def has_storage(structs, t) -> bool:

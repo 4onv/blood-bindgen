@@ -96,6 +96,8 @@ class Reader:
         self.typedefs: dict[str, str] = {}  # struct USR -> typedef name
         self.lent: set[str] = set()  # USRs of structs that C hands out by pointer
         self.symbols: dict[str, str] = {}  # function -> linker symbol, which a redeclaration may change
+        self.anonymous: dict[int, str] = {}  # hash of a record without a name -> the name given to it
+        self.taken: set[str] = set()  # names that C declares, which a given name must avoid
         self.scan()
 
     def parse(self):
@@ -129,7 +131,15 @@ class Reader:
             return any(fnmatch.fnmatchcase(c.spelling, p) for p in self.allow)
         return c.location.file is not None and c.location.file.name == self.header
 
+    def declared(self, cursor):
+        """Every global name, including the tags and constants declared inside records."""
+        for c in cursor.get_children():
+            yield c.spelling
+            if c.kind in (K.STRUCT_DECL, K.UNION_DECL, K.ENUM_DECL):
+                yield from self.declared(c)
+
     def scan(self):
+        self.taken.update(self.declared(self.tu.cursor))
         for c in self.tu.cursor.get_children():
             if c.kind == K.TYPEDEF_DECL:
                 t = c.underlying_typedef_type.get_canonical()
@@ -165,42 +175,143 @@ class Reader:
             return fixed(Scalar(kind, c.get_size())) if kind else None
         return Scalar(INTS[c.kind], c.get_size()) if c.kind in INTS else None
 
-    def record(self, t) -> str:
-        """Name of a struct; reads it the first time."""
+    def record(self, t, path: tuple[str, str] | None = None, made: list[str] | None = None) -> str:
+        """Name of a struct or union; reads it the first time.
+
+        `path` is (parent, field) for the type of a field, which names a record that has no name.
+        Names given inside the record are added to `made`.
+        """
         d = t.get_canonical().get_declaration()
-        if d.kind == K.UNION_DECL:
-            raise Skip("union")
         if d.spelling == "__va_list_tag":
             raise Skip("va_list")
+        lib = self.lib
         typedef = self.typedefs.get(d.get_usr())
         name = typedef or d.spelling
-        if not re.fullmatch(r"\w+", name):
-            raise Skip("anonymous struct")
-        lib = self.lib
-        if name in lib.structs or name in lib.opaque:
+        anonymous = not re.fullmatch(r"\w+", name)
+        if anonymous:
+            if d.hash in self.anonymous:  # not the USR: two unions in the same struct may share it
+                return self.anonymous[d.hash]
+            if not path:
+                raise Skip("anonymous struct")
+            name = "_".join(path)
+            while name in self.taken or name in lib.structs or name in lib.opaque:
+                name += "_"
+        elif name in lib.structs or name in lib.opaque:
             return name
         full = d.get_definition()
         if full is None:
             lib.opaque[name] = True
             return name
+        union, inner = full.kind == K.UNION_DECL, []
         try:
-            fields, members = self.layout(full.type)
-            c_name = name if typedef else f"struct {name}"
-            lib.structs[name] = Struct(name, c_name, full.type.get_size(), full.type.get_align(), fields, members)
-        except Skip as e:
-            lib.opaque[name] = True
-            lib.skipped.append(
-                {"name": name, "kind": "struct", "why": str(e), "effect": "opaque, usable only behind a pointer"}
+            fields, members, unnamed = self.layout(full.type, name, union, inner)
+            c_name = name if typedef else f"{'union' if union else 'struct'} {name}"
+            lib.structs[name] = Struct(
+                name,
+                None if anonymous else c_name,
+                full.type.get_size(),
+                full.type.get_align(),
+                fields,
+                members,
+                union,
+                unnamed,
             )
+        except Skip as e:
+            # Nothing would check the types named inside a record that is left out.
+            for child in inner:
+                del lib.structs[child]
+            self.anonymous = {k: v for k, v in self.anonymous.items() if v not in inner}
+            if anonymous:  # the record that holds it reports why
+                raise
+            lib.opaque[name] = True
+            kind = "union" if union else "struct"
+            lib.skipped.append(
+                {"name": name, "kind": kind, "why": str(e), "effect": "opaque, usable only behind a pointer"}
+            )
+            return name
+        if anonymous:
+            self.anonymous[d.hash] = name
+            made += [*inner, name]  # `made` exists, because a name needs a path
         return name
 
-    def layout(self, t):
-        """The fields of the Blood struct, and the members of the C struct that need accessors."""
+    def members(self, t, union: bool, start: int = 0, end: int = 0):
+        """The members of a record as (cursor, offset in bits, whether it stays an unnamed member).
+
+        Blood has no anonymous members. Those of one in the same kind of record join its parent, as in C,
+        unless that would move them: a struct with tail padding, or one that is not where its fields would be.
+        `end` is where the previous field ends, in bytes.
+        """
+        out = []
+        for f in t.get_fields():
+            if f.is_bitfield():
+                if union:
+                    raise Skip(f"bit-field {f.spelling} in a union".replace("  ", " "))
+                offset = start + f.get_field_offsetof()
+                out.append((f, offset, False))
+                end = -(-(offset + f.get_bitfield_width()) // 8)
+                continue
+            record = f.type.get_canonical()
+            d, offset = record.get_declaration(), start + f.get_field_offsetof()
+            unnamed = record.kind == T.RECORD and bool(cindex.conf.lib.clang_Cursor_isAnonymousRecordDecl(d))
+            if unnamed and d.kind == (K.UNION_DECL if union else K.STRUCT_DECL):
+                inner = self.members(record, union, offset, end)
+                if union or self.joins(inner, end, offset // 8 + record.get_size()):
+                    out += inner
+                    end = 0 if union else offset // 8 + record.get_size()
+                    continue
+            out.append((f, offset, unnamed))
+            end = 0 if union else offset // 8 + f.type.get_size()
+        return out
+
+    def joins(self, members, end: int, stop: int) -> bool:
+        """Whether the members would stay in place if they followed `end` directly."""
+        for f, offset, _ in members:
+            if f.is_bitfield():
+                return False
+            end = round_up(end, f.type.get_align())
+            if offset != 8 * end:
+                return False
+            end += f.type.get_size()
+        return end == stop
+
+    def layout(self, t, name: str, union: bool, made: list[str]):
+        """The fields of the Blood struct, the C members that need accessors, and which fields have no name in C."""
+        named, unnamed = [], set()
+        members = self.members(t, union)
+        used = {f.spelling for f, _, anonymous in members if not anonymous}
+        for f, offset, anonymous in members:
+            field = f.spelling
+            if anonymous:
+                n = 0
+                while (field := f"anon{n}") in used:
+                    n += 1
+                used.add(field)
+                unnamed.add(field)
+            value = None if f.is_bitfield() else self.value(f.type, True, (name, field), made)
+            named.append((f, field, offset, value))
+        if union:
+            return self.union_fields(t, named), [], frozenset(unnamed)
+        fields, accessors = self.struct_fields(t, named)
+        return fields, accessors, frozenset(unnamed)
+
+    def union_fields(self, t, named):
+        fields = [(field, value) for _, field, _, value in named]
+        if not fields:
+            raise Skip("empty union")
+        size, widest = max(f.type.get_size() for f, *_ in named), max(f.type.get_align() for f, *_ in named)
+        if (t.get_size(), t.get_align()) != (round_up(size, widest), widest):
+            raise Skip("packed or aligned union")
+        by_value = not any(has_storage(self.lib.structs, x) for _, x in fields)
+        if by_value and t.get_size() <= 16 and self.drops_bytes([x for _, x in fields]):
+            raise Skip("clang loses bytes of this union when it is passed by value")
+        return fields
+
+    def struct_fields(self, t, named):
         size, align = t.get_size(), t.get_align()
         plain, others, end, widest = [], [], 0, 1  # plain and others: (offset in bytes or bits, ...)
         bitfields = packed = shifted = False
-        for f in t.get_fields():
-            offset, natural = f.get_field_offsetof(), f.type.get_align()
+        for f, field, offset, value in named:
+            natural = f.type.get_align()
             if f.is_bitfield():
                 bitfields = True
                 if not f.spelling:
@@ -212,14 +323,13 @@ class Reader:
                     raise Skip(f"const bit-field {f.spelling}")
                 others.append((f.spelling, fixed(scalar), offset, f.get_bitfield_width()))
             else:
-                value = self.value(f.type, in_struct=True)
                 packed |= offset % (8 * natural) != 0
                 shifted |= offset != 8 * round_up(end, natural)
                 end = offset // 8 + f.type.get_size()
                 if offset % (8 * natural) == 0 and natural <= align:
-                    plain.append((offset // 8, f, value, f.type.get_size(), natural))
+                    plain.append((offset // 8, field, value, f.type.get_size(), natural))
                 else:
-                    others.append(self.unaligned(f, value))
+                    others.append(self.unaligned(f, value, offset))
             widest = max(widest, natural)
         if not plain and not others:
             raise Skip("empty struct")
@@ -231,24 +341,25 @@ class Reader:
         unit = 1
         if align > max([1, *(x[4] for x in plain)]):
             # Only a bit-field asks for this alignment, so the whole struct is one array of that unit.
-            others += [self.unaligned(f, value) for _, f, value, _, _ in plain]
+            whole = {x[1] for x in plain}
+            others += [self.unaligned(f, value, offset) for f, field, offset, value in named if field in whole]
             plain, unit = [], align
         fields, members, cursor = [], [], 0
-        for offset, f, value, width, natural in [*plain, (size, None, None, 0, align)]:
+        for offset, field, value, width, natural in [*plain, (size, None, None, 0, align)]:
             inside = [m for m in others if 8 * cursor <= m[2] < 8 * offset]
             if inside or offset != round_up(cursor, natural):
                 storage = f"bits{cursor}_"
                 fields.append((storage, Storage((offset - cursor) // unit, unit)))
                 members += [Member(n, v, storage, at - 8 * cursor, w) for n, v, at, w in inside]
-            if f is not None:
-                fields.append((f.spelling, value))
+            if field is not None:
+                fields.append((field, value))
             cursor = offset + width
         for names in ([n for n, _ in fields], [x for m in members for x in (m.name, f"set_{m.name}")]):
             if len(names) != len(set(names)):
                 raise Skip("names clash with the generated ones")
         return fields, members
 
-    def unaligned(self, f, value):
+    def unaligned(self, f, value, offset: int):
         """A member that gets accessors: (name, type, offset in bits, bits of one value)."""
         element = value.element if isinstance(value, Array) else value
         if not isinstance(element, (Scalar, Address)):
@@ -257,7 +368,47 @@ class Reader:
             raise Skip(f"const unaligned member {f.spelling}")
         c = f.type.get_canonical()
         width = c.element_type.get_size() if isinstance(value, Array) else c.get_size()
-        return f.spelling, value, f.get_field_offsetof(), 8 * width
+        return f.spelling, value, offset, 8 * width
+
+    def drops_bytes(self, members: list) -> bool:
+        """clang passes eight bytes of floats as one `float` if the member that it goes by has padding after it."""
+        used = [dict(self.data(t, 0)) for t in members]  # byte offset -> is a float
+        for start in (0, 8):
+            floats = all(u.get(i, True) for u in used for i in range(start, start + 8))
+            high = start + 4
+            holes = any(self.size(t) > high and high not in u for t, u in zip(members, used, strict=True))
+            if floats and holes and any(high in u for u in used):
+                return True
+        return False
+
+    def size(self, t) -> int:
+        if isinstance(t, Array):
+            return t.count * self.size(t.element)
+        return self.lib.structs[t.name].size if isinstance(t, Record) else t.size
+
+    def data(self, t, at: int):
+        """(offset, is a float) for every byte under 16 that holds a value, not padding."""
+        if at >= 16:
+            return
+        if isinstance(t, Array):
+            step = self.size(t.element)
+            for i in range(min(t.count, 16)):
+                yield from self.data(t.element, at + i * step)
+        elif isinstance(t, Record):
+            s, end = self.lib.structs[t.name], 0
+            for _, inner in s.fields:
+                align = self.alignment(inner)
+                offset = 0 if s.union else round_up(end, align)
+                end = offset + self.size(inner)
+                yield from self.data(inner, at + offset)
+        else:
+            for i in range(t.size):
+                yield at + i, getattr(t, "kind", "") in ("f32", "f64")
+
+    def alignment(self, t) -> int:
+        if isinstance(t, Array):
+            return self.alignment(t.element)
+        return self.lib.structs[t.name].align if isinstance(t, Record) else t.size
 
     def pointee(self, p):
         c = p.get_canonical()
@@ -283,16 +434,16 @@ class Reader:
         const = p.is_const_qualified()
         return Pointer(const, fixed(self.pointee(t.get_pointee() if t.kind == T.POINTER else p)))
 
-    def value(self, t, in_struct: bool = False):
+    def value(self, t, in_struct: bool = False, path=None, made=None):
         c = t.get_canonical()
         if c.kind == T.CONSTANTARRAY:
             if not c.element_count:
                 raise Skip("zero-length array")
-            return Array(self.value(c.element_type, in_struct), c.element_count)
+            return Array(self.value(c.element_type, in_struct, path, made), c.element_count)
         if c.kind == T.POINTER:
             return Address() if in_struct else self.pointer(t)
         if c.kind == T.RECORD:
-            name = self.record(t)
+            name = self.record(t, path, made)
             if name not in self.lib.structs:
                 raise Skip(f"by-value field of unsupported type {t.spelling}")
             if not in_struct and has_storage(self.lib.structs, Record(name)):
@@ -456,19 +607,16 @@ class Reader:
                     self.lib.functions.append(f)
                 except Skip as e:
                     self.skip(name, "function", e)
-            elif c.kind == K.STRUCT_DECL and c.is_definition():
+            elif c.kind in (K.STRUCT_DECL, K.UNION_DECL) and c.is_definition():
                 try:
                     self.record(c.type)
                 except Skip as e:
-                    self.skip(name, "struct", e)
+                    self.skip(name, "union" if c.kind == K.UNION_DECL else "struct", e)
             elif c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
                 try:
                     self.record(c.type)
                 except Skip as e:
                     self.skip(name, "typedef", e)
-            elif c.kind == K.UNION_DECL and c.is_definition():
-                seen.add(name)
-                self.skip(name, "union", Skip("union"))
             elif c.kind == K.VAR_DECL:
                 seen.add(name)
                 if self.package:

@@ -157,45 +157,79 @@ def patterns(k: int, width: int, signed: bool, bits: int) -> tuple:
     return tuple(v - (1 << width) if signed and v & top else v for v in raw)
 
 
-def leaves(structs, struct):
-    """Every checked member of a struct as (path, type, value).
+def case_count(structs, t) -> int:
+    """How many values it takes to set every member of every union in a type."""
+    if isinstance(t, Array):
+        return case_count(structs, t.element)
+    if isinstance(t, Record):
+        s = structs[t.name]
+        counts = [case_count(structs, x) for _, x in s.fields]
+        return sum(counts) if s.union else max(counts)
+    return 1
+
+
+def cases(structs, struct):
+    """For each case, every checked member of a struct as (path, C path, type, value).
 
     A path is a list of field names (str), array indexes (int) and accessors (Member). The value of an integer
-    behind an accessor is a tuple, with one value per round.
+    behind an accessor is a tuple, with one value per round. A union has one member in each case.
     """
+    return [leaves(structs, struct, case) for case in range(case_count(structs, Record(struct.name)))]
+
+
+def leaves(structs, struct, case: int):
     out, k = [], 0
 
-    def walk(path, t, width=0):
+    def walk(path, c_path, t, n, width=0):
         nonlocal k
         if isinstance(t, Array):
             # Every element of a short array; the ends of a long one. Blood traps on a bool that is not 0 or 1.
             whole = t.count <= 8 or has_bool(structs, t.element)
             for i in range(t.count) if whole else (0, t.count - 1):
-                walk([*path, i], t.element, width)
+                walk([*path, i], [*c_path, i], t.element, n, width)
         elif isinstance(t, Record):
-            for name, inner in structs[t.name].fields:
-                if not isinstance(inner, Storage):
-                    walk([*path, name], inner)
-            for m in structs[t.name].members:
-                walk([*path, m], m.type, m.width)
+            record(path, c_path, structs[t.name], n)
         else:
             k = k % 100 + 1
             kind = getattr(t, "kind", "address")
             # A bool has room for one bit, so it gets the bits of k over several rounds.
             value = k if kind in ("bool", "f32", "f64") else fill(t.size, kind, k)
             # A bit-field gets its values below, when the number of them is known.
-            out.append((path, t, (width,) if width and kind not in ("bool", "f32", "f64", "address") else value))
+            out.append(
+                (path, c_path, t, (width,) if width and kind not in ("bool", "f32", "f64", "address") else value)
+            )
 
-    walk([], Record(struct.name))
-    fields = [i for i, (_, _, v) in enumerate(out) if isinstance(v, tuple)]
-    for n, i in enumerate(fields, 1):
-        path, t, (width,) = out[i]
-        out[i] = path, t, patterns(n, width, t.kind in SIGNED, len(fields).bit_length())
+    def record(path, c_path, s, n):
+        fields = s.fields
+        if s.union:
+            n %= case_count(structs, Record(s.name))
+            for field in s.fields:
+                count = case_count(structs, field[1])
+                if n < count:
+                    fields = [field]
+                    break
+                n -= count
+        for name, inner in fields:
+            if not isinstance(inner, Storage):
+                walk([*path, name], c_path if name in s.unnamed else [*c_path, name], inner, n)
+        for m in s.members:
+            walk([*path, m], [*c_path, m], m.type, n, m.width)
+
+    record([], [], struct, case)
+    fields = [i for i, (*_, value) in enumerate(out) if isinstance(value, tuple)]
+    for number, i in enumerate(fields, 1):
+        path, c_path, t, (width,) = out[i]
+        out[i] = path, c_path, t, patterns(number, width, t.kind in SIGNED, len(fields).bit_length())
     return out
 
 
 def member_of(path) -> str:
     return "".join(f"[{p}]" if isinstance(p, int) else f".{getattr(p, 'name', p)}" for p in path)
+
+
+def case_name(struct, case: int) -> str:
+    # No C name starts with a digit, so these cannot collide.
+    return f"{case}_{struct.name}" if case else struct.name
 
 
 def c_literal(v: int) -> str:
@@ -217,35 +251,39 @@ def makers(header: str, structs) -> str:
     """
     out = [f'#include "{header}"', "#include <string.h>"]
     for s in structs.values():
-        sets, checks = [], []
-        for n, (path, t, value) in enumerate(leaves(structs, s), 1):
-            member, expected = member_of(path), c_value(t, value)
-            address = getattr(t, "kind", "address") == "address"
-            if any(isinstance(p, Member) for p in path):
-                # A bit-field has no __typeof__ and no address, but it is never const here.
-                cast = f"(__typeof__(s{member}))" if address else ""
-                sets.append(f"  s{member} = {cast}{expected};")
-            else:
-                # memcpy, because the member may be const.
-                sets.append(
-                    f"  {{ __typeof__(s{member}) v = (__typeof__(s{member})){expected}; "
-                    f"memcpy((void *)&s{member}, &v, sizeof v); }}"
+        if s.c_name is None:
+            continue
+        stored = has_storage(structs, Record(s.name))
+        for case, checked in enumerate(cases(structs, s)):
+            sets, checks, name = [], [], case_name(s, case)
+            for n, (_, path, t, value) in enumerate(checked, 1):
+                member, expected = member_of(path), c_value(t, value)
+                address = getattr(t, "kind", "address") == "address"
+                if any(isinstance(p, Member) for p in path):
+                    # A bit-field has no __typeof__ and no address, but it is never const here.
+                    cast = f"(__typeof__(s{member}))" if address else ""
+                    sets.append(f"  s{member} = {cast}{expected};")
+                else:
+                    # memcpy, because the member may be const.
+                    sets.append(
+                        f"  {{ __typeof__(s{member}) v = (__typeof__(s{member})){expected}; "
+                        f"memcpy((void *)&s{member}, &v, sizeof v); }}"
+                    )
+                read = f"(unsigned long long)(*p){member}" if address else f"(*p){member}"
+                checks.append(f"  if ({read} != {expected}) return {n};")
+            body = f"  {s.c_name} s; memset(&s, 0xAA, sizeof s);\n" + "\n".join(sets)
+            if stored:
+                out.append(
+                    f"void {MAKER_PREFIX}{name}({s.c_name} *out, int round) {{\n{body}\n"
+                    "  memcpy((void *)out, &s, sizeof s);\n}"
                 )
-            read = f"(unsigned long long)(*p){member}" if address else f"(*p){member}"
-            checks.append(f"  if ({read} != {expected}) return {n};")
-        body = f"  {s.c_name} s; memset(&s, 0xAA, sizeof s);\n" + "\n".join(sets)
-        if has_storage(structs, Record(s.name)):
-            out.append(
-                f"void {MAKER_PREFIX}{s.name}({s.c_name} *out, int round) {{\n{body}\n"
-                "  memcpy((void *)out, &s, sizeof s);\n}"
-            )
-            out.append(
-                f"int {CHECKER_PREFIX}{s.name}(const {s.c_name} *p, int round) {{\n"
-                + "\n".join(checks)
-                + "\n  return 0;\n}"
-            )
-        else:
-            out.append(f"{s.c_name} {MAKER_PREFIX}{s.name}(int round) {{\n{body}\n  return s;\n}}")
+                out.append(
+                    f"int {CHECKER_PREFIX}{name}(const {s.c_name} *p, int round) {{\n"
+                    + "\n".join(checks)
+                    + "\n  return 0;\n}"
+                )
+            else:
+                out.append(f"{s.c_name} {MAKER_PREFIX}{name}(int round) {{\n{body}\n  return s;\n}}")
     return "\n".join(out) + "\n"
 
 

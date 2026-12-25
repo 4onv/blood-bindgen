@@ -150,6 +150,14 @@ pass `.Some(Callbacks.on_row())`. The type to write is in `bindings.blood`.
 | Function pointer | `Option<std.ffi.CFn<fn(...) -> R>>` |
 | Any other pointer | `Option<std.ffi.MutPtr<T>>`, or `Ptr<T>` if it is `const` |
 
+A union is a `@repr(C, union)` struct: build it with one field, as in `number { f: 1.5 }`. Blood asks for
+`std.Unsafe` to read a `bool`, a struct or a union out of it.
+
+A struct or union without a name is named after where it is: the type of `in` in `outer` is `outer_in`. An anonymous
+member without a field name, as in `struct { int d; };`, has no equivalent in Blood. Its fields join the parent, so
+`s.d` works as in C, when the parent is of the same kind and no field moves. Otherwise it is the field `anon0`
+(`anon1`, ...), of type `outer_anon0`.
+
 C comments become `///` docs. One that may head a whole section is left out.
 
 A C declaration does not say what a pointer means, so three rules decide:
@@ -168,8 +176,8 @@ A C declaration does not say what a pointer means, so three rules decide:
 - `Address` can hold a pointer that came from C. To store the address of Blood memory, you need `std.Unsafe`.
 - A slice that C writes cannot be NULL, and C does not know its length: pass at least what the function writes, which
   is one element for an output such as `int *count`.
-- Unions, and variadic and inline functions, are left out. `report.json` lists them. A struct that cannot be translated
-  still works behind a pointer.
+- Variadic and inline functions are left out, and so are packed unions and bit-fields directly in a union. `report.json`
+  lists them. A struct or union that cannot be translated still works behind a pointer.
 - Bit-fields and unaligned members of packed structs are read with `T.name(s)` and written with
   `T.set_name(mut s, v)`; an array also takes an index. Their bytes are `bits0_`-like fields, and if only a bit-field
   gives the struct its alignment, every member is read and written this way. Such structs cross only behind a pointer:
