@@ -110,3 +110,79 @@ def test_calls(tmp_path):
     (package / "src/calls_tests.blood").write_text(TESTS)
     r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+WRAPPED_HEADER = """
+typedef int (*operation)(int);
+typedef struct box { int side; } box;
+static inline int square(int x) { return x * x; }
+static inline box box_of(int side) { box b = {side}; return b; }
+operation choose(int which);
+int apply(operation op, int x);
+int install(operation *slot);
+extern int counter;
+extern const char *label;
+extern box origin;
+extern operation hook;
+int read_counter(void);
+"""
+
+WRAPPED_SOURCE = """
+#include "wrapped.h"
+static int twice(int x) { return 2 * x; }
+int counter = 3;
+const char *label = "from C";
+box origin = {4};
+operation hook;
+operation choose(int which) { return which ? twice : 0; }
+int apply(operation op, int x) { return op ? op(x) : -1; }
+int install(operation *slot) { *slot = twice; return 1; }
+int read_counter(void) { return counter; }
+"""
+
+WRAPPED_TESTS = """namespace wrapped
+
+test "static inline functions" {
+    provide { C } { assert C.square(7) == 49 && C.box_of(5).side == 5 }
+}
+
+test "function pointers come out of C and go back in" {
+    provide { C } {
+        assert C.apply(C.choose(1), 21) == 42 && C.apply(C.choose(0), 21) == -1
+        let slot: Option<std.ffi.CFn<fn(i32) -> i32>> = .None
+        assert C.install(mut slot) == 1 && C.apply(slot, 4) == 8
+    }
+}
+
+test "global variables are read and written in the library" {
+    provide { C } {
+        assert C.counter() == 3
+        C.set_counter(10)
+        assert C.counter() == 10 && C.read_counter() == 10
+        assert C.label().is_some()
+        C.set_origin(box { side: 9 })
+        assert C.origin().side == 9
+        assert C.apply(C.hook(), 1) == -1
+        C.set_hook(C.choose(1))
+        assert C.apply(C.hook(), 6) == 12
+    }
+}
+"""
+
+
+@needs_blood
+def test_wrapper_calls(tmp_path):
+    (tmp_path / "wrapped.h").write_text(WRAPPED_HEADER)
+    code, out, _ = cli("generate", "wrapped.h", "--name", "wrapped", "--wrap", "-o", "out", cwd=tmp_path)
+    assert (code, out["skipped"]) == (0, {"variable": 1}), out  # no set_label
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+    package = tmp_path / "out"
+    (package / "wrapped.h").write_text(WRAPPED_HEADER)
+    (package / "wrapped.c").write_text(WRAPPED_SOURCE)
+    manifest = package / "package.blood"
+    text = manifest.read_text().replace('c_sources: ["', 'c_sources: ["wrapped.c", "')
+    manifest.write_text(text.replace("symbols: [", 'symbols: ["read_counter", "apply",'))
+    (package / "src/wrapped_tests.blood").write_text(WRAPPED_TESTS)
+    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr

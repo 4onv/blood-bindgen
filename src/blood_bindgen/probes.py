@@ -145,10 +145,10 @@ def preprocess(source: str, cflags: list[str]) -> str:
     return compile_c(source, "-E", "-P", *cflags)
 
 
-def declarations_ir(header: str, cflags: list[str], names: list[str]) -> str:
+def declarations_ir(header: str, cflags: list[str], names: list[str], prototypes: str = "") -> str:
     """LLVM IR in which clang declares every function."""
     # A macro may have the name of the function: `#define SDL_memcpy memcpy`.
     undefine = "\n".join(f"#undef {n}" for n in names)
     table = ", ".join(f"(void *){n}" for n in names)
-    source = f'#include "{header}"\n{undefine}\nvoid *bindgen_table[] = {{{table}}};\n'
+    source = f'#include "{header}"\n{prototypes}{undefine}\nvoid *bindgen_table[] = {{{table}}};\n'
     return compile_c(source, "-S", "-emit-llvm", "-O0", *cflags)

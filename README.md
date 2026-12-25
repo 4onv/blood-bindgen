@@ -49,7 +49,7 @@ It takes a second or two and does not need the compiled library. C also computes
 
 ```
 blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
-                       [--include HEADER] [-I DIR] [-D MACRO]
+                       [--include HEADER] [-I DIR] [-D MACRO] [--wrap]
 blood-bindgen verify DIR
 ```
 
@@ -57,6 +57,11 @@ blood-bindgen verify DIR
   `--allow 'prefix*'`. For example, SDL3 needs `--allow 'SDL_*'`.
 - If the header needs another one before it, add `--include stdio.h`.
 - Run `verify` from the same folder as `generate`.
+- `--wrap` also binds what has no symbol or no plain signature: `static inline` functions, functions that return a
+  function pointer or take a pointer to one, and global variables. `counter` is read with `C.counter()` and, unless it
+  is `const`, written with `C.set_counter(x)`. A string variable cannot be written. The C is in `native/wrappers.c`,
+  already preprocessed, so Blood needs none of your headers, `-I` or `-D`. Generate it on the system that builds it.
+  Calling a wrapper of something that the libraries do not define fails at link time. Blood can pass a function pointer back to C, but cannot call it.
 
 `DIR` gets three files:
 
@@ -65,6 +70,7 @@ blood-bindgen verify DIR
 | `package.blood` | The package, its symbols and the libraries to link |
 | `src/bindings.blood` | Structs, constants and the `C` service |
 | `report.json` | What was left out, and why |
+| `native/wrappers.c` | Only with `--wrap`: C functions that Blood compiles |
 
 Both commands print one JSON object on stdout, and messages for people on stderr. The exit code is 0 for success, 1 if
 the bindings are wrong, and 2 for a usage error or an invalid header. Errors have `error`, `details` and `fix`.

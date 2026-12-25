@@ -42,6 +42,7 @@ def arguments(argv):
         metavar="HEADER",
         help="header to include first (repeatable)",
     )
+    g.add_argument("--wrap", action="store_true", help="add C wrappers for static inline functions, variables, ...")
     g.add_argument("-o", dest="out", required=True, metavar="DIR")
     v = commands.add_parser("verify", help="check a generated package against the C header")
     v.add_argument("dir")
@@ -53,7 +54,14 @@ def read(options: dict):
         from .header import Reader  # here, so a broken libclang is reported as JSON
     except ImportError as e:
         raise Failure("libclang is not available", "pip install libclang", [str(e)]) from e
-    reader = Reader(options["header"], options["allow"], options["include"], options["define"], options["before"])
+    reader = Reader(
+        options["header"],
+        options["allow"],
+        options["include"],
+        options["define"],
+        options["before"],
+        options["name"] if options.get("wrap") else None,
+    )
     return reader, reader.read()
 
 
@@ -62,7 +70,7 @@ def generate(a) -> dict:
         raise Failure(
             "invalid --name", "use letters, digits and _, not starting with a digit, and no Blood keyword", [a.name]
         )
-    options = {k: getattr(a, k) for k in ("header", "name", "lib", "allow", "include", "define", "before")}
+    options = {k: getattr(a, k) for k in ("header", "name", "lib", "allow", "include", "define", "before", "wrap")}
     reader, lib = read(options)
     if not (lib.functions or lib.structs or lib.constants or lib.skipped):
         raise Failure(
@@ -70,7 +78,7 @@ def generate(a) -> dict:
             "the declarations may be in an included header: name them with --allow 'prefix*'",
             [reader.header],
         )
-    files, report = blood.package(a.name, reader.header, a.lib, lib)
+    files, report = blood.package(a.name, reader.header, reader.cflags, a.lib, lib)
     files["report.json"] = json.dumps({**report, "options": options}, indent=1) + "\n"
     blood.write(pathlib.Path(a.out), files)
     return {**report, "skipped": dict(Counter(s["kind"] for s in report["skipped"]))}

@@ -20,6 +20,10 @@ If a function is missing, look for its name in `report.json`:
 | `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `array of pointers`, `returns a function pointer`, `pointer to a function pointer`, `no prototype` | Write a C function with a plain signature that calls it, and bind that |
 | `union`, `bit-field`, `packed or aligned struct`, `anonymous struct` | Write C functions that read and write the value |
 | `global variable`, `not an integer or string constant` | Write a C function that returns it |
+| `array variable`, `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
+| `the pointer would outlive the call`, `the name is taken` | With `--wrap`: there is no `set_NAME`; write it in C |
+
+For `static inline`, function pointers and global variables, try `generate --wrap` first.
 
 If the name is not there either, an included header declares it: add `--allow 'prefix*'`.
 

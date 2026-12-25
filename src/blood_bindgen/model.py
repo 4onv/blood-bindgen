@@ -70,6 +70,8 @@ class Function:
     symbol: str  # differs from the name if the header renames it with __asm__
     params: list[Param]
     result: object | None
+    prototype: str = ""  # these two only for a C wrapper, see wrap.py
+    body: str = ""
 
 
 @dataclass

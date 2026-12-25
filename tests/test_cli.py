@@ -151,6 +151,40 @@ def test_example_calls_the_library(name, header, lib, tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+@needs_blood
+@pytest.mark.parametrize(
+    "file, good, bad",
+    [
+        ("native/wrappers.c", "return counter;", "return other;"),
+        ("native/wrappers.c", "(add)(bindgen_0, bindgen_1)", "(add)(bindgen_1, bindgen_0)"),
+        ("src/bindings.blood", '"w_wrap_counter"', '"w_wrap_other"'),
+        ("src/bindings.blood", "fn(i32) -> i32", "fn(i64) -> i32"),
+        ("package.blood", 'c_sources: ["native/wrappers.c"], ', ""),
+    ],
+    ids=["variable", "arguments", "symbol", "callback", "not compiled"],
+)
+def test_verify_rejects_a_wrong_wrapper(file, good, bad, tmp_path):
+    source = """extern int counter; extern int other;
+static inline int add(int a, int b) { return a - b; }
+int (*pick(void))(int);
+"""
+    generated(source, tmp_path, "--wrap", "--name", "w")
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+    path = tmp_path / "out" / file
+    text = path.read_text()
+    assert good in text
+    path.write_text(text.replace(good, bad))
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 1 and out["details"] and out["fix"]
+
+
+def test_wrap_is_off_by_default(tmp_path):
+    _, skipped = generated("static inline int one(void) { return 1; }\nextern int counter;\n", tmp_path)
+    assert skipped == {"one": "static inline", "counter": "global variable"}
+    assert not (tmp_path / "out/native").exists()
+
+
 def generated(source, tmp_path, *args):
     (tmp_path / "case.h").write_text(source)
     code, out, _ = cli("generate", "case.h", "--name", "case", "-o", "out", *args, cwd=tmp_path)
