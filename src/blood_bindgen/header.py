@@ -5,6 +5,8 @@ import fnmatch
 import os
 import re
 import subprocess
+from collections import Counter
+from itertools import takewhile
 
 from clang import cindex
 from clang.cindex import CursorKind as K
@@ -53,24 +55,15 @@ FIXED = {"long": "i64", "ulong": "u64", "size_t": "u64", "ssize_t": "i64", "off_
 NAMED = {t: t for t in ("size_t", "ssize_t", "off_t")} | {t: "off_t" for t in ("__off_t", "__off64_t", "off64_t")}
 FUNCTION_TYPES = (T.FUNCTIONPROTO, T.FUNCTIONNOPROTO)
 ARRAY_TYPES = (T.CONSTANTARRAY, T.INCOMPLETEARRAY, T.VARIABLEARRAY)
-# A pointer next to an integer with one of these names is an array: `S *items, int count`, `void *out, size_t outSize`.
-ELEMENTS = r"(?i:^(n|argc|nmemb)$|(count|len|length)$|(^|_)num$)|[a-z]Num$|^(n|num)(_|[A-Z])"
-COUNT = re.compile(ELEMENTS + r"|(?i:^sz$|(size|capacity|bytes?)$)")
-ELEMENTS = re.compile(ELEMENTS)
-# An integer that may be the room behind a `callback *slots`. Lending one slot to an array would corrupt memory.
-ROOM = re.compile(COUNT.pattern + r"|(?i:max|num|cnt|len|size|cap|limit|total|room|space|entr|slots|items)")
-VA_LIST = re.compile(r"\b(__builtin_|__gnuc_)?va_list\b|\b__va_list_tag\b")
-# Structs have more names for a count, `pollfd *fds, nfds_t nfds`: ITEMS alone, SOME_ITEMS next to a plural.
-ITEMS = re.compile(r"(?i:cnt$|^_*vlen$|^_*n_?(items|fds|iov|iv|ov|elts?|consts|types?)_?$)")
-SOME_ITEMS = re.compile(r"(?i:^_*n_?[a-z]+$|^max[a-z]+s$|num|rank$|^space$|_nr$|^nr$)")
-PLURAL = re.compile(r"(?i:((?<=[^s])s(?<!extents)(?<!^ts)(?<!pos)|strv|array|list|^iv|^ov)(_in|_out|_inout)?_*$)")
-ARRAYS = re.compile(r"(?i:^_*(iovecs?|entries|callbacks|dims|howmany_dims|l)$)")
-# `void g_free(void *mem)` or `void g_strfreev(char **str_array)`: C wants its own pointer back.
-FREES = re.compile(
-    r"(?i:free(v|1|_sized|con|conary|command|_str|_string|_strv|_char|_string_array|_unparsed_name|_default_realm"
-    r"|_chain\w*)?$|free_?\w*(list|names|path|hints?)$|unmap$|dallocx$|_string_release$)"
+# The pointer rules of the README. An integer with one of these names counts the pointer next to it.
+COUNT = re.compile(
+    r"(?i:^(n|sz|argc|nmemb|nfds|nr|rank|cap|max|nelems?)$|(count|cnt|len|length|size|capacity|bytes?|num)_*$|(^|_)(n|nb|num)(_|$)|(^|_)avail(able)?(_|$)"
+    r"|^_*n_?[a-z]+s$|^max[a-z]*s$)|[a-z]Num$|^_*(n|num)[A-Z]"
 )
-CHARS = (T.CHAR_S, T.CHAR_U, T.UCHAR)
+BYTES = re.compile(r"(?i:size|capacity|bytes?)_*$")
+PLURAL = re.compile(r"(?i:((?<![su])s|argv|envp|strv|iov|list|array)(_in|_out|_inout|_return)?_*$)")
+FREES = re.compile(r"(?i:free(?!type|ze)|(?<!f)unmap|release|dallocx)")  # such a function wants its own buffers back
+VA_LIST = re.compile(r"\b(__builtin_|__gnuc_)?va_list\b|\b__va_list_tag\b")
 
 
 class Skip(Exception):
@@ -81,13 +74,14 @@ def same_file(a, b) -> bool:
     return bool(a.location.file and b and b.location.file) and a.location.file.name == b.location.file.name
 
 
-def takes(function, struct) -> bool:
-    pointees = (a.type.get_canonical().get_pointee() for a in function.get_arguments())
-    return any(p.get_declaration().get_usr() == struct.get_usr() for p in pointees)
-
-
-def is_int(arguments, i: int) -> bool:
-    return 0 <= i < len(arguments) and arguments[i].type.get_canonical().kind == T.INT
+def read_only(t) -> bool:
+    """Whether a pointer or array parameter is const. The canonical type of `const S items[]` loses it."""
+    c = t.get_canonical()
+    if c.kind not in ARRAY_TYPES:
+        return c.get_pointee().is_const_qualified()
+    while t.kind in (T.ELABORATED, T.TYPEDEF) and not t.is_const_qualified():
+        t = t.get_declaration().underlying_typedef_type
+    return t.is_const_qualified() or t.kind in ARRAY_TYPES and t.element_type.get_canonical().is_const_qualified()
 
 
 def c_convention(t) -> bool:
@@ -140,6 +134,8 @@ class Reader:
         define: list[str],
         before: list[str],
         package: str | None = None,
+        pointers: list[str] = (),
+        arrays: list[str] = (),
     ):
         if not os.path.isfile(header):
             raise Failure(
@@ -152,6 +148,10 @@ class Reader:
             raise Failure("unusable header path", "rename it: no quotes or line breaks", [repr(p) for p in bad])
         self.allow = allow
         self.package = package  # set by --wrap
+        # `function.parameter` globs, from --pointer and --array.
+        self.overrides = [(x, how) for how, globs in (("array", arrays), ("pointer", pointers)) for x in globs]
+        self.matched: set[str] = set()
+        self.written: set[str] = set()  # USRs of structs that some function can write to
         self.include = [os.path.abspath(p) for p in include]
         self.cflags = [f"-I{p}" for p in self.include] + [f"-D{d}" for d in define]
         for h in before:
@@ -215,6 +215,7 @@ class Reader:
 
     def scan(self):
         self.taken.update(self.declared(self.tu.cursor))
+        heads = Counter()  # struct USR -> how many structs start with it
         for c in self.tu.cursor.get_children():
             if c.kind in (K.FUNCTION_DECL, K.VAR_DECL):
                 self.linked.update((c.spelling, c.mangled_name))
@@ -225,18 +226,29 @@ class Reader:
                 t = c.underlying_typedef_type.get_canonical()
                 if t.kind == T.RECORD and not t.is_const_qualified():
                     self.typedefs.setdefault(t.get_declaration().get_usr(), c.spelling)
+            elif c.kind == K.STRUCT_DECL and c.is_definition() and (first := next(iter(c.type.get_fields()), None)):
+                t = first.type.get_canonical()
+                if t.kind == T.RECORD:
+                    heads[t.get_declaration().get_usr()] += 1
             elif c.kind == K.FUNCTION_DECL:
                 allowed = self.allowed(c)
                 if allowed:
                     self.symbols[c.spelling] = c.mangled_name
+                args = [a.type.get_canonical() for a in c.get_arguments()]
+                for t in (a.type for a in c.get_arguments()):
+                    k = t.get_canonical()
+                    if k.kind in (T.POINTER, *ARRAY_TYPES) and not read_only(t):
+                        p = k.element_type if k.kind in ARRAY_TYPES else k.get_pointee()
+                        self.written.add(p.get_declaration().get_usr())
                 # `S *new()` or `int open(S **out)`: S belongs to C, so a copy of it must never go back.
-                out = [a.type.get_canonical().get_pointee() for a in c.get_arguments()]
-                self.lend([c.result_type.get_canonical(), *out], c, allowed)
+                self.lend([c.result_type.get_canonical(), *(t.get_pointee() for t in args)], c, allowed)
             elif c.kind == K.VAR_DECL and self.package and self.allowed(c):
                 t = c.type.get_canonical()
                 while t.kind == T.POINTER or t.kind in ARRAY_TYPES:
                     self.lend([t], c, True)
                     t = (t.get_pointee() if t.kind == T.POINTER else t.element_type).get_canonical()
+        # A base type, like `spa_pod`: a copy would lose the rest of the longer struct.
+        self.lent.update(usr for usr, n in heads.items() if n > 2)
 
     def lend(self, types, by, allowed: bool):
         for t in types:
@@ -247,7 +259,8 @@ class Reader:
                 d = p.get_declaration()
                 # A constructor that is not bound still counts if it is next to the struct,
                 # unlike `S *init(S *s)` or `S *copy(const S *s)`.
-                if allowed or (same_file(by, d.get_definition()) and not takes(by, d)):
+                taken = (a.type.get_canonical().get_pointee().get_declaration() for a in by.get_arguments())
+                if allowed or (same_file(by, d.get_definition()) and d.get_usr() not in (x.get_usr() for x in taken)):
                     self.lent.add(d.get_usr())
 
     # Types
@@ -573,146 +586,119 @@ class Reader:
 
     def params(self, function) -> list[Param]:
         arguments = list(function.get_arguments())
-        counts = [bool(COUNT.search(a.spelling)) and self.is_integer(a) for a in arguments]
-        pointers = [a.type.get_canonical().kind in (T.POINTER, *ARRAY_TYPES) for a in arguments]
-        # `void *realloc(void *p, size_t size)`: what comes back may be the pointer that went in.
-        gives_back = function.result_type.get_canonical().kind == T.POINTER
+        counts = [self.count(a) for a in arguments]
+        name, result = function.spelling, function.result_type.get_canonical()
+        ends, types = ["", *counts, ""], [a.type.get_canonical() for a in arguments]
+        # `const S *a, const S *b, int n`: one count for a run of pointers to the same struct or pointer.
+        pointees = [t.get_pointee() for t in types]
+        kinds = (T.RECORD, T.POINTER)
+        runs = [p.spelling.removeprefix("const ") if p.kind in kinds else str(i) for i, p in enumerate(pointees)]
         params = []
         for i, a in enumerate(arguments):
-            after = i + 1 < len(counts) and counts[i + 1]
-            # `int n, S *items`, unless n already counts the pointer before it.
-            before = i > 0 and counts[i - 1] and not (i > 1 and pointers[i - 2])
-            counted = after or before
-            if counted and gives_back and a.type.get_canonical().get_pointee().kind == T.VOID:
-                counted = False
-            if counted and a.type.get_canonical().get_pointee().kind == T.POINTER:
-                # `char **lines, int count` is an array, but `void **out, size_t size` is one pointer.
-                counted = bool(ELEMENTS.search(arguments[i + 1 if after else i - 1].spelling))
-            pointee = a.type.get_canonical().get_pointee()
-            if pointee.kind == T.POINTER and pointee.get_pointee().kind in FUNCTION_TYPES:
-                # Stricter than for data: an integer next to it, or an integer or a pointer to one that is
-                # unnamed or named like a size.
-                counted = any(
-                    abs(i - j) == 1 and self.is_integer(x) or self.may_be_size(x) and self.sounds_like_size(x.spelling)
-                    for j, x in enumerate(arguments)
-                )
-            if not counted and a.type.get_canonical().get_pointee().kind == T.RECORD:
-                counted = self.is_struct_array(arguments, i)
-            raw = self.is_raw(function.spelling, arguments, i)
-            params.append(self.param(a.spelling, a.type, counted, raw))
+            p, same = pointees[i], runs[i].__eq__
+            before = ends[i + 1 - len([*takewhile(same, runs[i::-1])])]
+            after = ends[i + 1 + len([*takewhile(same, runs[i:])])]
+            # The count before a `void *` may be that of the pointer before it, and before a `T **` that of a buffer.
+            earlier = pointees[i - 2].kind if i > 1 else T.INVALID
+            buffer = {after, "" if i > 1 and types[i - 2].kind == T.POINTER else before} & {"value", "bytes"}
+            elements = "value" in (after, "" if earlier in (T.VOID, *INTS) else before)
+            key = f"{name}.{f'arg{i}_' if a.spelling in ('', '_', 'C') else a.spelling}"  # as blood.signature
+            pointer = types[i].kind in (T.POINTER, *ARRAY_TYPES) and p.kind not in FUNCTION_TYPES
+            hits = [(x, how) for x, how in self.overrides if pointer and fnmatch.fnmatchcase(key, x)]
+            frees = FREES.search(name) and pointer and not p.is_const_qualified() and p.kind != T.RECORD
+            how = hits[-1][1] if hits else "pointer" if frees else None
+            # One callback slot can be lent if nothing in the function may say that there are more.
+            slot = p.kind == T.POINTER and p.get_pointee().kind in FUNCTION_TYPES
+            near = set(counts if slot else (before, after)) - {""}
+            param = self.param(a.spelling, a.type, near, bool(buffer), elements, result, how)
+            lends = "slice" in param.how or "bytes" in param.how
+            if hits and not (lends if how == "array" else param.how == "nullable"):
+                raise Failure("--pointer or --array cannot apply here", "fix the pattern", [key])
+            self.matched.update(x for x, _ in hits)
+            params.append(param)
         return params
 
-    def is_struct_array(self, arguments, i: int) -> bool:
-        name = arguments[i].spelling
-        if not name:  # `XDrawPoints(..., XPoint *, int, int)`; the first parameter is usually one object
-            return i > 0 and is_int(arguments, i + 1)
-        sizes = [a.spelling for a in arguments[max(i - 1, 0) : i + 2] if self.is_integer(a)]
-        plural = PLURAL.search(name)
-        return bool(ARRAYS.search(name)) or any(ITEMS.search(n) or (plural and SOME_ITEMS.search(n)) for n in sizes)
+    def count(self, a) -> str:
+        """Whether the parameter may be the length of an array: "value", "bytes", "pointer", "unnamed" or ""."""
+        t = a.type.get_canonical()
+        how, t = ("pointer", t.get_pointee().get_canonical()) if t.kind == T.POINTER else ("value", t)
+        if INTS.get(t.kind) in (None, "bool", "f32", "f64") or (a.spelling and not COUNT.search(a.spelling)):
+            return ""
+        return how if how == "pointer" else "bytes" if BYTES.search(a.spelling) else how if a.spelling else "unnamed"
 
-    def is_raw(self, function: str, arguments, i: int) -> bool:
-        """A pointer that must reach C as it is, neither lent as a slice nor as a slot that C writes."""
-        t = arguments[i].type.get_canonical()
-        p = t.get_pointee()
-        if t.kind != T.POINTER or p.is_const_qualified():
+    def holds_pointer(self, t) -> bool:
+        t = t.get_canonical()
+        if t.kind in ARRAY_TYPES:
+            return self.holds_pointer(t.element_type)
+        return t.kind == T.POINTER or any(self.holds_pointer(f.type) for f in t.get_fields())
+
+    def lendable(self, p, const: bool) -> bool:
+        """Whether Blood may pass the address of its own copy of this struct."""
+        usr = p.get_declaration().get_usr()
+        fields = [f.type.get_canonical().get_pointee().kind for f in p.get_fields()]
+        # C remembers a table of functions, as `sqlite3_create_module` does.
+        if usr in self.lent or const and 2 * sum(k in FUNCTION_TYPES for k in fields) > len(fields):
             return False
-        inner = p.get_pointee().get_canonical()
-        if inner.kind in FUNCTION_TYPES:
-            return False
-        if FREES.search(function):
-            return p.kind in (T.VOID, *CHARS) or (p.kind == T.POINTER and inner.kind in (T.VOID, T.CHAR_S))
-        if p.kind != T.POINTER:
-            return False
-        if not arguments[i].spelling:  # `char **, int` or `int, char **` at the end: an array, not one slot
-            end = i > 0 and arguments[i - 1].type.get_canonical().kind == T.POINTER  # `const char *s, char **end`
-            return not end and (is_int(arguments, i + 1) or (i + 1 == len(arguments) and is_int(arguments, i - 1)))
-        if not PLURAL.search(arguments[i].spelling):
-            return False
-        following = arguments[i + 1] if i + 1 < len(arguments) else None
-        if inner.kind == T.CHAR_S:  # an array of strings, unless it is one string that C returns with its length
-            length = following.type.get_canonical().get_pointee().kind if following else T.INVALID
-            return length not in INTS or length in CHARS
-        # `T **configs, int config_size`: C may write that many.
-        return following is not None and self.is_integer(following) and bool(COUNT.search(following.spelling))
+        # C may remember a struct that it writes and that holds pointers. Its readers get the same pointer.
+        return not ((not const or usr in self.written) and self.holds_pointer(p))
 
-    def is_integer(self, a) -> bool:
-        scalar = self.scalar(a.type)
-        return bool(scalar) and scalar.kind not in ("bool", "f32", "f64")
-
-    def sounds_like_size(self, name: str) -> bool:
-        return not name or bool(ROOM.search(name))
-
-    def may_be_size(self, a) -> bool:
-        p = a.type.get_canonical().get_pointee()
-        return self.is_integer(a) or p.kind in INTS and p.kind not in (T.CHAR_S, T.BOOL, T.FLOAT, T.DOUBLE)
-
-    def is_gobject(self, t) -> bool:
-        """GLib instances and classes, which only C creates: a copy would lose what follows the struct."""
-        while t.kind == T.RECORD:
-            d = t.get_declaration()
-            if d.spelling in ("_GTypeInstance", "_GTypeClass", "_GTypeInterface"):
-                return True
-            first = next(iter(t.get_fields()), None)
-            if not first:
-                break
-            t = first.type.get_canonical()
-        return False
-
-    def param(self, name: str, t, counted: bool, raw: bool = False) -> Param:
+    def param(self, name: str, t, near: set, buffer: bool, elements: bool, result, how: str | None) -> Param:
+        """`near`: the counts next to it. `buffer`: one gives the length of a `void *`. `elements`: one counts the
+        pointers of a `T **`. `how`: what the user wants."""
         c = t.get_canonical()
         if VA_LIST.search(t.spelling):
             raise Skip("va_list")
         if c.kind in FUNCTION_TYPES:  # `int f(int g(int))` is a pointer too
             return Param(name, "value", self.callback(c))
         if c.kind in ARRAY_TYPES:
-            p = c.element_type.get_canonical()
-            if p.kind not in INTS:
-                raise Skip("array parameter")
-            # libclang may leave the `const` of `const T x[4]` on the array and not on its elements.
-            const = p.is_const_qualified() or c.is_const_qualified()
-            if const and p.kind == T.CHAR_S:
-                return Param(name, "nullable", CString())
-            return Param(name, "slice" if const else "mut_slice", self.pointee(c.element_type))
-        if c.kind != T.POINTER:
+            p = c.element_type
+        elif c.kind == T.POINTER:
+            p = c.get_pointee()
+        else:
             return Param(name, "move" if c.kind == T.RECORD else "value", self.value(t))
-        p = c.get_pointee()
-        const = p.is_const_qualified()
+        const = read_only(t)
+        p = p.get_canonical()
+        if c.kind in ARRAY_TYPES and p.kind not in (*INTS, T.RECORD, T.POINTER):
+            raise Skip("array parameter")
         if p.kind in FUNCTION_TYPES:
             return Param(name, "value", self.callback(p))
-        if raw and p.kind != T.VOID:
-            if p.kind == T.POINTER and name in ("argv", "envp"):
-                raise Skip("array of pointers")
-            return Param(name, "nullable", self.pointer(c))
-        if p.kind == T.VOID:
-            if raw:
-                return Param(name, "void_pointer")
-            return Param(name, "bytes" if const else "mut_bytes" if counted else "void_pointer")
-        if p.kind == T.RECORD:
-            target = self.pointee(p)
-            known = isinstance(target, Record) and target.name in self.lib.structs
-            d = p.get_canonical().get_declaration()
-            # FILE is made by stdio.h, which the header may only include. A spa_pod, and the `const R *R` of xcb,
-            # are the head of a longer buffer.
-            owned = d.get_usr() in self.lent or d.spelling in ("_IO_FILE", "spa_pod") or (const and name == "R")
-            if not known or owned or self.is_gobject(p.get_canonical()):
-                return Param(name, "nullable", self.pointer(c))
-            if counted:
-                return Param(name, "slice" if const else "mut_slice", target)
-            return Param(name, "nullable" if const else "out", target)
-        if const and p.kind == T.CHAR_S:
-            return Param(name, "nullable", CString())
+        # Not the canonical pointee, which would turn size_t into unsigned long.
+        element = c.element_type if c.kind in ARRAY_TYPES else t.get_pointee() if t.kind == T.POINTER else p
+        raw = Param(name, "nullable", Pointer(const, fixed(self.pointee(element))))
+        counted = bool(near - {"pointer"})
+        if how == "pointer":
+            return raw
         if p.kind == T.POINTER:
             if p.get_pointee().kind in FUNCTION_TYPES:
-                # One slot can be lent. An array of them cannot.
-                if not self.package or const or counted:
+                if not self.package or const or near or not name or PLURAL.search(name):
                     raise Skip("pointer to a function pointer")
                 return Param(name, "out_callback", self.callback(p.get_pointee()))
-            if const or counted or name in ("argv", "envp"):
-                raise Skip("array of pointers")
+            # `T **` is one pointer that C writes, unless it looks like an array.
+            if const or elements or "pointer" in near or not name or PLURAL.search(name) or c.kind in ARRAY_TYPES:
+                return raw
             return Param(name, "out", self.pointer(p))
-        # Not the canonical pointee, which would turn size_t into unsigned long.
-        target = self.pointee(t.get_pointee() if t.kind == T.POINTER else p)
-        return Param(name, "slice" if const else "mut_slice", target)
+        if p.kind == T.VOID:
+            if const and c.kind == T.POINTER:
+                return Param(name, "bytes")
+            # `void *realloc(void *p, size_t size)`: what comes back may be the pointer that went in.
+            lend = how == "array" or (buffer and result.kind != T.POINTER)
+            return Param(name, "mut_bytes") if lend else raw
+        if p.kind == T.RECORD:
+            target = self.pointee(element)
+            if not (isinstance(target, Record) and target.name in self.lib.structs):
+                return raw
+            if not how and not self.lendable(p, const):
+                return raw
+            # A slice also holds one struct, so it is the safe guess.
+            if how or counted or c.kind in ARRAY_TYPES or PLURAL.search(name):
+                return Param(name, "slice" if const else "mut_slice", target)
+            # With a count behind a pointer, C may want NULL first. A result may point into the struct.
+            if near or self.holds_pointer(result):
+                return raw
+            return Param(name, "nullable" if const else "out", target)
+        if const and p.kind == T.CHAR_S:  # text, or bytes: `char tag[4]`, or what the user asked for
+            return Param(name, "bytes") if how or c.kind == T.CONSTANTARRAY else Param(name, "nullable", CString())
+        return Param(name, "slice" if const else "mut_slice", self.pointee(element))
 
     def result(self, t):
         c = t.get_canonical()
@@ -782,12 +768,6 @@ class Reader:
         for name, why in rejected.items():
             self.skip(name, "macro", Skip(why))
         self.lib.constants += constants
-
-    def holds_pointer(self, t) -> bool:
-        t = t.get_canonical()
-        if t.kind == T.RECORD:
-            return any(self.holds_pointer(f.type) for f in t.get_fields())
-        return t.kind == T.POINTER or t.kind in ARRAY_TYPES and self.holds_pointer(t.element_type)
 
     def variable(self, c):
         """A function that reads a global variable, and one that writes it unless it is const."""
@@ -897,6 +877,9 @@ class Reader:
                 macros[name] = c  # the last definition counts
         for c in variables:
             self.variable(c)
+        if unused := [x for x, _ in self.overrides if x not in self.matched]:
+            fix = "write function.parameter as in bindings.blood, without r#; * matches any text"
+            raise Failure("no parameter matches --pointer or --array", fix, unused)
         self.compile_wrappers()
         self.constants(macros, seen)
         if docs:

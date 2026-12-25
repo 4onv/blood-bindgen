@@ -42,6 +42,9 @@ def arguments(argv):
         metavar="HEADER",
         help="header to include first (repeatable)",
     )
+    fix = {"action": "append", "default": [], "metavar": "FUNCTION.PARAM"}
+    g.add_argument("--pointer", **fix, help="pass as C's own pointer (glob, repeatable)")
+    g.add_argument("--array", **fix, help="lend as a slice (glob, repeatable)")
     g.add_argument("--wrap", action="store_true", help="add C wrappers for static inline functions, variables, ...")
     g.add_argument("-o", dest="out", required=True, metavar="DIR")
     v = commands.add_parser("verify", help="check a generated package against the C header")
@@ -68,6 +71,7 @@ def read(options: dict, docs: bool = True):
         options["define"],
         options["before"],
         options["name"] if options.get("wrap") else None,
+        *(options.get(k, []) for k in ("pointer", "array")),
     )
     return reader, reader.read(docs)
 
@@ -77,7 +81,7 @@ def generate(a) -> dict:
         raise Failure(
             "invalid --name", "use letters, digits and _, not starting with a digit, and no Blood keyword", [a.name]
         )
-    options = {k: getattr(a, k) for k in ("header", "name", "lib", "allow", "include", "define", "before", "wrap")}
+    options = {k: v for k, v in vars(a).items() if k not in ("command", "out")}
     reader, lib = read(options)
     if not (
         lib.functions or lib.structs or lib.opaque or lib.constants or any(s["kind"] != "macro" for s in lib.skipped)

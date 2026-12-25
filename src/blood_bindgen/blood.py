@@ -65,7 +65,6 @@ PARAMS = {
     "out_callback": (False, "mut ", "{}"),  # the type of a callback has its own Option
     "bytes": (True, "", "Option<[u8]>"),
     "mut_bytes": (True, "mut ", "[u8]"),
-    "void_pointer": (False, "", "Option<std.ffi.MutPtr<()>>"),
     "slice": (True, "", "Option<[{}]>"),
     "mut_slice": (True, "mut ", "[{}]"),
 }

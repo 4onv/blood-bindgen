@@ -52,6 +52,7 @@ It does not need the compiled library. C also computes all constants, and Blood 
 ```
 blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
                        [--include HEADER] [-I DIR] [-D MACRO] [--wrap]
+                       [--pointer FUNCTION.PARAM] [--array FUNCTION.PARAM]
 blood-bindgen verify DIR
 blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
 ```
@@ -155,7 +156,7 @@ The programs in [examples](examples) also read text and feed `z_stream`.
 | `const T *`, `const void *` | `@ptr x: Option<[T]>`, `@ptr x: Option<[u8]>` |
 | `T *` to numbers | `@ptr mut x: [T]` |
 | `const struct S *`, `struct S *`, `struct S` | `x: Option<S>`, `mut x: Option<S>`, `move x: S` |
-| `T **` | `mut x: Option<std.ffi.MutPtr<T>>` |
+| Output `T **` | `mut x: Option<std.ffi.MutPtr<T>>` |
 | Function pointer | `Option<std.ffi.CFn<fn(...) -> R>>` |
 | Any other pointer | `Option<std.ffi.MutPtr<T>>`, or `Ptr<T>` if it is `const` |
 
@@ -166,16 +167,25 @@ A struct or union without a name is named after where it is: the type of `in` in
 an anonymous `struct { int d; };` join the parent, as in C, if it is of the same kind and no field moves. Otherwise they are in `anon0`.
 C comments become `///` docs.
 
-A C declaration does not say what a pointer means, so three rules decide:
+A C declaration does not say what a pointer means, so in doubt it stays C's pointer, `Ptr<T>` or `MutPtr<T>`. A struct
+is lent unless C returns it, three or more structs start with it, it is `const` and mostly function pointers, or it
+holds pointers and some function can write to it. A pointer next to an integer named like a count, or with a plural
+name, is a slice; a mutable `void *` needs that count after it, or before it and not after another pointer, in a
+function that does not return a pointer. One struct stays C's pointer next to a count behind a pointer, or when the
+result may point into it. `T **` is one output pointer unless it is `const`, unnamed, plural, or next to a count: of
+elements, not bytes and not taken by a `void *` or number pointer before it, or behind a pointer. In a function that
+frees, mutable pointers to anything but a struct are C's.
 
-- **Arrays.** `S *` or `void *` next to an integer named like a size, as in `void *dst, size_t capacity`, is a slice.
-- **Structs that belong to C.** If a function returns a non-`const` `S *` or writes to `S **`, every `S *` stays a pointer. Blood
-  never passes a copy to a function that expects the original.
-- **Output pointers.** Any other `T **` is one pointer that C writes.
+A wrong guess about lending is one flag away. `--pointer FUNCTION.PARAM` passes C's pointer and `--array FUNCTION.PARAM`
+lends a slice (not of pointers). Both take globs, can be repeated, are repeated by `verify`, and fail if they match
+nothing. `--pointer` wins over `--array`:
 
-Some names change the answer. A struct pointer next to `nfds`, `iovcnt` or `npoints` is a slice. A function like
-`thing_free` or `g_strfreev` gets C's own pointer, and so does `char **strv`, an array of strings. `FILE` and GObject
-instances always belong to C.
+```console
+$ blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib --pointer 'compress*.source' --array 'crc32.buf'
+```
+
+C remembers the address of a `z_stream` or a `uv_timer_t`, so make it in C memory, with `calloc`. The
+[zlib](examples/zlib/main.blood) and [libuv](examples/libuv/main.blood) examples do.
 
 For a `const` parameter, `opt.map { move p => std.ffi.Ptr.as_const(p) }` turns an `Option<MutPtr>` into its
 `Option<Ptr>`. A string constant is a `str`: pass `std.ffi.CStr.from_str(X)?`, with `std.mem.Arena` provided.
@@ -186,8 +196,9 @@ For a `const` parameter, `opt.map { move p => std.ffi.Ptr.as_const(p) }` turns a
 ## Limits
 
 - `verify` proves that both sides agree on layouts and calls. It cannot know who frees a pointer, how long C keeps
-  one, or if a rule above guessed wrong. Read the documentation of the C library. If C keeps the address of a struct,
-  as libuv does with its handles, declare the function again with `MutPtr` and allocate the struct in C.
+  one, or if a rule above guessed wrong. Read the documentation of the C library.
+- Blood frees a buffer or a string after its last use. If C keeps the address of one, as `sqlite3_bind_text` with
+  `SQLITE_STATIC` does, use C memory or `defer` a use of it.
 - `std.ffi.MutPtr.from_raw<T>(a.raw())` turns an `Address` back into a pointer: it needs `std.Unsafe`, and `ffi: Ffi {}`
   in your package. To store a callback, do the same with `f.raw()` and pass the result to `Address.of`.
 - A slice that C writes cannot be NULL, and C does not know its length: pass at least what the function writes, which

@@ -16,6 +16,7 @@ EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 # header under /usr/include that must be installed -> what the program prints
 EXPECTED = {
     "curl": ("curl/curl.h", "hello from the server\n"),
+    "libuv": ("uv.h", "the timer fired 3 times\n"),
     "sqlite": ("sqlite3.h", "Rayuela, 1963\nPedro Páramo, 1955\n3 rows, 24 bytes of titles\n"),
     "zlib": ("zlib.h", "18890 -> 4495 -> 18890 bytes\nbad input: -3\n"),
 }

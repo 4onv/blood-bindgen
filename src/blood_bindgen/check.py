@@ -10,7 +10,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import comments, source
-from .header import ARRAY_TYPES, FUNCTION_TYPES, INTS, Reader
+from .header import ARRAY_TYPES, FUNCTION_TYPES, INTS, Reader, read_only
 from .model import Failure
 from .source import Type
 
@@ -329,9 +329,7 @@ class Checker:
             pointee = c.element_type.get_canonical()
         elif c.kind in FUNCTION_TYPES:  # `int f(int g(int))` is a pointer too
             pointee = c
-        # The `const` of `const T x[4]` may be on the array and not on its elements.
-        const = pointee is not None and pointee.is_const_qualified()
-        const |= c.kind in ARRAY_TYPES and c.is_const_qualified()
+        const = pointee is not None and (pointee.is_const_qualified() or (c.kind in ARRAY_TYPES and read_only(args[0])))
         inner = b.args[0] if b.name == "Option" and len(b.args) == 1 else b
         if inner.name == "[]" and inner.extra is None:
             if pointee is None:
