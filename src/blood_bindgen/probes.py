@@ -15,28 +15,37 @@ SIGNED = ("i8", "i16", "i32", "i64", "long", "ssize_t", "off_t")
 PRINTERS = r"""
 #include <stdio.h>
 #include <string.h>
-static void bindgen_i8(const char *n, signed char v) { printf("i8 %s %d\n", n, v); }
-static void bindgen_u8(const char *n, unsigned char v) { printf("u8 %s %u\n", n, v); }
-static void bindgen_i16(const char *n, short v) { printf("i16 %s %d\n", n, v); }
-static void bindgen_u16(const char *n, unsigned short v) { printf("u16 %s %u\n", n, v); }
-static void bindgen_bool(const char *n, _Bool v) { printf("bool %s %d\n", n, v); }
+#undef main
+// Every name here has a prefix: a macro of the header may be called `n` or `v`.
+#define BINDGEN_PRINTER(name, type, format) \
+    static void bindgen_##name(const char *bindgen_n, type bindgen_v) { \
+        printf(#name " %s %" format "\n", bindgen_n, bindgen_v); }
+BINDGEN_PRINTER(i8, signed char, "d")
+BINDGEN_PRINTER(u8, unsigned char, "u")
+BINDGEN_PRINTER(i16, short, "d")
+BINDGEN_PRINTER(u16, unsigned short, "u")
+BINDGEN_PRINTER(bool, _Bool, "d")
+BINDGEN_PRINTER(i32, int, "d")
+BINDGEN_PRINTER(u32, unsigned, "u")
+BINDGEN_PRINTER(i64, long long, "lld")
+BINDGEN_PRINTER(u64, unsigned long long, "llu")
 // Floats travel as their bits, so that no digit, sign or NaN payload is lost.
-static void bindgen_f32(const char *n, float v) { unsigned b; memcpy(&b, &v, 4); printf("f32 %s %u\n", n, b); }
-static void bindgen_f64(const char *n, double v) {
-    unsigned long long b; memcpy(&b, &v, 8); printf("f64 %s %llu\n", n, b); }
-static void bindgen_i32(const char *n, int v) { printf("i32 %s %d\n", n, v); }
-static void bindgen_u32(const char *n, unsigned v) { printf("u32 %s %u\n", n, v); }
-static void bindgen_i64(const char *n, long long v) { printf("i64 %s %lld\n", n, v); }
-static void bindgen_u64(const char *n, unsigned long long v) { printf("u64 %s %llu\n", n, v); }
+static void bindgen_f32(const char *bindgen_n, float bindgen_v) {
+    unsigned bindgen_b; memcpy(&bindgen_b, &bindgen_v, 4); printf("f32 %s %u\n", bindgen_n, bindgen_b); }
+static void bindgen_f64(const char *bindgen_n, double bindgen_v) {
+    unsigned long long bindgen_b; memcpy(&bindgen_b, &bindgen_v, 8); printf("f64 %s %llu\n", bindgen_n, bindgen_b); }
+// A second argument is an error: `#define RGB 1, 2, 3` is not one value.
+static void bindgen_one(_Bool bindgen_v) {}
 // `+ 0` promotes the narrow types that a cast gives, so they are matched first.
-#define BINDGEN_NUMBER(n, x) { static __typeof__((x) + 0) k = (x); _Generic((x), char: bindgen_i8, \
-    signed char: bindgen_i8, unsigned char: bindgen_u8, short: bindgen_i16, unsigned short: bindgen_u16, \
-    _Bool: bindgen_bool, default: _Generic(k, int: bindgen_i32, unsigned: bindgen_u32, long: bindgen_i64, \
-    long long: bindgen_i64, unsigned long: bindgen_u64, unsigned long long: bindgen_u64, \
-    float: bindgen_f32, double: bindgen_f64))(n, k); }
+#define BINDGEN_NUMBER(n, x) { (void)sizeof((bindgen_one(x), 0)); static __typeof__((x) + 0) bindgen_k = (x); \
+    _Generic((x), char: bindgen_i8, signed char: bindgen_i8, unsigned char: bindgen_u8, short: bindgen_i16, \
+    unsigned short: bindgen_u16, _Bool: bindgen_bool, default: _Generic(bindgen_k, int: bindgen_i32, \
+    unsigned: bindgen_u32, long: bindgen_i64, long long: bindgen_i64, unsigned long: bindgen_u64, \
+    unsigned long long: bindgen_u64, float: bindgen_f32, double: bindgen_f64))(n, bindgen_k); }
 // Only a string literal can initialize an array.
-#define BINDGEN_STRING(n, x) { (void)sizeof(x); static const char k[] = x; printf("string %s ", n); \
-    for (unsigned long i = 0; i + 1 < sizeof k; i++) printf("%02x", (unsigned char)k[i]); puts(""); }
+#define BINDGEN_STRING(n, x) { (void)sizeof(x); static const char bindgen_k[] = x; printf("string %s ", n); \
+    for (unsigned long bindgen_i = 0; bindgen_i + 1 < sizeof bindgen_k; bindgen_i++) \
+        printf("%02x", (unsigned char)bindgen_k[bindgen_i]); puts(""); }
 int main(void) {
 """
 
@@ -65,12 +74,20 @@ def print_constants(header: str, cflags: list[str], names: list[str], macro: str
     head = f'#include "{header}"\n' + PRINTERS
     env = None
     if moved:
-        head, env = head + '#line 9000 "elsewhere.h"\n', {**os.environ, "SOURCE_DATE_EPOCH": "0"}
-    first_line = head.count("\n")
+        epoch = "86401" if os.environ.get("SOURCE_DATE_EPOCH") == "0" else "0"
+        env = {**os.environ, "SOURCE_DATE_EPOCH": epoch}
     with tempfile.TemporaryDirectory() as tmp:
         source, program = pathlib.Path(tmp, "constants.c"), f"{tmp}/constants"
+        # Moved, the lines are in an included file: another `__INCLUDE_LEVEL__`, `__FILE__` and `__LINE__`.
+        lines_file = pathlib.Path(tmp, "elsewhere.h") if moved else source
+        first_line = 9000 if moved else head.count("\n") + 1
         while names:
-            source.write_text(head + "".join(f'{macro}("{n}", {n})\n' for n in names) + "return 0; }\n")
+            body = "".join(f'{macro}("{n}", {n})\n' for n in names) + "return 0; }\n"
+            if moved:
+                source.write_text(head + '(void)__COUNTER__;\n#include "elsewhere.h"\n')
+                lines_file.write_text("#line 9000\n" + body)
+            else:
+                source.write_text(head + body)
             r = subprocess.run(
                 ["clang", "-w", "-ferror-limit=0", *cflags, str(source), "-o", program],
                 capture_output=True,
@@ -79,7 +96,8 @@ def print_constants(header: str, cflags: list[str], names: list[str], macro: str
             )
             if r.returncode == 0:
                 return subprocess.run([program], capture_output=True, text=True, check=True).stdout
-            bad = {int(m) - first_line - 1 for m in re.findall(r"constants\.c:(\d+):\d+: error", r.stderr)}
+            errors = re.findall(rf"{re.escape(str(lines_file))}:(\d+):\d+: error", r.stderr)
+            bad = {int(m) - first_line for m in errors}
             good = [n for i, n in enumerate(names) if i not in bad]
             if len(good) == len(names):
                 raise Failure(
@@ -96,15 +114,26 @@ REASONS = (
     ("type", "__builtin_types_compatible_p({x}, {x})"),
     ("function alias", "__builtin_types_compatible_p(__typeof__({x}), __typeof__(*({x})))"),
     ("wide string", '_Generic(&({x})[0], int *: 1, unsigned *: 1, unsigned short *: 1) && sizeof("" {x})'),
+    ("initializer list", "sizeof((int[]) {{{x}}}) > sizeof(int)"),  # `#define OID 1, 2`
     ("pointer", "__builtin_classify_type({x}) == 5"),
     ("long double", "_Generic(({x}), long double: 1)"),
     ("unsupported number type", "_Generic(({x}) + 0, __int128: 1, unsigned __int128: 1, default: 0)"),
-    ("unsupported number type", "__builtin_classify_type({x}) == 8 || __builtin_classify_type({x}) == 9"),
+    (
+        "unsupported number type",  # not float or double: one that is rejected is just not constant
+        "_Generic(({x}), float: 0, double: 0, "
+        "default: __builtin_classify_type({x}) == 8 || __builtin_classify_type({x}) == 9)",
+    ),
     ("struct or union value", "__builtin_classify_type({x}) == 12 || __builtin_classify_type({x}) == 13"),
     ("void expression", "__builtin_types_compatible_p(__typeof__({x}), void)"),
     ("not a constant", "sizeof(__typeof__({x}))"),
     ("initializer list", "sizeof((int[]) {x})"),
 )
+
+
+def defined(header: str, cflags: list[str], names: list[str]) -> set[str]:
+    """The names that are still macros after the header: `#undef` removes one."""
+    tests = "".join(f"#ifdef {n}\nbindgen_defined_{n}\n#endif\n" for n in names)
+    return set(re.findall(r"^bindgen_defined_(\S+)$", preprocess(f'#include "{header}"\n{tests}', cflags), re.M))
 
 
 def rejection_reasons(header: str, cflags: list[str], names: list[str]) -> dict[str, str]:

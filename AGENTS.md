@@ -23,6 +23,7 @@ If a function is missing, look for its name in `report.json`:
 | `global variable`, `not a constant`, `pointer`, `struct or union value`, `long double`, `unsupported number type`, `wide string`, `string that is not UTF-8` | Write a C function that returns it |
 | `function alias` | Bind the function that the macro names |
 | `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
+| `name that is not ASCII` | Write the value in your code, under another name |
 | `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
 | `array variable`, `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
 | `the pointer would outlive the call`, `the name is taken` | With `--wrap`: there is no `set_NAME`; write it in C |

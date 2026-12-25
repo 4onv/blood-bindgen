@@ -96,6 +96,31 @@ def fixed(t):
     return Scalar(FIXED[t.kind], t.size) if isinstance(t, Scalar) and t.kind in FIXED else t
 
 
+def body(macro) -> list[str]:
+    """The tokens after the name. libclang leaves a line continuation on the token that follows it."""
+    return [t.spelling.replace("\\\n", "").strip() for t in macro.get_tokens()][1:]
+
+
+def balanced(name: str, definitions: dict, known: dict) -> bool:
+    """Whether every bracket in the expansion of a macro is closed. `known` caches what each macro leaves open."""
+    stack = [name]  # not recursion: a header may define thousands of macros, each from the one before
+    while stack:
+        current = stack[-1]
+        macro = definitions.get(current)
+        function_like = macro and cindex.conf.lib.clang_Cursor_isMacroFunctionLike(macro)
+        tokens = [] if not macro or function_like else body(macro)
+        if current not in known:
+            known[current] = ""  # a macro does not expand inside itself
+            stack += [t for t in tokens if t in definitions and t not in known]
+            continue
+        stack.pop()
+        left, before = "".join(t if t in tuple("()[]{}") else known.get(t, "") for t in tokens), None
+        while left != before:
+            left, before = re.sub(r"\(\)|\[\]|\{\}", "", left), left
+        known[current] = left
+    return not known[name]
+
+
 class Reader:
     def __init__(
         self,
@@ -645,6 +670,52 @@ class Reader:
             elif kind(c) in (K.STRUCT_DECL, K.UNION_DECL):
                 yield from self.enums(c)
 
+    def constants(self, macros: dict, seen: set):
+        """Enum constants, and the object-like macros that are still defined after the header."""
+        definitions = {c.spelling: c for c in self.tu.cursor.get_children() if c.kind == K.MACRO_DEFINITION}
+        enumerators = [
+            (e, c.enum_type)
+            for c in self.enums(self.tu.cursor)
+            for e in c.get_children()
+            if kind(e) == K.ENUM_CONSTANT_DECL and self.allowed(e)
+        ]
+        names = [*macros, *(e.spelling for e, _ in enumerators)]
+        defined = probes.defined(self.header, self.cflags, list(dict.fromkeys(names)))
+        function_like = cindex.conf.lib.clang_Cursor_isMacroFunctionLike
+        for e, t in enumerators:
+            name, macro = e.spelling, definitions.get(e.spelling)
+            itself = ([name], ["(", name, ")"])
+            if name in defined and macro and not function_like(macro) and body(macro) not in itself:
+                macros[name] = macro  # C code gets the macro, not the enum constant
+                continue
+            width = INTS.get(t.get_canonical().kind)
+            if not width:
+                self.skip(name, "enum", Skip(f"type {t.spelling}"))
+                continue
+            # libclang reads the sign from the type as written, which a typedef hides.
+            bits = 1 if width == "bool" else 8 * t.get_canonical().get_size()
+            value = e.enum_value % (1 << bits)
+            if width.startswith(("i", "long")) and value >> (bits - 1):
+                value -= 1 << bits
+            self.lib.constants.append(Constant(name, FIXED.get(width, width), value))
+        known = {c.name for c in self.lib.constants}
+        values, brackets = [], {}
+        for name, macro in macros.items():
+            if name not in defined or name in known or name in seen:  # a macro may shadow a real function
+                continue
+            if function_like(macro):
+                self.skip(name, "macro", Skip("function-like macro"))
+            elif len(list(macro.get_tokens())) == 1:
+                continue
+            elif not balanced(name, definitions, brackets):
+                self.skip(name, "macro", Skip("not a value"))  # it would break the lines after it in C
+            else:
+                values.append(name)
+        constants, rejected = probes.evaluate_constants(self.header, self.cflags, values)
+        for name, why in rejected.items():
+            self.skip(name, "macro", Skip(why))
+        self.lib.constants += constants
+
     def variable(self, c):
         """A function that reads a global variable, and one that writes it unless it is const."""
         t = c.type.get_canonical()
@@ -678,7 +749,7 @@ class Reader:
         self.lib.skipped.append({"name": name, "kind": kind, "why": str(why)})
 
     def read(self) -> Library:
-        seen, macros, function_macros, variables = set(), [], [], []
+        seen, macros, variables = set(), {}, []
         for c in self.tu.cursor.get_children():
             name = c.spelling
             if not name or not self.allowed(c) or name in seen:
@@ -722,30 +793,10 @@ class Reader:
                 else:
                     self.skip(name, "variable", Skip("global variable"))
             elif c.kind == K.MACRO_DEFINITION:
-                if cindex.conf.lib.clang_Cursor_isMacroFunctionLike(c):
-                    function_macros.append(name)
-                elif len(list(c.get_tokens())) > 1:
-                    macros.append(name)
+                macros[name] = c  # the last definition counts
         for c in variables:
             self.variable(c)
         self.compile_wrappers()
-        for name in function_macros:
-            if name not in seen:  # a macro may shadow a real function, which is bound
-                self.skip(name, "macro", Skip("function-like macro"))
-        for c in self.enums(self.tu.cursor):
-            if self.allowed(c) or any(map(self.allowed, c.get_children())):
-                width = INTS[c.enum_type.get_canonical().kind]
-                width = FIXED.get(width, width)
-                self.lib.constants += [
-                    Constant(e.spelling, width, e.enum_value)
-                    for e in c.get_children()
-                    if kind(e) == K.ENUM_CONSTANT_DECL and self.allowed(e)  # an attribute is a child too
-                ]
-        known = {c.name for c in self.lib.constants}
-        macros = [m for m in dict.fromkeys(macros) if m not in known and m not in seen]
-        values, rejected = probes.evaluate_constants(self.header, self.cflags, macros)
-        for name, why in rejected.items():
-            self.skip(name, "macro", Skip(why))
-        self.lib.constants += values
+        self.constants(macros, seen)
         self.lib.docs = comments.collect(self.tu, self.typedefs)
         return self.lib

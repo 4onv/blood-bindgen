@@ -30,7 +30,7 @@ from .model import (
 # `enum Keyword` in compiler/syntax/parse/token/kinds.blood
 KEYWORDS = frozenset(
     """namespace priv fn struct enum const test requires ensures view mut move let if else match loop for recur continue
-    while return break region self Self true false""".split()
+    while return break region self Self true false _""".split()
 )
 # Names that a C struct or constant cannot have in the bindings. It gets a trailing underscore.
 TAKEN = frozenset(
@@ -188,16 +188,38 @@ def doc(lib: Library, *key: str, indent: str = "") -> str:
     return "".join(f"{indent}/// {line}".rstrip() + "\n" for line in text.split("\n")) if text else ""
 
 
+def omission(c) -> str | None:
+    """Why a constant cannot be written in Blood."""
+    if not re.fullmatch(r"\w+", c.name, re.ASCII):
+        return "name that is not ASCII"
+    return "string that is not UTF-8" if constant_value(c) is None else None
+
+
+def constant_names(lib: Library) -> dict[str, str]:
+    """C name -> Blood name. C lets a constant share its name with a struct; Blood does not."""
+    reserved = {"main", "BindgenProbe"}  # declared by calls.blood and layout_tests.blood
+    types = {top_level(n) for n in (*lib.structs, *lib.opaque)}
+    used = types | {top_level(c.name) for c in lib.constants if c.name not in TAKEN | reserved}
+    names = {}
+    for c in lib.constants:
+        name = top_level(c.name) + ("_" if c.name in reserved else "")
+        if c.name in TAKEN | reserved or name in types:
+            while name in used:
+                name += "_"
+            used.add(name)
+        names[c.name] = name
+    return names
+
+
 def constants(lib: Library):
     """Constant declarations, plus the constants that Blood cannot spell."""
-    lines, skipped = [], []
+    lines, skipped, names = [], [], constant_names(lib)
     for c in lib.constants:
-        value = constant_value(c)
-        if value is None:
-            skipped.append({"name": c.name, "kind": "macro", "why": "string that is not UTF-8"})
+        if why := omission(c):
+            skipped.append({"name": c.name, "kind": "macro", "why": why})
         else:
             kind = "str" if c.kind == "string" else c.kind
-            lines.append(doc(lib, "constant", c.name) + f"pub const {top_level(c.name)}: {kind} = {value}")
+            lines.append(doc(lib, "constant", c.name) + f"pub const {names[c.name]}: {kind} = {constant_value(c)}")
     return lines, skipped
 
 
@@ -395,11 +417,11 @@ def layout_tests(head: str, lib: Library) -> str:
 
 def constant_tests(head: str, lib: Library) -> str:
     """Blood reads every constant and compares it with the number or the bytes that C computed."""
-    checks = []
+    checks, names = [], constant_names(lib)
     for c in lib.constants:
-        if constant_value(c) is None:
+        if omission(c):
             continue
-        kind, name = "str" if c.kind == "string" else c.kind, top_level(c.name)
+        kind, name = "str" if c.kind == "string" else c.kind, names[c.name]
         lines = [f"    let v: {kind} = {name}"]  # the explicit type catches a changed one
         if c.kind == "string":
             lines += ["    let b: [u8] = v", f"    assert b.len() == {len(c.value)}"]
@@ -536,7 +558,7 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
                 },
             )
             expect("struct layouts differ from C", run(layouts, "test", "--json"))
-        if lib.constants:
+        if not all(map(omission, lib.constants)):
             values = pathlib.Path(tmp, "constants")
             write(
                 values,
