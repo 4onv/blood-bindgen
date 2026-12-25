@@ -147,8 +147,12 @@ A C declaration does not say what a pointer means, so three rules decide:
 - `Address` can hold a pointer that came from C. To store the address of Blood memory, you need `std.Unsafe`.
 - A slice that C writes cannot be NULL, and C does not know its length: pass at least what the function writes, which
   is one element for an output such as `int *count`.
-- Unions, bit-fields, packed structs, and variadic and inline functions are left out. `report.json` lists them. A
-  struct that cannot be translated still works behind a pointer.
+- Unions, and variadic and inline functions, are left out. `report.json` lists them. A struct that cannot be translated
+  still works behind a pointer.
+- Bit-fields and unaligned members of packed structs are read with `T.name(s)` and written with
+  `T.set_name(mut s, v)`; an array also takes an index. Their bytes are `bits0_`-like fields, and if only a bit-field
+  gives the struct its alignment, every member is read and written this way. Such structs cross only behind a pointer:
+  a function that takes or returns one by value is left out. Over-aligned structs stay opaque.
 - C++, macOS and Windows are not supported yet.
 - Blood changes often. Each release of blood-bindgen supports one version of Blood.
 

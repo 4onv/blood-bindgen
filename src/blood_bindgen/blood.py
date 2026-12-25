@@ -11,7 +11,21 @@ import tempfile
 import unicodedata
 
 from . import abi, probes, wrap
-from .model import Address, Array, Callback, CString, Failure, Library, Pointer, Record, Scalar, Void
+from .model import (
+    Address,
+    Array,
+    Callback,
+    CString,
+    Failure,
+    Library,
+    Member,
+    Pointer,
+    Record,
+    Scalar,
+    Storage,
+    Void,
+    has_storage,
+)
 
 # `enum Keyword` in compiler/syntax/parse/token/kinds.blood
 KEYWORDS = frozenset(
@@ -63,6 +77,22 @@ pub fn Address.raw(a: Address) -> u64 { a.bits }
 """
 
 
+# x86-64 is little-endian, so bit n of the storage is bit n % W of element n / W, for any element type uW.
+BITS = """fn bindgen_get{w}(words: [u{w}], at: u64, width: u64) -> u64 {{
+    let v = 0u64
+    for i in 0u64..width {{ v = v | (((words[(at + i) / {w}].to_u64() >> ((at + i) % {w})) & 1) << i) }}
+    v
+}}
+fn bindgen_set{w}(mut words: [u{w}], at: u64, width: u64, v: u64) {{
+    for i in 0u64..width {{
+        let (word, shift) = ((at + i) / {w}, ((at + i) % {w}).to_u{w}())
+        let old = words[word]
+        words[word] = (old ^ (old & (1u{w} << shift))) | (((v >> i) & 1).to_u{w}() << shift)
+    }}
+}}
+"""
+
+
 def valid_name(name: str) -> bool:
     return bool(re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)) and name not in KEYWORDS | TAKEN
 
@@ -87,6 +117,8 @@ def type_text(t) -> str:
             return "()"
         case Address():
             return "Address"
+        case Storage():
+            return f"[u{8 * t.unit}; {t.count}]"
         case CString():
             return "std.ffi.CStr"
         case Pointer():
@@ -175,8 +207,40 @@ def declaration(function) -> str:
     return f'    fn {ident(function.name)}({text}){result} = "{function.symbol}"'
 
 
+def accessor(struct: str, m: Member, word: int, docs: str = "") -> str:
+    """The getter and setter of a bit-field or unaligned member. An array also takes an index."""
+    count, t = (m.type.count, m.type.element) if isinstance(m.type, Array) else (0, m.type)
+    text, kind = type_text(t), getattr(t, "kind", "address")
+    at = f"{m.offset} + {m.width} * i" if count else str(m.offset)
+    index, bounds = (", i: u64", f" requires i < {count}") if count else ("", "")
+    raw = f"bindgen_get{word}(s.{m.storage}, {at}, {m.width})"
+    if kind == "bool":
+        value, bits = f"{raw} != 0", "if v { 1u64 } else { 0u64 }"
+    elif kind == "f32":
+        value, bits = f"f32.from_bits({raw}.to_u32())", "v.to_bits().to_u64()"
+    elif kind == "f64":
+        value, bits = f"f64.from_bits({raw})", "v.to_bits()"
+    elif kind == "address":
+        value, bits = f"Address {{ bits: {raw} }}", "v.bits"
+    else:
+        value, bits = raw, "v" if kind == "u64" else "v.to_u64()"
+        if kind.startswith("i"):  # extend the sign
+            value = f"(({raw} << {64 - m.width}).to_i64() >> {64 - m.width})"
+        if kind not in ("i64", "u64"):
+            value += f".to_{kind}()"
+    return (
+        docs + f"pub fn {struct}.{ident(m.name)}(s: {struct}{index}) -> {text}{bounds} {{ {value} }}\n"
+        f"pub fn {struct}.set_{m.name}(mut s: {struct}{index}, v: {text}){bounds} {{\n"
+        f"    bindgen_set{word}(mut s.{m.storage}, {at}, {m.width}, {bits})\n}}\n"
+    )
+
+
 def bindings(head: str, lib: Library, constant_lines: list[str]) -> str:
     out = [head + ADDRESS]
+    words = {(s.name, f): 8 * t.unit for s in lib.structs.values() for f, t in s.fields if isinstance(t, Storage)}
+    used = {words[s.name, m.storage] for s in lib.structs.values() for m in s.members}
+    # A u64 needs no conversion, and Blood has no such method.
+    out += [BITS.format(w=w).replace(".to_u64()", "") if w == 64 else BITS.format(w=w) for w in sorted(used)]
     for name in lib.opaque:
         out.append(
             doc(lib, "struct", name) + f"/// Opaque C type: only used behind a pointer.\n@repr(C) @derive(Copy)\n"
@@ -189,6 +253,8 @@ def bindings(head: str, lib: Library, constant_lines: list[str]) -> str:
         out.append(
             doc(lib, "struct", s.name) + f"@repr(C) @derive(Copy)\npub struct {top_level(s.name)} {{\n{fields}\n}}\n"
         )
+        for m in s.members:
+            out.append(accessor(top_level(s.name), m, words[s.name, m.storage], doc(lib, "field", s.name, m.name)))
     out += constant_lines
     if not lib.functions:  # Blood rejects an empty service
         return "\n".join(out) + "\n"
@@ -198,13 +264,15 @@ def bindings(head: str, lib: Library, constant_lines: list[str]) -> str:
     return "\n".join(out)
 
 
-def zero(lib: Library, t) -> str:
-    """Any valid value of a type. The calls that use it are compiled but never run."""
+def zero(lib: Library, t, fill: int = 0) -> str:
+    """Any valid value of a type. `fill` is the value of every byte of storage."""
     match t:
         case Array():
-            return "[" + ", ".join([zero(lib, t.element)] * t.count) + "]"
+            return "[" + ", ".join([zero(lib, t.element, fill)] * t.count) + "]"
+        case Storage():
+            return "[" + ", ".join([str(256**t.unit - 1 if fill else 0)] * t.count) + "]"
         case Record():
-            fields = ", ".join(f"{ident(f)}: {zero(lib, x)}" for f, x in lib.structs[t.name].fields)
+            fields = ", ".join(f"{ident(f)}: {zero(lib, x, fill)}" for f, x in lib.structs[t.name].fields)
             return f"{top_level(t.name)} {{ {fields} }}"
         case Address():
             return "Address.null()"
@@ -238,30 +306,73 @@ def calls(head: str, lib: Library) -> str:
     return "\n".join(out) + f"\npub fn main() {{\n    provide {{ C }} {{\n{body}\n    }}\n}}\n"
 
 
+def place(path, root: str) -> str:
+    """The Blood expression that reads one leaf of a struct."""
+    out, call = root, None
+    for p in path:
+        if isinstance(p, Member):
+            out, call = f"{out}.{ident(p.name)}", ""
+        elif call is not None:
+            call = str(p)
+        else:
+            out += f"[{p}]" if isinstance(p, int) else f".{ident(p)}"
+    return out if call is None else f"{out}({call})"
+
+
+def write_leaf(lib: Library, struct, path, source: str) -> str:
+    """The Blood statement that copies one leaf from `source` into `t`."""
+    at = next((i for i, p in enumerate(path) if isinstance(p, Member)), None)
+    if at is None:
+        return f"{place(path, 't')} = {source}"
+    t, target = Record(struct.name), "t"  # walk to the struct that owns the member
+    for p in path[:at]:
+        if isinstance(p, int):
+            t, target = t.element, f"{target}[{p}]"
+        else:
+            t, target = dict(lib.structs[t.name].fields)[p], f"{target}.{ident(p)}"
+    index = "".join(f"{p}, " for p in path[at + 1 :])
+    return f"{top_level(t.name)}.set_{path[at].name}(mut {target}, {index}{source})"
+
+
 def layout_tests(head: str, lib: Library) -> str:
     service, tests = [], []
     for s in lib.structs.values():
-        checks, rounds = [], 1
-        for path, t, value in probes.leaves(lib.structs, s):
+        leaves, checks, rounds = probes.leaves(lib.structs, s), [], 1
+        for n, (path, t, value) in enumerate(leaves):
             kind = getattr(t, "kind", "address")
-            member = "".join(f"[{p}]" if isinstance(p, int) else f".{ident(p)}" for p in path)
-            if kind == "bool":
+            if isinstance(value, tuple):  # one value in each round
+                checks.append(f"            let w{n}: [{type_text(t)}; {len(value)}] = [{', '.join(map(str, value))}]")
+                want, rounds = f"w{n}[round.to_u64() % {len(value)}]", max(rounds, len(value))
+            elif kind == "bool":
                 want, rounds = f"((({value} >> round) & 1) == 1)", max(rounds, value.bit_length())
             else:
                 want = f"{value}.0" if kind in ("f32", "f64") else str(value)
             # The explicit type matters: a wider field could read its extra bytes from padding.
-            v = f"v{len(checks)}"
             checks.append(
-                f"            let {v}: {type_text(t)} = s{member}\n"
-                f"            assert {v}{CONVERSIONS.get(kind, '')} == {want}"
+                f"            let v{n}: {type_text(t)} = {place(path, 's')}\n"
+                f"            assert v{n}{CONVERSIONS.get(kind, '')} == {want}"
             )
         maker, name = f"make_{s.name}", top_level(s.name)
-        service.append(f'    fn {maker}(round: i32) -> {name} = "{probes.MAKER_PREFIX}{s.name}"')
+        if has_storage(lib.structs, Record(s.name)):
+            # Behind pointers, and also the other way: Blood writes every member and C reads it.
+            service.append(f'    fn {maker}(mut s: {name}, round: i32) = "{probes.MAKER_PREFIX}{s.name}"')
+            service.append(f'    fn check_{s.name}(s: {name}, round: i32) -> i32 = "{probes.CHECKER_PREFIX}{s.name}"')
+            made = [f"let s = {zero(lib, Record(s.name))}", f"BindgenProbe.{maker}(mut s, round)"]
+            # Both orders over both fills, so that a setter cannot hide what it does to other members.
+            for fill, order in ((0, leaves), (255, leaves[::-1])):
+                checks.append(f"            {'t =' if fill else 'let t ='} {zero(lib, Record(s.name), fill)}")
+                checks += [f"            {write_leaf(lib, s, p, place(p, 's'))}" for p, _, _ in order]
+                checks.append(f"            assert BindgenProbe.check_{s.name}(t, round) == 0")
+        else:
+            service.append(f'    fn {maker}(round: i32) -> {name} = "{probes.MAKER_PREFIX}{s.name}"')
+            made = [f"let s = BindgenProbe.{maker}(round)"]
         tests.append(
             f'test "layout of {s.name} matches C" {{\n'
             f"    assert std.mem.size_of<{name}>() == {s.size} && std.mem.align_of<{name}>() == {s.align}\n"
             f"    provide {{ BindgenProbe }} {{\n        for round in 0i32..{rounds}i32 {{\n"
-            f"            let s = BindgenProbe.{maker}(round)\n" + "\n".join(checks) + "\n        }\n    }\n}"
+            + "".join(f"            {line}\n" for line in made)
+            + "\n".join(checks)
+            + "\n        }\n    }\n}"
         )
     return head + "priv extern service BindgenProbe {\n" + "\n".join(service) + "\n}\n\n" + "\n\n".join(tests) + "\n"
 
@@ -400,7 +511,9 @@ def verify(folder: pathlib.Path, name: str, header: str, cflags: list[str], lib:
             write(
                 layouts,
                 {
-                    "package.blood": manifest(name, [f"{probes.MAKER_PREFIX}*"], 'c_sources: ["native/probe.c"]'),
+                    "package.blood": manifest(
+                        name, [f"{probes.MAKER_PREFIX}*", f"{probes.CHECKER_PREFIX}*"], 'c_sources: ["native/probe.c"]'
+                    ),
                     **types,
                     "src/layout_tests.blood": layout_tests(head, lib),
                     "native/probe.c": probes.preprocess(probes.makers(header, lib.structs), cflags),

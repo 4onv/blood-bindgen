@@ -2,6 +2,7 @@
 
 import subprocess
 
+import pytest
 from test_cli import cli, needs_blood
 
 HEADER = """
@@ -186,3 +187,96 @@ def test_wrapper_calls(tmp_path):
     (package / "src/wrapped_tests.blood").write_text(WRAPPED_TESTS)
     r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+BITS_HEADER = """
+typedef struct { char tag; int level : 3; unsigned ready : 1; unsigned big : 20; long rest : 40; } flags;
+typedef struct __attribute__((packed)) { char kind; unsigned id; double ratio; short list[2]; } record;
+void fill_flags(flags *f);
+int check_flags(const flags *f);
+void fill_record(record *r);
+int check_record(const record *r);
+"""
+
+BITS_SOURCE = """
+#include "bits.h"
+void fill_flags(flags *f) { *f = (flags){'x', -3, 1, 0xabcde, -2}; }
+int check_flags(const flags *f) {
+    return f->tag == 'y' && f->level == -4 && !f->ready && f->big == 0x54321 && f->rest == 0x123456789;
+}
+void fill_record(record *r) { *r = (record){7, 0xfeedbeef, 0.5, {-1, 2}}; }
+int check_record(const record *r) {
+    return r->kind == 8 && r->id == 0xdeadbeef && r->ratio == -2.5 && r->list[0] == 3 && r->list[1] == -4;
+}
+"""
+
+BITS_TESTS = """namespace bits
+
+test "Blood reads and writes what C does" {
+    provide { C } {
+        let f: Option<flags> = .Some(flags { bits0_: [0u64; 2] })
+        C.fill_flags(mut f)
+        let x = f ?? flags { bits0_: [0u64; 2] }
+        assert x.tag() == 120i8 && x.level() == -3 && x.ready() == 1u32 && x.big() == 703710u32 && x.rest() == -2i64
+        flags.set_tag(mut x, 121i8)
+        flags.set_level(mut x, -4)
+        flags.set_ready(mut x, 0u32)
+        flags.set_big(mut x, 344865u32)
+        flags.set_rest(mut x, 4886718345i64)
+        assert C.check_flags(.Some(x)) == 1
+
+        let r: Option<record> = .Some(record { kind: 0i8, bits1_: [0u8; 16] })
+        C.fill_record(mut r)
+        let y = r ?? record { kind: 0i8, bits1_: [0u8; 16] }
+        assert y.kind == 7i8 && y.id() == 4276993775u32 && y.ratio() == 0.5 && y.list(0) == -1i16 && y.list(1) == 2i16
+        y.kind = 8i8
+        record.set_id(mut y, 3735928559u32)
+        record.set_ratio(mut y, -2.5)
+        record.set_list(mut y, 0, 3i16)
+        record.set_list(mut y, 1, -4i16)
+        assert C.check_record(.Some(y)) == 1
+    }
+}
+"""
+
+
+@needs_blood
+def test_bit_fields_and_packed_members(tmp_path):
+    (tmp_path / "bits.h").write_text(BITS_HEADER)
+    code, out, _ = cli("generate", "bits.h", "--name", "bits", "-o", "out", cwd=tmp_path)
+    assert (code, out["structs"], out["skipped"]) == (0, 2, {}), out
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+    package = tmp_path / "out"
+    (package / "bits.h").write_text(BITS_HEADER)
+    (package / "bits.c").write_text(BITS_SOURCE)
+    manifest = package / "package.blood"
+    manifest.write_text(manifest.read_text().replace("libs: []", 'c_sources: ["bits.c"]'))
+    (package / "src/bits_tests.blood").write_text(BITS_TESTS)
+    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+# A wrong offset or width in one accessor, in either direction.
+@needs_blood
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("(bindgen_get32(s.bits0_, 0, 3)", "(bindgen_get32(s.bits0_, 1, 3)"),  # reads other bits
+        ("bindgen_set32(mut s.bits0_, 0, 3,", "bindgen_set32(mut s.bits0_, 0, 2,"),  # writes too little
+        ("bindgen_set32(mut s.bits0_, 3, 1,", "bindgen_set32(mut s.bits0_, 3, 2,"),  # writes over a neighbor
+        (".to_i32() }", ".to_u8().to_i32() }"),  # loses the sign
+    ],
+)
+def test_verify_rejects_a_wrong_accessor(tmp_path, old, new):
+    (tmp_path / "s.h").write_text(
+        "struct s { int low : 3; unsigned on : 1; unsigned rest : 4; };\nint f(struct s *x);\n"
+    )
+    code, out, _ = cli("generate", "s.h", "--name", "case", "-o", "out", cwd=tmp_path)
+    assert code == 0, out
+    bindings = tmp_path / "out/src/bindings.blood"
+    text = bindings.read_text()
+    assert text.count(old) == 1, text
+    bindings.write_text(text.replace(old, new))
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert (code, out["error"]) == (1, "struct layouts differ from C"), out

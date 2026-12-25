@@ -19,12 +19,15 @@ from .model import (
     Failure,
     Function,
     Library,
+    Member,
     Param,
     Pointer,
     Record,
     Scalar,
+    Storage,
     Struct,
     Void,
+    has_storage,
 )
 
 INTS = {
@@ -181,27 +184,80 @@ class Reader:
             lib.opaque[name] = True
             return name
         try:
-            fields, end, widest = [], 0, 1
-            for f in full.type.get_fields():
-                if f.is_bitfield():
-                    raise Skip(f"bit-field {f.spelling}")
-                fields.append((f.spelling, self.value(f.type, in_struct=True)))
-                align = f.type.get_align()
-                if full.type.get_offset(f.spelling) != 8 * round_up(end, align):
-                    raise Skip("packed or aligned struct")
-                end, widest = round_up(end, align) + f.type.get_size(), max(widest, align)
-            if not fields:
-                raise Skip("empty struct")
-            if (full.type.get_size(), full.type.get_align()) != (round_up(end, widest), widest):
-                raise Skip("packed or aligned struct")
+            fields, members = self.layout(full.type)
             c_name = name if typedef else f"struct {name}"
-            lib.structs[name] = Struct(name, c_name, full.type.get_size(), full.type.get_align(), fields)
+            lib.structs[name] = Struct(name, c_name, full.type.get_size(), full.type.get_align(), fields, members)
         except Skip as e:
             lib.opaque[name] = True
             lib.skipped.append(
                 {"name": name, "kind": "struct", "why": str(e), "effect": "opaque, usable only behind a pointer"}
             )
         return name
+
+    def layout(self, t):
+        """The fields of the Blood struct, and the members of the C struct that need accessors."""
+        size, align = t.get_size(), t.get_align()
+        plain, others, end, widest = [], [], 0, 1  # plain and others: (offset in bytes or bits, ...)
+        bitfields = packed = shifted = False
+        for f in t.get_fields():
+            offset, natural = f.get_field_offsetof(), f.type.get_align()
+            if f.is_bitfield():
+                bitfields = True
+                if not f.spelling:
+                    continue  # only padding
+                scalar = self.scalar(f.type)
+                if not scalar:
+                    raise Skip(f"type {f.type.spelling}")
+                if f.type.is_const_qualified():
+                    raise Skip(f"const bit-field {f.spelling}")
+                others.append((f.spelling, fixed(scalar), offset, f.get_bitfield_width()))
+            else:
+                value = self.value(f.type, in_struct=True)
+                packed |= offset % (8 * natural) != 0
+                shifted |= offset != 8 * round_up(end, natural)
+                end = offset // 8 + f.type.get_size()
+                if offset % (8 * natural) == 0 and natural <= align:
+                    plain.append((offset // 8, f, value, f.type.get_size(), natural))
+                else:
+                    others.append(self.unaligned(f, value))
+            widest = max(widest, natural)
+        if not plain and not others:
+            raise Skip("empty struct")
+        # An aligned attribute stays out. A packed struct, or one with bit-fields, is laid out below.
+        packed |= align < widest
+        natural_layout = not shifted and (size, align) == (round_up(end, widest), widest)
+        if align > min(widest, 8) or not (bitfields or packed or natural_layout):
+            raise Skip("packed or aligned struct")
+        unit = 1
+        if align > max([1, *(x[4] for x in plain)]):
+            # Only a bit-field asks for this alignment, so the whole struct is one array of that unit.
+            others += [self.unaligned(f, value) for _, f, value, _, _ in plain]
+            plain, unit = [], align
+        fields, members, cursor = [], [], 0
+        for offset, f, value, width, natural in [*plain, (size, None, None, 0, align)]:
+            inside = [m for m in others if 8 * cursor <= m[2] < 8 * offset]
+            if inside or offset != round_up(cursor, natural):
+                storage = f"bits{cursor}_"
+                fields.append((storage, Storage((offset - cursor) // unit, unit)))
+                members += [Member(n, v, storage, at - 8 * cursor, w) for n, v, at, w in inside]
+            if f is not None:
+                fields.append((f.spelling, value))
+            cursor = offset + width
+        for names in ([n for n, _ in fields], [x for m in members for x in (m.name, f"set_{m.name}")]):
+            if len(names) != len(set(names)):
+                raise Skip("names clash with the generated ones")
+        return fields, members
+
+    def unaligned(self, f, value):
+        """A member that gets accessors: (name, type, offset in bits, bits of one value)."""
+        element = value.element if isinstance(value, Array) else value
+        if not isinstance(element, (Scalar, Address)):
+            raise Skip(f"unaligned member {f.spelling}")
+        if f.type.is_const_qualified():
+            raise Skip(f"const unaligned member {f.spelling}")
+        c = f.type.get_canonical()
+        width = c.element_type.get_size() if isinstance(value, Array) else c.get_size()
+        return f.spelling, value, f.get_field_offsetof(), 8 * width
 
     def pointee(self, p):
         c = p.get_canonical()
@@ -239,6 +295,8 @@ class Reader:
             name = self.record(t)
             if name not in self.lib.structs:
                 raise Skip(f"by-value field of unsupported type {t.spelling}")
+            if not in_struct and has_storage(self.lib.structs, Record(name)):
+                raise Skip("by-value struct with bit-fields or packed members")
             return Record(name)
         scalar = self.scalar(t)
         if not scalar:

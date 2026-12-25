@@ -6,9 +6,10 @@ import re
 import subprocess
 import tempfile
 
-from .model import Array, Constant, Failure, Record
+from .model import Array, Constant, Failure, Member, Record, Storage, has_storage
 
 MAKER_PREFIX = "bindgen_make_"
+CHECKER_PREFIX = "bindgen_check_"
 SIGNED = ("i8", "i16", "i32", "i64", "long", "ssize_t", "off_t")
 
 PRINTERS = r"""
@@ -148,57 +149,103 @@ def has_bool(structs, t) -> bool:
     return getattr(t, "kind", "") == "bool"
 
 
+def patterns(k: int, width: int, signed: bool, bits: int) -> tuple:
+    """The values of the k-th bit-field, one per round: all ones where bit r of k is set, the inverse, 1, the sign."""
+    ones, top = (1 << width) - 1, 1 << (width - 1)
+    raw = [ones * (k >> r & 1) for r in range(bits)]
+    raw += [ones ^ v for v in raw] + [1, top]
+    return tuple(v - (1 << width) if signed and v & top else v for v in raw)
+
+
 def leaves(structs, struct):
     """Every checked member of a struct as (path, type, value).
 
-    A path is a list of field names (str) and array indexes (int).
+    A path is a list of field names (str), array indexes (int) and accessors (Member). The value of an integer
+    behind an accessor is a tuple, with one value per round.
     """
     out, k = [], 0
 
-    def walk(path, t):
+    def walk(path, t, width=0):
         nonlocal k
         if isinstance(t, Array):
             # Every element of a short array; the ends of a long one. Blood traps on a bool that is not 0 or 1.
             whole = t.count <= 8 or has_bool(structs, t.element)
             for i in range(t.count) if whole else (0, t.count - 1):
-                walk([*path, i], t.element)
+                walk([*path, i], t.element, width)
         elif isinstance(t, Record):
             for name, inner in structs[t.name].fields:
-                walk([*path, name], inner)
+                if not isinstance(inner, Storage):
+                    walk([*path, name], inner)
+            for m in structs[t.name].members:
+                walk([*path, m], m.type, m.width)
         else:
             k = k % 100 + 1
             kind = getattr(t, "kind", "address")
             # A bool has room for one bit, so it gets the bits of k over several rounds.
             value = k if kind in ("bool", "f32", "f64") else fill(t.size, kind, k)
-            out.append((path, t, value))
+            # A bit-field gets its values below, when the number of them is known.
+            out.append((path, t, (width,) if width and kind not in ("bool", "f32", "f64", "address") else value))
 
-    for name, t in struct.fields:
-        walk([name], t)
+    walk([], Record(struct.name))
+    fields = [i for i, (_, _, v) in enumerate(out) if isinstance(v, tuple)]
+    for n, i in enumerate(fields, 1):
+        path, t, (width,) = out[i]
+        out[i] = path, t, patterns(n, width, t.kind in SIGNED, len(fields).bit_length())
     return out
+
+
+def member_of(path) -> str:
+    return "".join(f"[{p}]" if isinstance(p, int) else f".{getattr(p, 'name', p)}" for p in path)
 
 
 def c_literal(v: int) -> str:
     return f"{v}ull" if v >= 0 else f"({v + 1}ll - 1)"
 
 
+def c_value(t, value) -> str:
+    """The expected value of a leaf, as a C expression of `round`."""
+    if isinstance(value, tuple):
+        values = ", ".join(map(c_literal, value))
+        return f"(((const unsigned long long[]){{{values}}})[round % {len(value)}])"
+    return f"(({value} >> round) & 1)" if getattr(t, "kind", "") == "bool" else c_literal(value)
+
+
 def makers(header: str, structs) -> str:
-    """probe.c: one function per struct that returns it with a distinct value in each member."""
+    """probe.c: one function per struct that makes it with a distinct value in each member.
+
+    A struct with storage also gets a function that returns the first member that differs.
+    """
     out = [f'#include "{header}"', "#include <string.h>"]
     for s in structs.values():
-        sets = []
-        for path, t, value in leaves(structs, s):
-            literal = f"(({value} >> round) & 1)" if getattr(t, "kind", "") == "bool" else c_literal(value)
-            member = "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in path)
-            # memcpy, because the member may be const.
-            sets.append(
-                f"  {{ __typeof__(s{member}) v = (__typeof__(s{member})){literal}; "
-                f"memcpy((void *)&s{member}, &v, sizeof v); }}"
+        sets, checks = [], []
+        for n, (path, t, value) in enumerate(leaves(structs, s), 1):
+            member, expected = member_of(path), c_value(t, value)
+            address = getattr(t, "kind", "address") == "address"
+            if any(isinstance(p, Member) for p in path):
+                # A bit-field has no __typeof__ and no address, but it is never const here.
+                cast = f"(__typeof__(s{member}))" if address else ""
+                sets.append(f"  s{member} = {cast}{expected};")
+            else:
+                # memcpy, because the member may be const.
+                sets.append(
+                    f"  {{ __typeof__(s{member}) v = (__typeof__(s{member})){expected}; "
+                    f"memcpy((void *)&s{member}, &v, sizeof v); }}"
+                )
+            read = f"(unsigned long long)(*p){member}" if address else f"(*p){member}"
+            checks.append(f"  if ({read} != {expected}) return {n};")
+        body = f"  {s.c_name} s; memset(&s, 0xAA, sizeof s);\n" + "\n".join(sets)
+        if has_storage(structs, Record(s.name)):
+            out.append(
+                f"void {MAKER_PREFIX}{s.name}({s.c_name} *out, int round) {{\n{body}\n"
+                "  memcpy((void *)out, &s, sizeof s);\n}"
             )
-        out.append(
-            f"{s.c_name} {MAKER_PREFIX}{s.name}(int round) {{\n  {s.c_name} s; memset(&s, 0xAA, sizeof s);\n"
-            + "\n".join(sets)
-            + "\n  return s;\n}"
-        )
+            out.append(
+                f"int {CHECKER_PREFIX}{s.name}(const {s.c_name} *p, int round) {{\n"
+                + "\n".join(checks)
+                + "\n  return 0;\n}"
+            )
+        else:
+            out.append(f"{s.c_name} {MAKER_PREFIX}{s.name}(int round) {{\n{body}\n  return s;\n}}")
     return "\n".join(out) + "\n"
 
 

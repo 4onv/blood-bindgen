@@ -29,6 +29,25 @@ class Record:
 
 
 @dataclass(frozen=True)
+class Storage:
+    """Bytes that only accessors read, and padding."""
+
+    count: int
+    unit: int = 1
+
+
+@dataclass(frozen=True)
+class Member:
+    """A bit-field or an unaligned member, read and written by generated functions."""
+
+    name: str
+    type: object  # a Scalar, an Address, or an Array of them
+    storage: str
+    offset: int  # in bits, from the start of the storage
+    width: int  # bits of one value
+
+
+@dataclass(frozen=True)
 class Void:
     """A pointee that Blood cannot describe: void, unions, functions."""
 
@@ -81,6 +100,17 @@ class Struct:
     size: int
     align: int
     fields: list[tuple[str, object]]
+    members: list[Member] = field(default_factory=list)
+
+
+def has_storage(structs, t) -> bool:
+    """Such a struct is bound behind pointers only: C may pass it in other registers than Blood."""
+    if isinstance(t, Array):
+        return has_storage(structs, t.element)
+    if isinstance(t, Record):
+        fields = structs[t.name].fields
+        return any(isinstance(x, Storage) or has_storage(structs, x) for _, x in fields)
+    return False
 
 
 @dataclass

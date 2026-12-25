@@ -21,7 +21,7 @@ left out:
 
 ```c
 // skipped: p: packed or aligned struct
-struct __attribute__((packed)) p { char a; int b; };
+struct __attribute__((aligned(16))) p { char a; int b; };
 int f(struct p *x);
 ```
 
