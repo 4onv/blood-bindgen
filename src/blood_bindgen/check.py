@@ -493,8 +493,10 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
     for name in files:
         try:
             texts.append(pathlib.Path(name).read_text())
-        except (OSError, UnicodeDecodeError) as e:
+        except OSError as e:
             raise Failure("bindings not found", "pass the path of an existing Blood file", [str(e)]) from e
+        except UnicodeDecodeError as e:
+            raise Failure("bindings are not UTF-8", "save the Blood file as UTF-8", [f"{name}: {e}"]) from e
     chosen = dict(p.split("=", 1) for p in pairs if re.fullmatch(r"\w+=(struct )?\w+", p))
     if len(chosen) != len(pairs):
         raise Failure("invalid --struct", "pass --struct BloodStruct=CStruct", pairs)

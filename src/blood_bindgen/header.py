@@ -182,6 +182,8 @@ class Reader:
                 fix = "pass the missing folders with -I"
             elif "unknown type name" in text:
                 fix = "include the header that declares the type first, for example --include stdio.h"
+            elif "included directly" in text:
+                fix = "bind a header that only has the #include that the message names, with --allow 'prefix*'"
             else:
                 fix = "define the macros that the header expects with -D"
             raise Failure("clang could not parse the header", fix, bad[:5])
@@ -829,7 +831,7 @@ class Reader:
     def skip(self, name: str, kind: str, why: Exception):
         self.lib.skipped.append({"name": name, "kind": kind, "why": str(why)})
 
-    def read(self) -> Library:
+    def read(self, docs: bool = True) -> Library:
         seen, macros, variables = set(), {}, []
         for c in self.tu.cursor.get_children():
             name = c.spelling
@@ -879,5 +881,8 @@ class Reader:
             self.variable(c)
         self.compile_wrappers()
         self.constants(macros, seen)
-        self.lib.docs = comments.collect(self.tu, self.typedefs, self.fields)
+        if docs:
+            lib = self.lib
+            names = {x.name for x in (*lib.functions, *lib.constants)} | lib.structs.keys() | lib.opaque.keys()
+            lib.docs = comments.collect(self.tu, self.typedefs, self.fields, names)
         return self.lib

@@ -329,3 +329,13 @@ def test_zero_fills_every_member(tmp_path):
     )
     r = subprocess.run(["blood", "test", "--db", ".store"], cwd=tmp_path / "out", capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("file", ["package.blood", "src/bindings.blood"])
+def test_generate_keeps_the_files_of_the_user(file, header, tmp_path):
+    mine = tmp_path / "out" / file
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine")
+    code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    assert code == 2 and out["details"] == [str(mine)], out
+    assert tree(tmp_path / "out") == {file: b"mine"}

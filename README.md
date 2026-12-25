@@ -66,7 +66,8 @@ blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MAC
   that builds it. Blood can pass a function pointer back to C, but cannot call it.
 
 `DIR` gets `package.blood` (symbols and libraries), `src/bindings.blood` (structs, constants and the `C` service),
-`report.json` (what was left out, and why) and, with `--wrap`, `native/wrappers.c`.
+`report.json` (what was left out, and why) and, with `--wrap`, `native/wrappers.c`. `generate` never replaces a package that
+it did not write.
 
 Every command prints one JSON object on stdout, and messages for people on stderr. The exit code is 0 for success, 1 if
 the bindings are wrong, and 2 for a usage error or an invalid header. Errors have `error`, `details` and `fix`.

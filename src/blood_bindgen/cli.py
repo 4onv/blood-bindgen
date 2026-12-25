@@ -56,7 +56,7 @@ def arguments(argv):
     return parser.parse_args(argv)
 
 
-def read(options: dict):
+def read(options: dict, docs: bool = True):
     try:
         from .header import Reader  # here, so a broken libclang is reported as JSON
     except ImportError as e:
@@ -69,7 +69,7 @@ def read(options: dict):
         options["before"],
         options["name"] if options.get("wrap") else None,
     )
-    return reader, reader.read()
+    return reader, reader.read(docs)
 
 
 def generate(a) -> dict:
@@ -91,7 +91,7 @@ def generate(a) -> dict:
         print("blood-bindgen: no --lib, so the package links no library (only libc is there)", file=sys.stderr)
     files, report = blood.package(a.name, reader.header, reader.cflags, a.lib, lib)
     files["report.json"] = json.dumps({**report, "options": options}, indent=1) + "\n"
-    blood.write(pathlib.Path(a.out), files)
+    blood.publish(pathlib.Path(a.out), files)
     return {**report, "skipped": dict(Counter(s["kind"] for s in report["skipped"]))}
 
 
@@ -103,7 +103,7 @@ def verify(a) -> dict:
         raise Failure("report.json not found or invalid", "pass the folder that `generate -o` wrote", [str(e)]) from e
     if not pathlib.Path(options["header"]).is_file():
         raise Failure("header not found", "run verify from the folder where you ran generate", [options["header"]])
-    reader, lib = read(options)
+    reader, lib = read(options, docs=False)
     return blood.verify(folder, options["name"], reader.header, reader.cflags, lib)
 
 
@@ -123,6 +123,8 @@ def main(argv=None):
         code = 1 if a.command == "check" and result["incorrect"] else 0
     except Failure as e:
         code, result = e.code, {"ok": False, "error": e.error, "details": e.details, "fix": e.fix}
+    except KeyboardInterrupt:
+        code, result = 130, {"ok": False, "error": "interrupted", "details": [], "fix": "run the command again"}
     except Exception as e:  # the caller always gets JSON
         code, result = (
             2,

@@ -288,14 +288,14 @@ def describe(source: Source, cursor, kind: str) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple]) -> dict[tuple, str]:
-    """{(kind, name) or ("field", struct, field): text}"""
+def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[str]) -> dict[tuple, str]:
+    """{(kind, name) or ("field", struct, field): text}, for the functions, constants and structs in `names`."""
     sources: dict[str, Source] = {}
     docs: dict[tuple, str] = {}
 
     def add(key: tuple, cursor, kind: str):
         file = cursor.extent.start.file
-        if not file or key in docs:
+        if not file or key in docs or key[1] not in names:
             return
         if file.name not in sources:
             sources[file.name] = Source(file.name)
