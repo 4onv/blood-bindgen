@@ -1,0 +1,97 @@
+"""Comments that must go to the right declaration, or to none."""
+
+import pytest
+from clang import cindex
+
+from blood_bindgen import comments
+
+
+def docs(tmp_path, source, **others):
+    for name, text in {"case.h": source, **others}.items():
+        (tmp_path / name).write_bytes(text if isinstance(text, bytes) else text.encode())
+    options = cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD
+    tu = cindex.Index.create().parse(str(tmp_path / "case.h"), ["-std=c2x"], options=options)
+    typedefs = {
+        c.underlying_typedef_type.get_canonical().get_declaration().get_usr(): c.spelling
+        for c in tu.cursor.get_children()
+        if c.kind == cindex.CursorKind.TYPEDEF_DECL and not c.underlying_typedef_type.is_const_qualified()
+    }
+    return {key[1:] if key[0] == "field" else key[1]: doc for key, doc in comments.collect(tu, typedefs).items()}
+
+
+CASES = {
+    "crlf_string": ('#define S "\\\r\n// fake"\r\nvoid f(void);\r\n', {}),
+    "digit_separator": ("#define N 1'000 // don't break\n", {"N": "don't break"}),
+    "latin_1": (b"/* Tama\xf1o */\n#define N 64\n", {"N": "Tama\u00f1o"}),
+    "not_latin_1": (b"/* \xc4\xe3\xba\xc3 */\n#define N 64\n", {}),
+    "crlf_line_comment": ("// hello \\\r\nworld\r\nvoid f(void);\r\n", {"f": "hello  world"}),
+    "form_feed": ("/* a\x0cb */\nvoid f(void);\n", {"f": "a b"}),
+    "empty_block": ("/**/\nvoid f(void);\n/***/\nvoid g(void);\n", {}),
+    "two_fields": (
+        "struct s {\n int x, /* of x */\n  y; /* of y */\n};\n",
+        {("s", "x"): "of x", ("s", "y"): "of y"},
+    ),
+    "both_fields": ("struct s {\n int x, y; /* size */\n};\n", {("s", "x"): "size", ("s", "y"): "size"}),
+    "brace_before_comma": (
+        "#define END }\nenum e {\n A = 1 END;\nenum f {\n B = 2, // of B\n};\n",
+        {"B": "of B"},
+    ),
+    "one_line_enum": ("/* The actions. A, B. */\nenum e { A, B, C };\n\nint x;\n", {}),
+    "enumerators_on_a_line": ("enum e {\n /* The first two */\n A, B,\n\n C\n};\n", {}),
+    "macro_fields": (
+        "#define COMMON int a; int b\nstruct s {\n /* shared */\n COMMON;\n};\n",
+        {},
+    ),
+    "macro_enumerator": ("#define O(n) n\nenum e {\n /* of X */\n O(X),\n};\n", {"X": "of X"}),
+    "continued_define": ("#define FOO 1 \\\n    /* of FOO */\n#define BAR 2\n", {}),
+    "tab_column": (
+        "struct s {\nint a;\t// of a\n        // more of a\n int b;\n};\n",
+        {("s", "a"): "of a\nmore of a"},
+    ),
+    "region_macro": ("/* The API */\nMY_BEGIN_DECLS\nint f(void);\n", {}),
+    "code_after_block": ("int x(void); /* start\n end */ int y(void);\n", {}),
+    "banner_below": ("void f(void);\n/* ===== Math =====\n */\n\nvoid g(void);\n", {}),
+    "one_line_below": ("void f(void);\n/* No g yet. */\n\n", {}),
+    "indented_below": ("void f(void);\n   /* Reads it. */\n\n", {"f": "Reads it."}),
+    "const_alias": ("struct s { int x; };\n/* Read-only */\ntypedef const struct s cs;\n", {}),
+    "licence": ("/* Copyright (c) 2020 Someone */\nint f(void);\n", {}),
+    "list_of_flags": ("/* Flags: ONE, TWO */\n#define ONE 1\n#define TWO 2\n", {}),
+    "table_row": ("#define A 1 /* Table Name      NULL */\n", {}),
+    "letters": ("#define A 1 /* J M D */\n", {}),
+    "open_bracket": ("#define A 1 /* ) Keep them */\n", {}),
+    "commented_out": ("#define A 1\n/* #undef B */\n#define C 2\n\n// int old(void);\nint f(void);\n", {}),
+    "list_heading": (
+        "/* Painting functions */\nvoid paint(void);\n\n// The following were added in 7.2\n#define A 1\n",
+        {},
+    ),
+    "long_trailing_in_a_run": (
+        "/* Release flags */\n#define A 1 /* Not with\n B */\n#define B 2\n",
+        {"A": "Not with\nB"},
+    ),
+    "these_fields": (
+        "struct s {\n /* The map is in these fields. */\n int n; /* in use */\n int map;\n};\n",
+        {("s", "n"): "in use"},
+    ),
+    "also": ("/* Also set the level. */\nvoid f(void);\n\nvoid g(void);\n", {}),
+    "added_in": ("/* This was added in version 7.19.1 */\n#define A B\n", {}),
+    "requirement_tag": ("#define A 1 /* IMP: R-37514-35566 */\n", {}),
+    "invalid_row": ("#define A 1 /* (INVALID)     warn data */\n", {}),
+    "divider": ("/* The ones above are old. Those below are new.\n */\nvoid f(void);\n", {}),
+    "plural_structs": ("/* Data structures for drawing. */\nstruct s { int x; };\n", {}),
+    "markers": (
+        "".join(f"int f{i}(void); // generated\n" for i in range(3)) + "int g(void); // slow\n",
+        {"g": "slow"},
+    ),
+}
+
+
+@pytest.mark.parametrize("source, expected", CASES.values(), ids=CASES)
+def test_comment(source, expected, tmp_path):
+    if b"MY_BEGIN" in (source if isinstance(source, bytes) else source.encode()):
+        source = "#define MY_BEGIN_DECLS\n" + source
+    assert docs(tmp_path, source) == expected
+
+
+def test_the_last_define_wins(tmp_path):
+    source = '#include "inc.h"\n#undef N\n#define N 2\n'
+    assert docs(tmp_path, source, **{"inc.h": "#define N 1 /* internal */\n"}) == {}
