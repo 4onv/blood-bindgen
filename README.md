@@ -63,8 +63,10 @@ blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MAC
   is `const`, written with `C.set_counter(x)`. A string variable cannot be written. The C is in `native/wrappers.c`,
   already preprocessed, so Blood needs none of your headers, `-I` or `-D`. Generate it on the system that builds it.
   Calling a wrapper of something that the libraries do not define fails at link time. Blood can pass a function pointer back to C, but cannot call it.
+  `wrappers.c` includes the header, so a header that defines a global symbol gets no wrappers. A `T *` to a function
+  pointer is one slot only if no integer next to it, or named like a size, may say how many there are.
 
-`DIR` gets three files:
+`DIR` gets these files:
 
 | File | Content |
 |---|---|

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `generate --wrap` binds `static inline` functions, function pointers and global variables through C wrappers.
+- A callback that takes or returns a callback keeps its type instead of a `void` pointer. A function whose callback returns one that Blood cannot describe is left out.
 
 ## 0.1.0
 

@@ -3,6 +3,7 @@
 Each one is a Function with a `prototype` and a `body` in C. Its name stays the C name; its symbol is the wrapper's.
 """
 
+import os
 import re
 import subprocess
 
@@ -48,6 +49,26 @@ def setter(package: str, c, value) -> Function:
     return Function(name, s, [Param("value", how, value)], None, prototype, f"{c.spelling} = bindgen_0;")
 
 
+def defined(header: str, cflags: list[str]) -> list[str]:
+    """The global symbols that the header itself defines. wrappers.c, which includes it, would define them too."""
+    ir = probes.compile_c(f'#include "{header}"\n', "-S", "-emit-llvm", "-O0", *cflags)
+    variable = r'^@"?([\w.$]+)"? = (?:dso_local |hidden |protected |thread_local(?:\(\w+\))? |unnamed_addr )*'
+    function = r'^define (?!internal|private|weak|linkonce|available_externally)[^@\n]*@"?([\w.$]+)'
+    patterns = (variable + r"(?:common |global|constant|alias)", function)
+    return [name for pattern in patterns for name in re.findall(pattern, ir, re.M)]
+
+
+def replaced(header: str, cflags: list[str], names: list[str]) -> set[str]:
+    """The names that an object-like macro turns into something else, so a wrapper would not reach them."""
+    source = f'#include "{header}"\n' + "".join(f'"{n}" {n}\n' for n in names)
+    try:
+        lines = set(probes.preprocess(source, cflags).splitlines())
+    except Failure:
+        # `#pragma GCC poison` refuses a name: one by one, and `rejected` finds the wrapper that uses it.
+        return set().union(*(replaced(header, cflags, [n]) for n in names)) if len(names) > 1 else set()
+    return {n for n in names if f'"{n}" {n}' not in lines}
+
+
 def definitions(header: str, functions: list[Function]) -> str:
     """The unpreprocessed source: the header, then one wrapper per line."""
     return f'#include "{header}"\n' + "".join(f"{f.prototype} {{ {f.body} }}\n" for f in functions if f.body)
@@ -55,29 +76,34 @@ def definitions(header: str, functions: list[Function]) -> str:
 
 def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[Function]:
     """The wrappers that C does not compile, for example an assignment to a struct with a const member."""
-    wrappers = [f for f in functions if f.body]
-    if not wrappers:
-        return []
-    r = subprocess.run(
-        ["clang", "-w", "-ferror-limit=0", "-fsyntax-only", *cflags, "-x", "c", "-"],
-        input=definitions(header, wrappers),
-        capture_output=True,
-        text=True,
-    )
-    if not r.returncode:
-        return []
-    lines = {int(n) for n in re.findall(r"^<stdin>:(\d+):\d+: (?:fatal )?error", r.stderr, re.M)}
-    bad = [f for i, f in enumerate(wrappers, 2) if i in lines]
-    if not bad:
-        raise Failure(
-            "clang could not compile the wrappers",
-            "check that the header compiles on its own with clang",
-            r.stderr.strip().splitlines()[-10:],
-        )
+    # To an object, with Blood's flags: some errors only show up in code generation, and depend on the target.
+    command = ["clang", "-w", "-ferror-limit=0", "-O3", "-march=x86-64-v3", "-c", "-o", os.devnull]
+
+    def build(some):
+        source = definitions(header, some)
+        return subprocess.run([*command, *cflags, "-x", "c", "-"], input=source, capture_output=True, text=True)
+
+    left, bad = [f for f in functions if f.body], []
+    # Again after dropping some: an error can hide the ones of a later stage.
+    while left and (r := build(left)).returncode:
+        lines = {int(n) for n in re.findall(r"^<stdin>:(\d+):\d+: (?:fatal )?error", r.stderr, re.M)}
+        blamed = [f for i, f in enumerate(left, 2) if i in lines]
+        # An error inside an inline function of the header does not say which wrapper uses it.
+        if not blamed and not build([]).returncode:
+            blamed = [f for f in left if build([f]).returncode]
+        if not blamed:
+            raise Failure(
+                "clang could not compile the wrappers",
+                "check that the header compiles on its own with clang",
+                r.stderr.strip().splitlines()[-10:],
+            )
+        bad += blamed
+        left = [f for f in left if f not in blamed]
     return bad
 
 
 def source(header: str, cflags: list[str], functions: list[Function]) -> str:
     """native/wrappers.c. Preprocessed, because Blood compiles it without our -I, -D and --include,
     and refuses include folders outside the package."""
-    return probes.preprocess(definitions(header, functions), cflags)
+    # A fixed date: `__TIME__` in an inline function must not change the file from one run to the next.
+    return probes.preprocess(definitions(header, functions), cflags, {**os.environ, "SOURCE_DATE_EPOCH": "0"})

@@ -316,8 +316,9 @@ def makers(header: str, structs) -> str:
     return "\n".join(out) + "\n"
 
 
-def compile_c(source: str, *args: str) -> str:
-    r = subprocess.run(["clang", "-w", *args, "-x", "c", "-", "-o", "-"], input=source, capture_output=True, text=True)
+def compile_c(source: str, *args: str, env: dict | None = None) -> str:
+    command = ["clang", "-w", *args, "-x", "c", "-", "-o", "-"]
+    r = subprocess.run(command, input=source, capture_output=True, text=True, env=env)
     if r.returncode:
         raise Failure(
             "clang could not compile the checks",
@@ -327,8 +328,8 @@ def compile_c(source: str, *args: str) -> str:
     return r.stdout
 
 
-def preprocess(source: str, cflags: list[str]) -> str:
-    return compile_c(source, "-E", "-P", *cflags)
+def preprocess(source: str, cflags: list[str], env: dict | None = None) -> str:
+    return compile_c(source, "-E", "-P", *cflags, env=env)
 
 
 def declarations_ir(header: str, cflags: list[str], names: list[str], prototypes: str = "") -> str:

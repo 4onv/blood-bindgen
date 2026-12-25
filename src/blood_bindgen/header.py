@@ -56,6 +56,8 @@ ARRAY_TYPES = (T.CONSTANTARRAY, T.INCOMPLETEARRAY, T.VARIABLEARRAY)
 ELEMENTS = r"(?i:^(n|argc|nmemb)$|(count|len|length)$|(^|_)num$)|[a-z]Num$|^(n|num)(_|[A-Z])"
 COUNT = re.compile(ELEMENTS + r"|(?i:^sz$|(size|capacity|bytes?)$)")
 ELEMENTS = re.compile(ELEMENTS)
+# An integer that may be the room behind a `callback *slots`. Lending one slot to an array would corrupt memory.
+ROOM = re.compile(COUNT.pattern + r"|(?i:max|num|cnt|len|size|cap|limit|total|room|space|entr|slots|items)")
 VA_LIST = re.compile(r"\b(__builtin_|__gnuc_)?va_list\b|\b__va_list_tag\b")
 # Structs have more names for a count, `pollfd *fds, nfds_t nfds`: ITEMS alone, SOME_ITEMS next to a plural.
 ITEMS = re.compile(r"(?i:cnt$|^_*vlen$|^_*n_?(items|fds|iov|iv|ov|elts?|consts|types?)_?$)")
@@ -148,6 +150,10 @@ class Reader:
         self.symbols: dict[str, str] = {}  # function -> linker symbol, which a redeclaration may change
         self.anonymous: dict[int, str] = {}  # hash of a record without a name -> the name given to it
         self.taken: set[str] = set()  # names that C declares, which a given name must avoid
+        self.linked: set[str] = set()  # names and symbols of every function and variable
+        self.macros: set[str] = set()
+        self.aliases: set[str] = set()  # every typedef name
+        self.globals: dict[str, str] = {}  # wrapper symbol of a getter or setter -> variable
         self.scan()
 
     def parse(self):
@@ -194,7 +200,12 @@ class Reader:
     def scan(self):
         self.taken.update(self.declared(self.tu.cursor))
         for c in self.tu.cursor.get_children():
+            if c.kind in (K.FUNCTION_DECL, K.VAR_DECL):
+                self.linked.update((c.spelling, c.mangled_name))
+            elif c.kind == K.MACRO_DEFINITION:
+                self.macros.add(c.spelling)
             if c.kind == K.TYPEDEF_DECL:
+                self.aliases.add(c.spelling)
                 t = c.underlying_typedef_type.get_canonical()
                 if t.kind == T.RECORD and not t.is_const_qualified():
                     self.typedefs.setdefault(t.get_declaration().get_usr(), c.spelling)
@@ -206,7 +217,10 @@ class Reader:
                 out = [a.type.get_canonical().get_pointee() for a in c.get_arguments()]
                 self.lend([c.result_type.get_canonical(), *out], c, allowed)
             elif c.kind == K.VAR_DECL and self.package and self.allowed(c):
-                self.lend([c.type.get_canonical()], c, True)
+                t = c.type.get_canonical()
+                while t.kind == T.POINTER or t.kind in ARRAY_TYPES:
+                    self.lend([t], c, True)
+                    t = (t.get_pointee() if t.kind == T.POINTER else t.element_type).get_canonical()
 
     def lend(self, types, by, allowed: bool):
         for t in types:
@@ -519,9 +533,21 @@ class Reader:
         f = p.get_canonical()
         if f.kind != T.FUNCTIONPROTO or f.is_function_variadic():
             raise Skip("callback without a fixed prototype")
-        args = tuple(self.value(x) for x in f.argument_types())
+        args = tuple(self.argument(x) for x in f.argument_types())
         r = f.get_result()
-        return Callback(args, None if r.kind == T.VOID else self.value(r))
+        return Callback(args, None if r.get_canonical().kind == T.VOID else self.nested(r))
+
+    def argument(self, t):
+        """What a callback gets may stay an untyped pointer: a variadic callback, say."""
+        try:
+            return self.nested(t)
+        except Skip:
+            return self.value(t)
+
+    def nested(self, t):
+        """A parameter or result of a callback, which may be a callback too."""
+        p = t.get_canonical().get_pointee()
+        return self.callback(p) if p.kind in FUNCTION_TYPES else self.value(t)
 
     def params(self, function) -> list[Param]:
         arguments = list(function.get_arguments())
@@ -540,6 +566,14 @@ class Reader:
             if counted and a.type.get_canonical().get_pointee().kind == T.POINTER:
                 # `char **lines, int count` is an array, but `void **out, size_t size` is one pointer.
                 counted = bool(ELEMENTS.search(arguments[i + 1 if after else i - 1].spelling))
+            pointee = a.type.get_canonical().get_pointee()
+            if pointee.kind == T.POINTER and pointee.get_pointee().kind in FUNCTION_TYPES:
+                # Stricter than for data: an integer next to it, or an integer or a pointer to one that is
+                # unnamed or named like a size.
+                counted = any(
+                    abs(i - j) == 1 and self.is_integer(x) or self.may_be_size(x) and self.sounds_like_size(x.spelling)
+                    for j, x in enumerate(arguments)
+                )
             if not counted and a.type.get_canonical().get_pointee().kind == T.RECORD:
                 counted = self.is_struct_array(arguments, i)
             raw = self.is_raw(function.spelling, arguments, i)
@@ -582,6 +616,13 @@ class Reader:
     def is_integer(self, a) -> bool:
         scalar = self.scalar(a.type)
         return bool(scalar) and scalar.kind not in ("bool", "f32", "f64")
+
+    def sounds_like_size(self, name: str) -> bool:
+        return not name or bool(ROOM.search(name))
+
+    def may_be_size(self, a) -> bool:
+        p = a.type.get_canonical().get_pointee()
+        return self.is_integer(a) or p.kind in INTS and p.kind not in (T.CHAR_S, T.BOOL, T.FLOAT, T.DOUBLE)
 
     def is_gobject(self, t) -> bool:
         """GLib instances and classes, which only C creates: a copy would lose what follows the struct."""
@@ -716,17 +757,26 @@ class Reader:
             self.skip(name, "macro", Skip(why))
         self.lib.constants += constants
 
+    def holds_pointer(self, t) -> bool:
+        t = t.get_canonical()
+        if t.kind == T.RECORD:
+            return any(self.holds_pointer(f.type) for f in t.get_fields())
+        return t.kind == T.POINTER or t.kind in ARRAY_TYPES and self.holds_pointer(t.element_type)
+
     def variable(self, c):
         """A function that reads a global variable, and one that writes it unless it is const."""
         t = c.type.get_canonical()
         try:
             if t.kind in ARRAY_TYPES:
                 raise Skip("array variable")
-            # Every C file has its own copy of a static one.
-            if c.storage_class == cindex.StorageClass.STATIC and not t.is_const_qualified():
-                raise Skip("static variable")
             value = self.result(c.type)
-            self.lib.functions.append(wrap.getter(self.package, c, value))
+            # Every C file has its own copy of a static one, and an address in it may be of that copy.
+            fixed_value = t.is_const_qualified() and (isinstance(value, CString) or not self.holds_pointer(t))
+            if c.storage_class == cindex.StorageClass.STATIC and not fixed_value:
+                raise Skip("static variable")
+            getter = wrap.getter(self.package, c, value)
+            self.globals[getter.symbol] = c.spelling
+            self.lib.functions.append(getter)
         except Skip as e:
             self.skip(c.spelling, "variable", e)
             return
@@ -734,16 +784,36 @@ class Reader:
             return
         name = f"set_{c.spelling}"
         try:
-            if any(f.name == name for f in self.lib.functions):
+            # Any function or variable of C, so that `set_x` never means something else than in C.
+            if name in self.linked or name in self.macros:
                 raise ValueError("the name is taken")
-            self.lib.functions.append(wrap.setter(self.package, c, value))
+            setter = wrap.setter(self.package, c, value)
+            self.globals[setter.symbol] = c.spelling
+            self.lib.functions.append(setter)
         except ValueError as e:
             self.skip(name, "variable", e)
 
     def compile_wrappers(self):
-        for f in wrap.rejected(self.header, self.cflags, self.lib.functions):
+        """Leave out the wrappers that would not mean what the header says."""
+        wrapped = [f for f in self.lib.functions if f.body]
+        if not wrapped:
+            return
+        if defined := wrap.defined(self.header, self.cflags):
+            self.drop(wrapped, f"the header defines {defined[0]}, which wrappers.c would define again")
+            return
+        taken = self.taken | self.linked
+        self.drop([f for f in wrapped if f.symbol in taken], "the wrapper symbol is taken")
+        names = {f.symbol: self.globals.get(f.symbol, f.name) for f in self.lib.functions if f.body}
+        types = {f.symbol: self.aliases & set(re.findall(r"\w+", f.prototype)) for f in self.lib.functions if f.body}
+        replaced = wrap.replaced(self.header, self.cflags, sorted({*names.values(), *set().union(*types.values())}))
+        gone = [f for f in self.lib.functions if f.body and ({names[f.symbol]} | types[f.symbol]) & replaced]
+        self.drop(gone, "a macro replaces the name")
+        self.drop(wrap.rejected(self.header, self.cflags, self.lib.functions), "C cannot compile the wrapper")
+
+    def drop(self, functions: list[Function], why: str):
+        for f in functions:
             self.lib.functions.remove(f)
-            self.skip(f.name, "function", Skip("C cannot compile the wrapper"))
+            self.skip(f.name, "variable" if f.symbol in self.globals else "function", Skip(why))
 
     def skip(self, name: str, kind: str, why: Exception):
         self.lib.skipped.append({"name": name, "kind": kind, "why": str(why)})
@@ -766,13 +836,13 @@ class Reader:
                         raise Skip("variadic")
                     if c.get_definition() and not static:
                         raise Skip("inline")
-                    if (
-                        not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1
-                    ):  # the library does not export it
+                    # The library does not export a hidden one.
+                    if not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
                         raise Skip("hidden symbol")
-                    f = Function(name, self.symbols[name], self.params(c), self.result(c.result_type))
+                    d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
+                    f = Function(name, self.symbols[name], self.params(d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
-                        wrap.function(self.package, c, f)
+                        wrap.function(self.package, d, f)
                     self.lib.functions.append(f)
                 except Skip as e:
                     self.skip(name, "function", e)

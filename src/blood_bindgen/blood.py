@@ -605,7 +605,9 @@ def check_wrappers(folder: pathlib.Path, text: str, header: str, cflags: list[st
     source, manifest_ = folder / wrap.SOURCE, folder / "package.blood"
     if not source.is_file() or source.read_text() != wrap.source(header, cflags, lib.functions):
         wrong.append(f"{wrap.SOURCE} is missing or is not the C generated from the header")
-    if not manifest_.is_file() or f'"{wrap.SOURCE}"' not in manifest_.read_text():
+    # A commented out line compiles nothing.
+    listed = rf'\bc_sources:\s*\[[^\]]*"{re.escape(wrap.SOURCE)}"'
+    if not manifest_.is_file() or not re.search(listed, re.sub(r"//.*", "", manifest_.read_text())):
         wrong.append(f"package.blood does not compile {wrap.SOURCE}")
     if wrong:
         raise Failure("C wrappers differ from the header", REGENERATE, wrong[:10], code=1)

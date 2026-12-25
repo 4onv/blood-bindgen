@@ -305,6 +305,8 @@ def collect(tu, typedefs: dict[str, str]) -> dict[tuple, str]:
     def walk(c, owner: str):
         if kind(c) == K.FUNCTION_DECL:
             add(("function", c.spelling), c, "function")
+        elif kind(c) == K.VAR_DECL:  # documents the getter of --wrap, which has the name of the variable
+            add(("function", c.spelling), c, "field")
         elif kind(c) == K.MACRO_DEFINITION:
             docs.pop(("constant", c.spelling), None)  # the last `#define` is the one that counts
             add(("constant", c.spelling), c, "constant")
