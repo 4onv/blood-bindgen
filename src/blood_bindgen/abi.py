@@ -4,9 +4,9 @@ import re
 
 ATTRIBUTES = re.compile(
     r"\b(noundef|nonnull|noalias|nocapture|readonly|writeonly|writable|dead_on_unwind|dso_local|"
-    r"captures\([^)]*\)|dereferenceable\(\d+\)|extern_weak|hidden|protected)\s*"
+    r"captures\([^)]*\)|dereferenceable\(\d+\)|extern_weak|hidden|protected|alignstack\(8\))\s*"
 )
-INTEGER_REGISTERS = 6  # x86-64 System V
+INTEGER_REGISTERS = 6  # x86-64 System V, the only ABI here with byval
 
 
 def split(text: str) -> list[str]:
@@ -27,15 +27,42 @@ def normal(text: str) -> str:
     text = re.sub(r"\b(byval|sret)\((?:[^()]|\([^()]*\))*\)", r"\1", text)
     text = re.sub(r"%[\w.]+", "", text)
     text = re.sub(r"\bi1 zeroext\b|\bzeroext i1\b|\bzeroext i8\b", "i8 zeroext", text)  # bool
+    text = re.sub(r"\bi1\b", "i8", text)  # bool on arm64 Linux, which does not extend it
+    text = re.sub(r"\bptr align \d+", "ptr", text)  # arm64: a large struct is a plain pointer to a copy
     text = re.sub(r"\bptr\b(?! (?:byval|sret))", "i64", text)  # pointers travel as integers
     return " ".join(text.split())
+
+
+def leaves(types: dict[str, str], t: str) -> list[str]:
+    """The scalars of an LLVM type."""
+    if t.startswith("%"):
+        return [x for field in split(types[t]) for x in leaves(types, field)]
+    if m := re.fullmatch(r"\[(\d+) x (.+)\]", t):
+        return leaves(types, m[2]) * int(m[1])
+    return [t]
+
+
+def floats(types: dict[str, str], result: str) -> str:
+    """arm64 clang returns a struct of equal floats by name, and Blood as an array."""
+    if m := re.search(r"%[\w.]+$", result.strip()):
+        found = leaves(types, m[0])
+        if len(set(found)) == 1 and found[0] in ("float", "double"):
+            return f"[{len(found)} x {found[0]}]"
+    return result
 
 
 def declarations(ir: str) -> dict[str, tuple[str, list[str]]]:
     """{function: (result, arguments)}"""
     found = {}
-    for m in re.finditer(r'^declare (.*?)@"?([\w.$]+)"?\((.*)\)[^()]*$', ir, re.M):
-        found[m[2]] = normal(m[1]), [normal(a) for a in split(m[3])]
+    triple = re.search(r'^target triple = "(.*)"', ir, re.M)
+    arm = bool(triple) and triple[1].startswith(("aarch64", "arm64"))
+    apple = bool(triple) and "-apple-" in triple[1]
+    types = dict(re.findall(r"^(%[\w.]+) = type \{ (.*) \}$", ir, re.M))
+    # clang writes an __asm__ name as "\01name": the linker symbol, which on Apple has one more _ than Blood's.
+    for m in re.finditer(r'^declare (.*?)@"?(\\01)?([\w.$]+)"?\((.*)\)[^()]*$', ir, re.M):
+        name = m[3].removeprefix("_") if m[2] and apple else m[3]
+        result = floats(types, m[1]) if arm else m[1]
+        found[name] = normal(result), [normal(a) for a in split(m[4])]
     return found
 
 

@@ -620,3 +620,24 @@ extern service S {
             "S.keep_text",
         },
     }
+
+
+def test_a_va_list_is_not_compared(tmp_path):
+    (tmp_path / "v.h").write_text("#include <stdarg.h>\nint f(va_list args);\n")
+    bindings = (
+        "@repr(C) @derive(Copy)\nstruct List { at: u64 }\n"
+        'extern service V {\n    fn f(mut args: Option<List>) -> i32 = "f"\n}\n'
+    )
+    code, out = check(tmp_path, bindings, tmp_path / "v.h")
+    assert (code, out["unchecked"][0]["why"]) == (0, "args: va_list"), out
+
+
+@pytest.mark.parametrize("byte", ["i8", "u8"])
+def test_an_array_of_plain_char_takes_either_sign(byte, tmp_path):
+    (tmp_path / "c.h").write_text("struct label { char name[4]; };\nint f(const struct label *l);\n")
+    bindings = (
+        f"@repr(C) @derive(Copy)\nstruct label {{ name: [{byte}; 4] }}\n"
+        'extern service C {\n    fn f(l: label) -> i32 = "f"\n}\n'
+    )
+    code, out = check(tmp_path, bindings, tmp_path / "c.h")
+    assert (code, out["incorrect"], out["unchecked"]) == (0, [], []), out

@@ -10,12 +10,12 @@ from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import blood, comments, source
-from .header import ARRAY_TYPES, FUNCTION_TYPES, INTS, Reader, Skip, read_only
+from . import blood, comments, source, target
+from .header import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Reader, Skip, is_va_list, read_only
 from .model import Failure, Record, Storage, has_storage
 from .source import Type
 
-# Blood scalar -> (class, size, signed). Sizes are those of std.mem.size_of on Linux x86-64.
+# Blood scalar -> (class, size, signed). Sizes are those of std.mem.size_of on the supported platforms.
 SCALARS = {f"{s}{bits}": ("int", bits // 8, s == "i") for s in "iu" for bits in (8, 16, 32, 64)}
 SCALARS |= {"f32": ("float", 4, True), "f64": ("float", 8, True), "bool": ("bool", 1, False)}
 SCALARS |= {
@@ -24,7 +24,7 @@ SCALARS |= {
 C_SCALARS = {**SCALARS, "long": SCALARS["i64"], "ulong": SCALARS["u64"]}  # by the names of `INTS`
 POINTERS = ("Ptr", "MutPtr", "CFn")
 UNTYPED = (Type("()"), Type("u8"), Type("i8"))
-BYTES = (T.CHAR_S, T.SCHAR, T.UCHAR)
+BYTES = (*CHARS, T.SCHAR, T.UCHAR)
 UNION = "C , union"  # as source reads `@repr(C, union)`
 # Conventions that pass arguments unlike the one of Blood, as clang spells them.
 CONVENTIONS = re.compile(r"\b(ms_abi|vectorcall|regcall|swiftcall|swiftasynccall|preserve_(most|all|none))\b")
@@ -151,10 +151,10 @@ class Checker:
         self.parameters: dict[str, list] = {}  # symbol -> names, from the last declaration that has them all
         for c in reader.tu.cursor.get_children():
             if c.kind == K.FUNCTION_DECL:
-                self.functions[c.mangled_name] = c  # the last declaration knows the most
+                self.functions[target.symbol(c.mangled_name)] = c  # the last declaration knows the most
                 names = [a.spelling for a in c.get_arguments()]
                 if all(names):
-                    self.parameters[c.mangled_name] = names
+                    self.parameters[target.symbol(c.mangled_name)] = names
             elif c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
                 typedefs[c.spelling] = unqualified(c.underlying_typedef_type)
         self.scan_tags(reader.tu.cursor, tags)
@@ -271,7 +271,7 @@ class Checker:
             theirs = C_SCALARS.get(INTS.get(c.kind))
             if not theirs:
                 raise differ if pointer or c.kind == T.RECORD else Unknown(f"C type {c.spelling}")
-            if (kind, size, signed) != theirs and not (bytes_ok and c.kind == T.CHAR_S and b.name == "u8"):
+            if (kind, size, signed) != theirs and not (bytes_ok and c.kind in CHARS and b.name in ("i8", "u8")):
                 raise differ
         else:
             self.declared(b)
@@ -324,6 +324,8 @@ class Checker:
         if c.is_function_variadic() or len(args) != len(b.args):
             raise Wrong(f"the callback takes {len(b.args)} arguments in Blood, {len(args)} in C")
         for (mode, a), t in zip(b.args, args, strict=True):
+            if is_va_list(t):
+                raise Unknown("a callback with a va_list parameter")
             record = t.get_canonical()
             if mode == "mut":  # our struct, where C passes a pointer
                 self.declared(a)
@@ -625,6 +627,8 @@ class Checker:
         """Compare one Blood parameter with the C arguments that start where it does."""
         b, declared = p.type, args[0]
         c = declared.get_canonical()
+        if is_va_list(declared):
+            raise Unknown("va_list")
         pointee = c.get_pointee().get_canonical() if c.kind == T.POINTER else None
         if c.kind in ARRAY_TYPES:
             pointee = c.element_type.get_canonical()

@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 
-from . import names, probes
+from . import names, probes, target
 from .model import CString, Failure, Function, Param, Pointer, Record
 
 SOURCE = "native/wrappers.c"
@@ -58,8 +58,8 @@ def setter(package: str, c, value, taken: set[str]) -> Function:
 def defined(header: str, cflags: list[str]) -> list[str]:
     """The global symbols that the header itself defines. wrappers.c, which includes it, would define them too."""
     ir = probes.compile_c(f'#include "{header}"\n', "-S", "-emit-llvm", "-O0", *cflags)
-    variable = r'^@"?([\w.$]+)"? = (?:dso_local |hidden |protected |thread_local(?:\(\w+\))? |unnamed_addr )*'
-    function = r'^define (?!internal|private|weak|linkonce|available_externally)[^@\n]*@"?([\w.$]+)'
+    variable = r'^@"?(?:\\01)?([\w.$]+)"? = (?:dso_local |hidden |protected |thread_local(?:\(\w+\))? |unnamed_addr )*'
+    function = r'^define (?!internal|private|weak|linkonce|available_externally)[^@\n]*@"?(?:\\01)?([\w.$]+)'
     patterns = (variable + r"(?:common |global|constant|alias)", function)
     return [name for pattern in patterns for name in re.findall(pattern, ir, re.M)]
 
@@ -83,7 +83,7 @@ def definitions(header: str, functions: list[Function]) -> str:
 def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[Function]:
     """The wrappers that C does not compile, for example an assignment to a struct with a const member."""
     # To an object, with Blood's flags: some errors only show up in code generation, and depend on the target.
-    command = ["clang", "-w", "-ferror-limit=0", "-O3", "-march=x86-64-v3", "-c", "-o", os.devnull]
+    command = ["clang", "-w", "-ferror-limit=0", "-O3", *target.codegen_flags(), "-c", "-o", os.devnull]
 
     def build(some):
         source = definitions(header, some)

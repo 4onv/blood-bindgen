@@ -6,6 +6,7 @@ namespace app
 /// callback of `sqlite3_exec` gets our own struct instead of `void *`.
 extern service Sql {
     fn column_text(stmt: Option<std.ffi.MutPtr<sqlite.sqlite3_stmt>>, column: i32) -> Option<std.ffi.CStr> = "sqlite3_column_text"
+    // `char *` is `i8` here. On Linux arm64, where `char` is unsigned, write `u8`.
     fn each(
         db: Option<std.ffi.MutPtr<sqlite.sqlite3>>, sql: std.ffi.CStr,
         row: std.ffi.CFn<fn(mut Totals, i32, std.ffi.Ptr<std.ffi.Ptr<u8>>, std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32>,

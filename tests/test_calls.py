@@ -113,6 +113,87 @@ def test_calls(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+ABI_HEADER = """
+typedef struct { float x, y, z, w; } f4;
+typedef struct { double x, y; } d2;
+typedef struct { long a, b; } l2;
+typedef struct { long a, b, c; } big;
+typedef struct { signed char a[3]; } c3;
+typedef union { float f[4]; float x; } any;
+float floats(double a, double b, double c, double d, double e, double f, f4 x, d2 y, float z, f4 w);
+f4 scale(f4 x, float by);
+long longs(int a, int b, int c, int d, int e, int f, int g, l2 x, c3 y, int h, big z, signed char i, short j);
+big twice(big x);
+c3 next3(c3 x);
+any same(any x, double a, double b, double c, double d, double e, any y);
+signed char negate(signed char x);
+unsigned short wrap(unsigned short x);
+_Bool both(_Bool a, _Bool b);
+char succ(char c);
+"""
+
+ABI_SOURCE = """
+#include "abi.h"
+float floats(double a, double b, double c, double d, double e, double f, f4 x, d2 y, float z, f4 w) {
+    return a + b + c + d + e + f + x.x + x.w * 10 + y.y * 100 + z * 1000 + w.w * 10000;
+}
+f4 scale(f4 x, float by) { return (f4){x.x * by, x.y * by, x.z * by, x.w * by}; }
+long longs(int a, int b, int c, int d, int e, int f, int g, l2 x, c3 y, int h, big z, signed char i, short j) {
+    return a + b + c + d + e + f + g + x.b * 10 + y.a[2] * 100 + h * 1000 + z.c * 10000 + i * 100000 + j * 10000000L;
+}
+big twice(big x) { return (big){x.a * 2, x.b * 2, x.c * 2}; }
+c3 next3(c3 x) { return (c3){{x.a[0] + 1, x.a[1] + 1, x.a[2] + 1}}; }
+any same(any x, double a, double b, double c, double d, double e, any y) {
+    x.f[3] = y.f[3] + a + b + c + d + e;
+    return x;
+}
+signed char negate(signed char x) { return -x; }
+unsigned short wrap(unsigned short x) { return x + 1; }
+_Bool both(_Bool a, _Bool b) { return a && b; }
+char succ(char c) { return c + 1; }
+"""
+
+ABI_TESTS = """namespace abi
+
+test "arguments and results arrive on this ABI" {
+    provide { C } {
+        let x = f4 { x: 1.0f32, y: 2.0f32, z: 3.0f32, w: 4.0f32 }
+        let w = C.scale(x, 2.0f32)
+        assert C.floats(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, x, d2 { x: 5.0, y: 6.0 }, 7.0f32, w) == 87647.0f32
+        let big3 = C.twice(big { a: 1, b: 2, c: 3 })
+        assert big3.a == 2 && big3.c == 6
+        let n = C.next3(c3 { a: [1, 2, 3] })
+        assert n.a[0] == 2 && n.a[2] == 4
+        let y = c3 { a: [0, 0, 3] }
+        let sum = C.longs(1, 1, 1, 1, 1, 1, 1, l2 { a: 9, b: 2 }, y, 4, big3, -5, 6)
+        assert sum.to_i64() == 59564327
+        let u = any { f: [1.0f32, 2.0f32, 3.0f32, 4.0f32] }
+        let v = C.same(u, 1.0, 1.0, 1.0, 1.0, 1.0, any { f: [0.0f32, 0.0f32, 0.0f32, 9.0f32] })
+        assert v.f[0] == 1.0f32 && v.f[3] == 14.0f32
+        assert C.negate(5) == -5 && C.wrap(65535) == 0 && C.succ(65) == 66
+        assert C.both(true, true) && !C.both(true, false)
+    }
+}
+"""
+
+
+@needs_blood
+def test_calls_of_every_register_class(tmp_path):
+    (tmp_path / "abi.h").write_text(ABI_HEADER)
+    code, out, _ = cli("generate", "abi.h", "--name", "abi", "-o", "out", cwd=tmp_path)
+    assert (code, out["skipped"]) == (0, {}), out
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+    package = tmp_path / "out"
+    (package / "abi.h").write_text(ABI_HEADER)
+    (package / "abi.c").write_text(ABI_SOURCE)
+    manifest = package / "package.blood"
+    manifest.write_text(manifest.read_text().replace("libs: []", 'c_sources: ["abi.c"]'))
+    (package / "src/abi_tests.blood").write_text(ABI_TESTS)
+    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 WRAPPED_HEADER = """
 typedef int (*operation)(int);
 typedef struct box { int side; } box;
@@ -190,8 +271,8 @@ def test_wrapper_calls(tmp_path):
 
 
 BITS_HEADER = """
-typedef struct { char tag; int level : 3; unsigned ready : 1; unsigned big : 20; long rest : 40; } flags;
-typedef struct __attribute__((packed)) { char kind; unsigned id; double ratio; short list[2]; } record;
+typedef struct { signed char tag; int level : 3; unsigned ready : 1; unsigned big : 20; long rest : 40; } flags;
+typedef struct __attribute__((packed)) { signed char kind; unsigned id; double ratio; short list[2]; } record;
 void fill_flags(flags *f);
 int check_flags(const flags *f);
 void fill_record(record *r);

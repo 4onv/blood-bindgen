@@ -7,6 +7,7 @@ import shlex
 import subprocess
 
 import pytest
+from system import find, homebrew, native
 from test_cli import cli, needs_blood
 
 from blood_bindgen.cli import arguments
@@ -14,7 +15,7 @@ from blood_bindgen.cli import arguments
 ROOT = pathlib.Path(__file__).parent.parent
 README = (ROOT / "README.md").read_text()
 AGENTS = (ROOT / "AGENTS.md").read_text()
-needs = {name: pytest.mark.skipif(not pathlib.Path("/usr/include", name).is_file(), reason=f"no {name}")
+needs = {name: pytest.mark.skipif(not find(name), reason=f"no {name}")
          for name in ("sqlite3.h", "zlib.h", "zstd.h")}  # fmt: skip
 
 
@@ -23,6 +24,8 @@ def blocks(text: str, language: str) -> list[str]:
 
 
 def run(command: str, folder) -> dict:
+    if path := re.search(r"/usr/include/(\S+\.h)", command):
+        command = command.replace(path[0], str(find(path[1])))
     program, *args = shlex.split(command)
     assert program == "blood-bindgen", command
     code, out, _ = cli(*args, cwd=folder)
@@ -45,6 +48,7 @@ def test_first_example(tmp_path):
         assert run(command.removeprefix("$ "), tmp_path).keys() == json.loads(shown).keys()
     snippet = next(b for b in blocks(README, "blood") if b.startswith("// zstd/"))
     (tmp_path / "zstd/src/zstd_tests.blood").write_text(snippet)
+    homebrew(tmp_path / "zstd/package.blood", find("zstd.h"))
     blood(tmp_path / "zstd", "test")
 
 
@@ -56,7 +60,7 @@ def test_workspace(tmp_path):
     snippet = next(b for b in blocks(README, "blood") if b.startswith("// workspace.blood"))
     for name, content in zip(*[iter(re.split(r"^// (\S+\.blood)\n", snippet, flags=re.M)[1:])] * 2, strict=True):
         (tmp_path / name).parent.mkdir(exist_ok=True)
-        (tmp_path / name).write_text(content)
+        (tmp_path / name).write_text(native(content))
     assert blood(tmp_path, "run", "app.main") == "2 rows\n"
     check = next(b for b in blocks(README, "console") if " check " in b)
     out = run(check.strip().removeprefix("$ "), tmp_path)

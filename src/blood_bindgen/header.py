@@ -14,7 +14,7 @@ from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import comments, names, probes, wrap
+from . import comments, names, probes, target, wrap
 from .comments import kind
 from .model import (
     Address,
@@ -55,6 +55,7 @@ INTS = {
 }
 FIXED = {"long": "i64", "ulong": "u64", "size_t": "u64", "ssize_t": "i64", "off_t": "i64"}
 NAMED = {t: t for t in ("size_t", "ssize_t", "off_t")} | {t: "off_t" for t in ("__off_t", "__off64_t", "off64_t")}
+CHARS = (T.CHAR_S, T.CHAR_U)  # plain `char`: signed, or unsigned as on arm64 Linux
 FUNCTION_TYPES = (T.FUNCTIONPROTO, T.FUNCTIONNOPROTO)
 ARRAY_TYPES = (T.CONSTANTARRAY, T.INCOMPLETEARRAY, T.VARIABLEARRAY)
 # The pointer rules of the README. An integer with one of these names counts the pointer next to it.
@@ -66,6 +67,7 @@ BYTES = re.compile(r"(?i:size|capacity|bytes?)_*$")
 PLURAL = re.compile(r"(?i:((?<![su])s|argv|envp|strv|iov|list|array)(_in|_out|_inout|_return)?_*$)")
 FREES = re.compile(r"(?i:free(?!type|ze)|(?<!f)unmap|release|dallocx)")  # such a function wants its own buffers back
 VA_LIST = re.compile(r"\b(__builtin_|__gnuc_)?va_list\b|\b__va_list_tag\b")
+VA_LIST_STRUCTS = ("__va_list_tag", "__va_list")  # x86-64, arm64 Linux. On macOS it is a `char *`.
 
 
 class Skip(Exception):
@@ -91,6 +93,23 @@ def c_convention(t) -> bool:
     convention = cindex.conf.lib.clang_getFunctionTypeCallingConv
     convention.argtypes, convention.restype = [cindex.Type], ctypes.c_int
     return convention(t) == 1  # CXCallingConv_C
+
+
+def is_va_list(t) -> bool:
+    """Also behind typedefs, pointers and arrays: on macOS only the spelling tells."""
+    while not VA_LIST.search(t.spelling):
+        d = t.get_declaration()
+        if d.kind == K.TYPEDEF_DECL:
+            t = d.underlying_typedef_type
+        elif t.kind == T.POINTER:
+            t = t.get_pointee()
+        elif t.kind in ARRAY_TYPES:
+            t = t.element_type
+        elif t.kind == T.FUNCTIONPROTO:  # a callback that gets one
+            return any(map(is_va_list, t.argument_types()))
+        else:
+            return False
+    return True
 
 
 def round_up(n: int, to: int) -> int:
@@ -180,15 +199,20 @@ class Reader:
             resources = subprocess.run(
                 ["clang", "-print-resource-dir"], capture_output=True, text=True, check=True, timeout=probes.TIMEOUT
             ).stdout.strip()
+            flags = target.libclang_args()
         except (OSError, subprocess.CalledProcessError) as e:
-            raise Failure("clang is not available", "install clang and put it on PATH", [str(e)]) from e
+            raise Failure(
+                "clang is not available",
+                "install clang and put it on PATH; on macOS, run xcode-select --install",
+                [str(e)],
+            ) from e
         # Included, not parsed as the main file: `#pragma once` and __INCLUDE_LEVEL__ guards need that.
         main = "blood_bindgen_main.c"
         tu = cindex.Index.create().parse(
             main,
             unsaved_files=[(main, f'#include "{self.header}"\n')],
             # The pip libclang may be older than clang and fail on its intrinsics, which no library API needs.
-            args=["-x", "c", "-D__IMMINTRIN_H", "-isystem", resources + "/include", *self.cflags],
+            args=["-x", "c", *flags, "-D__IMMINTRIN_H", "-isystem", resources + "/include", *self.cflags],
             options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
         )
         bad = [str(d) for d in tu.diagnostics if d.severity >= 3]
@@ -223,7 +247,7 @@ class Reader:
         heads = Counter()  # struct USR -> how many structs start with it
         for c in self.tu.cursor.get_children():
             if c.kind in (K.FUNCTION_DECL, K.VAR_DECL):
-                self.linked.update((c.spelling, c.mangled_name))
+                self.linked.update((c.spelling, target.symbol(c.mangled_name) or c.spelling))
             elif c.kind == K.MACRO_DEFINITION:
                 self.macros.add(c.spelling)
             if c.kind == K.TYPEDEF_DECL:
@@ -239,7 +263,7 @@ class Reader:
             elif c.kind == K.FUNCTION_DECL:
                 allowed = self.allowed(c)
                 if allowed:
-                    self.symbols[c.spelling] = c.mangled_name
+                    self.symbols[c.spelling] = target.symbol(c.mangled_name)
                 args = [a.type.get_canonical() for a in c.get_arguments()]
                 for t in (a.type for a in c.get_arguments()):
                     k = t.get_canonical()
@@ -293,7 +317,7 @@ class Reader:
         Names given inside the record are added to `made`.
         """
         d = t.get_canonical().get_declaration()
-        if d.spelling == "__va_list_tag":
+        if d.spelling in VA_LIST_STRUCTS:
             raise Skip("va_list")
         lib = self.lib
         typedef = self.typedefs.get(d.get_usr())
@@ -428,7 +452,7 @@ class Reader:
         if (t.get_size(), t.get_align()) != (round_up(size, widest), widest):
             raise Skip("packed or aligned union")
         by_value = not any(has_storage(self.lib.structs, x) for _, x in fields)
-        if by_value and t.get_size() <= 16 and self.drops_bytes([x for _, x in fields]):
+        if by_value and not target.arm() and t.get_size() <= 16 and self.drops_bytes([x for _, x in fields]):
             raise Skip("clang loses bytes of this union when it is passed by value")
         return fields
 
@@ -441,8 +465,9 @@ class Reader:
             natural = f.type.get_align() if f.is_bitfield() else self.alignment(value)
             if f.is_bitfield():
                 bitfields = True
-                if not f.spelling:
-                    continue  # only padding
+                if not f.spelling:  # only padding, but on arm64 Linux its type aligns the struct
+                    widest = max(widest, min(natural, align))
+                    continue
                 scalar = self.scalar(f.type)
                 if not scalar:
                     raise Skip(f"type {f.type.spelling}")
@@ -595,6 +620,8 @@ class Reader:
 
     def argument(self, t):
         """What a callback gets may stay an untyped pointer: a variadic callback, say."""
+        if is_va_list(t):
+            raise Skip("va_list")
         try:
             return self.nested(t)
         except Skip:
@@ -668,7 +695,7 @@ class Reader:
         """`near`: the counts next to it. `buffer`: one gives the length of a `void *`. `elements`: one counts the
         pointers of a `T **`. `how`: what the user wants."""
         c = t.get_canonical()
-        if VA_LIST.search(t.spelling):
+        if is_va_list(t):
             raise Skip("va_list")
         if c.kind in FUNCTION_TYPES:  # `int f(int g(int))` is a pointer too
             return Param(name, "value", self.callback(c))
@@ -718,7 +745,7 @@ class Reader:
             if near or self.holds_pointer(result):
                 return raw
             return Param(name, "nullable" if const else "out", target)
-        if const and p.kind == T.CHAR_S:  # text, or bytes: `char tag[4]`, or what the user asked for
+        if const and p.kind in CHARS:  # text, or bytes: `char tag[4]`, or what the user asked for
             return Param(name, "bytes") if how or c.kind == T.CONSTANTARRAY else Param(name, "nullable", CString())
         return Param(name, "slice" if const else "mut_slice", self.pointee(element))
 
@@ -733,7 +760,7 @@ class Reader:
             if not self.package:
                 raise Skip("returns a function pointer")
             return self.callback(p)
-        return CString() if p.is_const_qualified() and p.kind == T.CHAR_S else self.pointer(c)
+        return CString() if p.is_const_qualified() and p.kind in CHARS else self.pointer(c)
 
     # Walk
 
@@ -870,6 +897,8 @@ class Reader:
                     if not static and not c_convention(c.type.get_canonical()):
                         raise Skip("calling convention")
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
+                    if self.symbols[name] is None:
+                        raise Skip("symbol without the _ prefix")
                     f = Function(name, self.symbols[name], self.params(d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         wrap.function(self.package, d, f, self.taken)
@@ -885,6 +914,8 @@ class Reader:
                 except Skip as e:
                     self.skip(name, "union" if c.kind == K.UNION_DECL else "struct", e)
             elif c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
+                if is_va_list(c.underlying_typedef_type):  # a struct on arm64 Linux, an array on x86-64
+                    continue
                 try:
                     self.record(c.type)
                 except Skip as e:

@@ -13,7 +13,7 @@ import tempfile
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-from . import abi, probes, wrap
+from . import abi, probes, target, wrap
 from .model import (
     Address,
     Array,
@@ -77,7 +77,7 @@ pub fn Address.raw(a: Address) -> u64 { a.bits }
 """
 
 
-# x86-64 is little-endian, so bit n of the storage is bit n % W of element n / W, for any element type uW.
+# All targets are little-endian, so bit n of the storage is bit n % W of element n / W, for any element type uW.
 BITS = """fn bindgen_get{w}(words: [u{w}], at: u64, width: u64) -> u64 {{
     let v = 0u64
     for i in 0u64..width {{ v = v | (((words[(at + i) / {w}].to_u64() >> ((at + i) % {w})) & 1) << i) }}
@@ -586,6 +586,8 @@ def eightbytes(lib: Library, t) -> tuple[int, int]:
 
 def needs(lib: Library, f) -> tuple:
     """What `abi.same` must know about one function."""
+    if target.arm():  # there, Blood and clang spell every struct the same
+        return (0, 0), [(0, 0)] * len(f.params)
     result = eightbytes(lib, f.result) if isinstance(f.result, Record) else (0, 0)
     return result, [eightbytes(lib, p.type) if p.how == "move" else (0, 0) for p in f.params]
 

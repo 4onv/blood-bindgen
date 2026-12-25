@@ -1,5 +1,6 @@
 """--pointer and --array correct what the pointer rules guess."""
 
+from system import native
 from test_cli import cli, needs_blood
 
 HEADER = """
@@ -34,7 +35,9 @@ def test_pointer_wins_and_a_glob_skips_values(tmp_path):
     flags = ["--array", "sum.*", "--array", "put.*", "--pointer", "put.text"]
     code, out, _ = cli("generate", "o.h", "--name", "o", *flags, "-o", "out", cwd=tmp_path)
     assert code == 0, out
-    assert "fn put(text: Option<std.ffi.Ptr<i8>>, size: i32)" in (tmp_path / "out/src/bindings.blood").read_text()
+    assert (
+        native("fn put(text: Option<std.ffi.Ptr<i8>>, size: i32)") in (tmp_path / "out/src/bindings.blood").read_text()
+    )
 
 
 def test_a_pattern_that_matches_nothing_is_an_error(tmp_path):

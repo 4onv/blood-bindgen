@@ -168,6 +168,37 @@ def test_wrap_is_off_by_default(tmp_path):
     assert not (tmp_path / "out/native").exists()
 
 
+# What arm64 Linux passes the same way as something else.
+@needs_blood
+@pytest.mark.parametrize(
+    "good, bad",
+    [
+        ("fn low(x: i8)", "fn low(x: u8)"),
+        ("-> i8 =", "-> u8 ="),
+        ("on: bool", "on: u8"),
+        ("move x: big", "mut x: Option<big>"),
+        ("[f32; 3]", "[f32; 2]"),
+        ("move x: three", "move x: two"),
+    ],
+    ids=["argument-sign", "result-sign", "bool", "copy", "float-array", "float-struct"],
+)
+def test_verify_rejects_what_registers_hide(good, bad, tmp_path):
+    source = """typedef struct { long a, b, c; } big;
+typedef struct { float v[3]; } three;
+typedef struct { float v[2]; } two;
+signed char low(signed char x);
+int flag(_Bool on);
+int first(big x);
+int length(three x);
+int other(two x);
+"""
+    text, _ = generated(source, tmp_path)
+    assert good in text
+    (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad, 1))
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 1 and out["details"], out
+
+
 def generated(source, tmp_path, *args):
     (tmp_path / "case.h").write_text(source)
     code, out, _ = cli("generate", "case.h", "--name", "case", "-o", "out", *args, cwd=tmp_path)
@@ -323,7 +354,7 @@ def test_a_missing_lib_is_mentioned(args, warned, header, tmp_path):
 
 @needs_blood
 def test_zero_fills_every_member(tmp_path):
-    generated("struct inner { char c[3]; };\nstruct s { long n; struct inner i[2]; void *p; };\n", tmp_path)
+    generated("struct inner { signed char c[3]; };\nstruct s { long n; struct inner i[2]; void *p; };\n", tmp_path)
     (tmp_path / "out/src/case_tests.blood").write_text(
         'namespace case\n\ntest "zero" {\n    let v = s.zero()\n    assert v.n == 0 && v.i[1].c[2] == 0i8\n}\n'
     )

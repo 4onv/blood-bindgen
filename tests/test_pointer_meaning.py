@@ -3,6 +3,7 @@
 import subprocess
 
 import pytest
+from system import native
 from test_cli import cli, generated, needs_blood
 
 
@@ -41,7 +42,7 @@ from test_cli import cli, generated, needs_blood
 )
 def test_what_a_pointer_means(c, blood, tmp_path):
     text, _ = generated(f"struct s {{ int x; }};\n{c}\n", tmp_path)
-    assert blood in text
+    assert native(blood) in text
 
 
 @pytest.mark.parametrize(

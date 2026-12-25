@@ -1,6 +1,7 @@
 """--wrap leaves out what a wrapper would not bind as the header means it."""
 
 import json
+import platform
 
 import pytest
 from test_cli import cli, needs_blood
@@ -176,6 +177,7 @@ def test_read_only_static_data_and_unnamed_prototypes(tmp_path):
     assert "fn load(plugin: Option<std.ffi.CFn<fn(Option<std.ffi.MutPtr<()>>)>>)" in out, out
 
 
+@pytest.mark.skipif(platform.machine() != "x86_64", reason="uses x86 intrinsics")
 def test_wrappers_are_compiled_for_the_processor_blood_builds_for(tmp_path):
     skipped = generate(
         tmp_path,

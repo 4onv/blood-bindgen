@@ -9,8 +9,8 @@ import subprocess
 import threading
 
 import pytest
+from system import find, homebrew, native
 from test_cli import cli, needs_blood
-from test_libraries import INCLUDE
 
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 # header under /usr/include that must be installed -> what the program prints
@@ -36,14 +36,18 @@ def url(tmp_path):
 @pytest.mark.parametrize("name", [p.name for p in sorted(EXAMPLES.iterdir())])
 def test_example(name, url, tmp_path):
     header, expected = EXPECTED[name]
-    if not any(pathlib.Path(d, header).is_file() for d in INCLUDE):
+    if not find(header):
         pytest.skip(f"{header} is not installed")
     shutil.copytree(EXAMPLES / name, tmp_path / "app")
+    program = tmp_path / "app/main.blood"
+    program.write_text(native(program.read_text()))
     (tmp_path / "workspace.blood").write_text(f'Workspace {{ members: ["app", "{name}"] }}\n')
     # The command is the one in the comment at the top of the program.
     command = (EXAMPLES / name / "main.blood").read_text().split("`blood-bindgen ")[1].split("`")[0]
+    command = command.replace("/usr/include/", str(find(header))[: -len(header)])
     code, out, _ = cli(*shlex.split(command), cwd=tmp_path)
     assert code == 0, out
+    homebrew(tmp_path / name / "package.blood", find(header))
     args = ["--", url] if name == "curl" else []
     r = subprocess.run(
         ["blood", "run", "app.main", "--db", tmp_path / ".store", *args], cwd=tmp_path, capture_output=True, text=True

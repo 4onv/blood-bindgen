@@ -30,7 +30,8 @@ test "compress" {
 
 ## Install
 
-You need Linux x86-64, Python 3.11 or newer, clang, and Blood 0.0.21 to 0.0.23.
+You need Linux (x86-64 or arm64) or macOS (arm64), Python 3.11 or newer, clang, and Blood 0.0.21 to 0.0.23. Bindings
+describe the platform that generated them: generate them again on each one.
 
 ```sh
 pip install git+https://github.com/DiegoCraft26/blood-bindgen
@@ -207,7 +208,9 @@ For a `const` parameter, `opt.map { move p => std.ffi.Ptr.as_const(p) }` turns a
   lists them. A struct or union that cannot be translated still works behind a pointer.
 - Bit-fields and unaligned members of packed structs are read with `T.name(s)` and written with
   `T.set_name(mut s, v)`; an array also takes an index. Structs with them cross only behind a pointer.
-- C++, macOS and Windows are not supported yet.
+- Plain `char` is `u8` on Linux arm64 and `i8` elsewhere, as in C.
+- On macOS, a function that `__asm__` gives a name without a leading `_` is left out.
+- C++, Intel Macs and Windows are not supported yet.
 - Blood changes often. With a version that is not tested, `verify` still runs, and says so if it fails.
 
 ## Tested

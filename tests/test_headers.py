@@ -1,23 +1,27 @@
 """Every file in tests/headers is one case.
 
 The bindings must pass `verify`, and exactly the names in its `// skipped: NAME: WHY` lines must be left out.
-A `// flags: ...` line adds options to `generate`.
+A `// flags: ...` line adds options to `generate`. A `// skipped on x86-64:` or `on apple:` line counts only there.
 """
 
 import json
 import pathlib
+import platform
 import re
+import sys
 
 import pytest
 from test_cli import cli, needs_blood
 
+PLATFORM = "apple" if sys.platform == "darwin" else platform.machine().replace("_", "-")
 HEADERS = sorted((pathlib.Path(__file__).parent / "headers").glob("*.h"))
 
 
 @needs_blood
 @pytest.mark.parametrize("header", HEADERS, ids=lambda p: p.stem)
 def test_header(header, tmp_path):
-    expected = dict(re.findall(r"^// skipped: (\w+): (.+)$", header.read_text(), re.M))
+    skipped = re.findall(r"^// skipped(?: on ([\w-]+))?: (\w+): (.+)$", header.read_text(), re.M)
+    expected = {name: why for on, name, why in skipped if on in ("", PLATFORM)}
     flags = re.findall(r"^// flags: (.+)$", header.read_text(), re.M)
     code, out, _ = cli("generate", header, "--name", "case", "-o", tmp_path, *" ".join(flags).split())
     assert code == 0, out
