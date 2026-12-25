@@ -29,3 +29,16 @@ def test_header(header, tmp_path):
     assert {s["name"]: s["why"] for s in report["skipped"]} == expected
     code, out, _ = cli("verify", tmp_path)
     assert code == 0, out
+
+
+@needs_blood
+def test_header_that_is_not_utf8(tmp_path):
+    header = tmp_path / "latin1.h"
+    header.write_bytes(
+        b'#define ONE 1 /* \xa3 */\n#define POUND "\xa3"\nstatic inline const char *currency(void) { return "\xa3"; }\n'
+    )
+    code, out, _ = cli("generate", header, "--name", "case", "--wrap", "-o", tmp_path)
+    assert code == 0, out
+    assert out["skipped"] == {"macro": 1}
+    code, out, _ = cli("verify", tmp_path)
+    assert code == 0, out

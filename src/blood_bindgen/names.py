@@ -11,6 +11,9 @@ TAKEN = frozenset(
     u128 all assert fail fork provide quote race race_ok scope try with_timeout""".split()
 )
 
+# The programs that Blood builds define these themselves, so a binding would not reach C.
+RUNTIME = frozenset({"_Block_copy", "_Block_release"})
+
 # Declared by calls.blood, layout_tests.blood (its locals too) and the bit-field helpers.
 GENERATED = re.compile(r"main|BindgenProbe|bindgen_(s|t|round|(get|set|call)_?\d+)")
 

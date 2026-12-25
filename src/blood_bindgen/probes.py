@@ -77,6 +77,7 @@ def compile_constants(header: str, cflags: list[str], names: list[str], macro: s
                 ["clang", "-w", "-ferror-limit=0", *cflags, "-S", "-emit-llvm", "-O0", str(source), "-o", "-"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 env=env,
                 timeout=TIMEOUT,
             )
@@ -159,6 +160,7 @@ def compiling(header: str, cflags: list[str], names: list[str], test: str) -> li
             input=source,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=TIMEOUT,
         )
         if r.returncode == 0:
@@ -285,7 +287,7 @@ def makers(header: str, lib) -> str:
     A struct with storage also gets a function that returns the first member that differs.
     """
     structs, our = lib.structs, lib.probe  # no name of the header is `our` and `_s`, `_p`, ...
-    out = [f'#include "{header}"', "#include <string.h>"]
+    out = [f'#include "{header}"']
     # A macro defined after a struct may have the name of one of its members: `s.b` must stay `s.b`.
     used = {
         x for s in structs.values() for x in [*dict(s.fields), *(m.name for m in s.members), *str(s.c_name).split()]
@@ -308,13 +310,13 @@ def makers(header: str, lib) -> str:
                     cast = f"(__typeof__({our}_o{inner}))" if address else ""
                     sets.append(
                         f"  {{ __auto_type {our}_o = {owner}; {our}_o{inner} = {cast}{expected}; "
-                        f"memcpy((void *)&{owner}, &{our}_o, sizeof {our}_o); }}"
+                        f"__builtin_memcpy((void *)&{owner}, &{our}_o, sizeof {our}_o); }}"
                     )
                 else:
                     # memcpy, because the member may be const.
                     sets.append(
                         f"  {{ __typeof__({our}_s{member}) {our}_v = (__typeof__({our}_s{member})){expected}; "
-                        f"memcpy((void *)&{our}_s{member}, &{our}_v, sizeof {our}_v); }}"
+                        f"__builtin_memcpy((void *)&{our}_s{member}, &{our}_v, sizeof {our}_v); }}"
                     )
                 read = f"(unsigned long long)(*{our}_p){member}" if address else f"(*{our}_p){member}"
                 kind = getattr(t, "kind", "bool")
@@ -325,11 +327,11 @@ def makers(header: str, lib) -> str:
                         f'"{s.name}{member}: the sign differs from C");'
                     )
                 checks.append(f"  if ({read} != {expected}) return {n};")
-            body = f"  {s.c_name} {our}_s; memset(&{our}_s, 0xAA, sizeof {our}_s);\n" + "\n".join(sets)
+            body = f"  {s.c_name} {our}_s; __builtin_memset(&{our}_s, 0xAA, sizeof {our}_s);\n" + "\n".join(sets)
             if stored:
                 out.append(
                     f"void {our}_make_{name}({s.c_name} *{our}_out, int {our}_round) {{\n{body}\n"
-                    f"  memcpy((void *){our}_out, &{our}_s, sizeof {our}_s);\n}}"
+                    f"  __builtin_memcpy((void *){our}_out, &{our}_s, sizeof {our}_s);\n}}"
                 )
                 out.append(
                     f"int {our}_check_{name}(const {s.c_name} *{our}_p, int {our}_round) {{\n"
@@ -343,7 +345,10 @@ def makers(header: str, lib) -> str:
 
 def compile_c(source: str, *args: str, env: dict | None = None) -> str:
     command = ["clang", "-w", *args, "-x", "c", "-", "-o", "-"]
-    r = subprocess.run(command, input=source, capture_output=True, text=True, env=env, timeout=TIMEOUT)
+    # surrogateescape: the bytes of a string in the header that is not UTF-8 go through as they are.
+    r = subprocess.run(
+        command, input=source, capture_output=True, text=True, errors="surrogateescape", env=env, timeout=TIMEOUT
+    )
     if r.returncode:
         raise Failure(
             "clang could not compile the checks",

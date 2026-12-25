@@ -470,7 +470,7 @@ def write(folder: pathlib.Path, files: dict[str, str]):
     for name, content in files.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", errors="surrogateescape")
 
 
 def publish(folder: pathlib.Path, files: dict[str, str]):
@@ -659,7 +659,10 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
         arguments = build if lib.functions else ("check", "--format=json")
         checks.append(("Blood rejects the bindings", (signatures, *arguments)))
         with ThreadPoolExecutor() as pool:
-            for (error, _), out in zip(checks, pool.map(lambda c: run(*c[1]), checks), strict=True):
+            for (error, arguments), out in zip(checks, pool.map(lambda c: run(*c[1]), checks), strict=True):
+                # Without optimization clang may keep an unused `static inline` of the header, and ask for its library.
+                if not out["ok"] and re.search("undefined (symbol|reference)", json.dumps(out)):
+                    out = run(*arguments, "--release")
                 expect(error, out)
         wrong = []
         if lib.functions:
@@ -682,7 +685,7 @@ def edits(folder: pathlib.Path, files: dict[str, str]) -> list[str]:
     found = []
     for name, expected in files.items():
         path = folder / name
-        actual = path.read_text(encoding="utf-8") if path.is_file() else ""
+        actual = path.read_text(encoding="utf-8", errors="surrogateescape") if path.is_file() else ""
         ours, theirs = (
             [line for line in text.splitlines() if name == wrap.SOURCE or not line.lstrip().startswith("//")]
             for text in (actual, expected)

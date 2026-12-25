@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 from collections import Counter
+from ctypes import c_char_p
 from dataclasses import replace
 from itertools import count, takewhile
 
@@ -68,6 +69,16 @@ PLURAL = re.compile(r"(?i:((?<![su])s|argv|envp|strv|iov|list|array)(_in|_out|_i
 FREES = re.compile(r"(?i:free(?!type|ze)|(?<!f)unmap|release|dallocx)")  # such a function wants its own buffers back
 VA_LIST = re.compile(r"\b(__builtin_|__gnuc_)?va_list\b|\b__va_list_tag\b")
 VA_LIST_STRUCTS = ("__va_list_tag", "__va_list")  # x86-64, arm64 Linux. On macOS it is a `char *`.
+
+
+# A header may hold bytes that are not UTF-8, in a comment or a string, and reading such a token would raise.
+cindex.c_interop_string.value = property(
+    lambda s: None if (v := c_char_p.value.__get__(s)) is None else v.decode(errors="replace")
+)
+# libclang knows types that its Python bindings do not, such as _Float16 (32) and __bf16 (39): reading one would raise.
+for number in range(32, 40):
+    with contextlib.suppress(ValueError):  # the bindings have it
+        T(number)
 
 
 class Skip(Exception):
@@ -894,6 +905,8 @@ class Reader:
                     # The library does not export a hidden one.
                     if not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
                         raise Skip("hidden symbol")
+                    if not static and self.symbols[name] in names.RUNTIME:
+                        raise Skip("Blood has its own function with this symbol")
                     if not static and not c_convention(c.type.get_canonical()):
                         raise Skip("calling convention")
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
