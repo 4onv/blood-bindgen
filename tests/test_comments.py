@@ -6,6 +6,10 @@ from clang import cindex
 from blood_bindgen import comments
 
 
+def is_record(c):
+    return comments.kind(c) in (cindex.CursorKind.STRUCT_DECL, cindex.CursorKind.UNION_DECL)
+
+
 def docs(tmp_path, source, **others):
     for name, text in {"case.h": source, **others}.items():
         (tmp_path / name).write_bytes(text if isinstance(text, bytes) else text.encode())
@@ -17,7 +21,8 @@ def docs(tmp_path, source, **others):
         if c.kind == cindex.CursorKind.TYPEDEF_DECL and not c.underlying_typedef_type.is_const_qualified()
     }
     names = {c.spelling for c in tu.cursor.walk_preorder()}
-    found = comments.collect(tu, typedefs, {}, names)
+    records = {c.get_usr(): typedefs.get(c.get_usr(), c.spelling) for c in tu.cursor.walk_preorder() if is_record(c)}
+    found = comments.collect(tu, typedefs, {}, names, records)
     return {key[1:] if key[0] == "field" else key[1]: doc for key, doc in found.items()}
 
 

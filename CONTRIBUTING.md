@@ -37,6 +37,7 @@ To add a library, add a line to `tests/libraries.txt`.
 | `header.py` | Reads the header with libclang |
 | `comments.py` | Finds the comment of each declaration |
 | `model.py` | What the header declares |
+| `names.py` | Names everything in Blood, without collisions |
 | `wrap.py` | The C wrappers of `--wrap` |
 | `blood.py` | Everything that depends on Blood's syntax or command line |
 | `probes.py` | The C side of the checks |

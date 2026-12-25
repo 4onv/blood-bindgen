@@ -17,7 +17,6 @@ struct nested returned(void);
 void callback(void (*f)(struct mixed m));
 // skipped: fixed_bits: const bit-field a
 struct fixed_bits { const int a : 3; };
-// skipped: clash: names clash with the generated ones
 struct clash { int a : 3; int set_a : 3; };
 // skipped: only_padding: empty struct
 struct only_padding { int : 3; };

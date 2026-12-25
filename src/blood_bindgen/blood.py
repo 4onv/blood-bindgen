@@ -29,6 +29,7 @@ from .model import (
     Void,
     has_storage,
 )
+from .names import TAKEN
 
 # Releases that the whole test suite passes with. CI runs the first and the last.
 TESTED = ("0.0.21", "0.0.22", "0.0.23")
@@ -38,12 +39,6 @@ KEYWORDS = frozenset(
     """namespace priv fn struct enum const test requires ensures view mut move let if else match loop for recur continue
     while return break region self Self true false _""".split()
 )
-# Names that a C struct or constant cannot have in the bindings. It gets a trailing underscore.
-TAKEN = frozenset(
-    """Address C Option String Substring Vec bool buf dyn f16 f32 f64 i8 i16 i32 i64 i128 simd std str u8 u16 u32 u64
-    u128 all assert fail fork provide quote race race_ok scope try with_timeout""".split()
-)
-
 SCALARS = {
     "long": "std.ffi.CLong",
     "ulong": "std.ffi.CULong",
@@ -109,10 +104,6 @@ def ident(name: str) -> str:
     return "r#" + name if name in KEYWORDS else name
 
 
-def top_level(name: str) -> str:
-    return name + "_" if name in TAKEN else ident(name)
-
-
 def type_text(t) -> str:
     match t:
         case Scalar():
@@ -120,7 +111,7 @@ def type_text(t) -> str:
         case Array():
             return f"[{type_text(t.element)}; {t.count}]"
         case Record():
-            return top_level(t.name)
+            return ident(t.name)
         case Void():
             return "()"
         case Address():
@@ -146,11 +137,9 @@ def result_text(t) -> str:
 def signature(function):
     """[(passed with @ptr, mode, name, type)] and the return clause."""
     params = []
-    for i, p in enumerate(function.params):
-        # `C` would hide the service of the same name.
-        name = ident(p.name if p.name not in ("", "_", "C") else f"arg{i}_")
+    for p in function.params:
         flat, mode, template = PARAMS[p.how]
-        params.append((flat, mode, name, template.format(type_text(p.type) if p.type else "")))
+        params.append((flat, mode, ident(p.name), template.format(type_text(p.type) if p.type else "")))
     r = function.result
     if r is None:
         return params, ""
@@ -203,31 +192,15 @@ def omission(c) -> str | None:
     return "string that is not UTF-8" if constant_value(c) is None else None
 
 
-def constant_names(lib: Library) -> dict[str, str]:
-    """C name -> Blood name. C lets a constant share its name with a struct; Blood does not."""
-    reserved = {"main", "BindgenProbe"}  # declared by calls.blood and layout_tests.blood
-    types = {top_level(n) for n in (*lib.structs, *lib.opaque)}
-    used = types | {top_level(c.name) for c in lib.constants if c.name not in TAKEN | reserved}
-    names = {}
-    for c in lib.constants:
-        name = top_level(c.name) + ("_" if c.name in reserved else "")
-        if c.name in TAKEN | reserved or name in types:
-            while name in used:
-                name += "_"
-            used.add(name)
-        names[c.name] = name
-    return names
-
-
 def constants(lib: Library):
     """Constant declarations, plus the constants that Blood cannot spell."""
-    lines, skipped, names = [], [], constant_names(lib)
+    lines, skipped = [], []
     for c in lib.constants:
         if why := omission(c):
             skipped.append({"name": c.name, "kind": "macro", "why": why})
         else:
             kind = "str" if c.kind == "string" else c.kind
-            lines.append(doc(lib, "constant", c.name) + f"pub const {names[c.name]}: {kind} = {constant_value(c)}")
+            lines.append(doc(lib, "constant", c.name) + f"pub const {ident(c.blood)}: {kind} = {constant_value(c)}")
     return lines, skipped
 
 
@@ -260,7 +233,7 @@ def accessor(struct: str, m: Member, word: int, docs: str = "") -> str:
             value += f".to_{kind}()"
     return (
         docs + f"pub fn {struct}.{ident(m.name)}(s: {struct}{index}) -> {text}{bounds} {{ {value} }}\n"
-        f"pub fn {struct}.set_{m.name}(mut s: {struct}{index}, v: {text}){bounds} {{\n"
+        f"pub fn {struct}.{m.setter}(mut s: {struct}{index}, v: {text}){bounds} {{\n"
         f"    bindgen_set{word}(mut s.{m.storage}, {at}, {m.width}, {bits})\n}}\n"
     )
 
@@ -274,7 +247,7 @@ def bindings(head: str, lib: Library, constant_lines: list[str]) -> str:
     for name in lib.opaque:
         out.append(
             doc(lib, "struct", name) + f"/// Opaque C type: only used behind a pointer.\n@repr(C) @derive(Copy)\n"
-            f"pub struct {top_level(name)} {{ priv opaque: u8 }}\n"
+            f"pub struct {ident(name)} {{ priv opaque: u8 }}\n"
         )
     for s in lib.structs.values():
         fields = "\n".join(
@@ -282,16 +255,14 @@ def bindings(head: str, lib: Library, constant_lines: list[str]) -> str:
         )
         layout = "C, union" if s.union else "C"
         out.append(
-            doc(lib, "struct", s.name)
-            + f"@repr({layout}) @derive(Copy)\npub struct {top_level(s.name)} {{\n{fields}\n}}\n"
+            doc(lib, "struct", s.name) + f"@repr({layout}) @derive(Copy)\npub struct {ident(s.name)} {{\n{fields}\n}}\n"
         )
-        # Blood refuses `fn r#self.zero`.
-        if s.name != "self" and "zero" not in [f for f, _ in s.fields] + [m.name for m in s.members]:
-            name, value = top_level(s.name), zero(lib, Record(s.name))
+        if "zero" not in [f for f, _ in s.fields] + [m.name for m in s.members]:
+            name, value = ident(s.name), zero(lib, Record(s.name))
             what = "The first member" if s.union else "Every member"
             out.append(f"/// {what} zero, as `{{0}}` in C.\npub fn {name}.zero() -> {name} {{ {value} }}\n")
         for m in s.members:
-            out.append(accessor(top_level(s.name), m, words[s.name, m.storage], doc(lib, "field", s.name, m.name)))
+            out.append(accessor(ident(s.name), m, words[s.name, m.storage], doc(lib, "field", s.name, m.name)))
     out += constant_lines
     if not lib.functions:  # Blood rejects an empty service
         return "\n".join(out) + "\n"
@@ -311,7 +282,7 @@ def zero(lib: Library, t, fill: int = 0) -> str:
         case Record():
             s = lib.structs[t.name]
             fields = ", ".join(f"{ident(f)}: {zero(lib, x, fill)}" for f, x in s.fields[: 1 if s.union else None])
-            return f"{top_level(t.name)} {{ {fields} }}"
+            return f"{ident(t.name)} {{ {fields} }}"
         case Address():
             return "Address.null()"
         case Scalar() if t.kind in SCALARS:
@@ -337,10 +308,10 @@ def calls(head: str, lib: Library) -> str:
         # The explicit type matters: some different types return in the same way.
         kept = f"let _r: {result.removeprefix(' -> ')} = " if result else ""
         lines.append(f"    {kept}C.{ident(f.name)}({', '.join(args)})")
-        out.append(f"fn call_{i}() needs {{ C }} {{\n" + "\n".join(lines) + "\n}")
+        out.append(f"fn bindgen_call_{i}() needs {{ C }} {{\n" + "\n".join(lines) + "\n}")
     if not lib.functions:
         return head
-    body = "\n".join(f"        call_{i}()" for i in range(len(lib.functions)))
+    body = "\n".join(f"        bindgen_call_{i}()" for i in range(len(lib.functions)))
     return "\n".join(out) + f"\npub fn main() {{\n    provide {{ C }} {{\n{body}\n    }}\n}}\n"
 
 
@@ -369,7 +340,7 @@ def write_leaf(lib: Library, struct, path, source: str) -> str:
         else:
             t, target = dict(lib.structs[t.name].fields)[p], f"{target}.{ident(p)}"
     index = "".join(f"{p}, " for p in path[at + 1 :])
-    return f"{top_level(t.name)}.set_{path[at].name}(mut {target}, {index}{source})"
+    return f"{ident(t.name)}.{path[at].setter}(mut {target}, {index}{source})"
 
 
 def layout_checks(lib: Library, s) -> list[tuple]:
@@ -402,7 +373,7 @@ def layout_tests(head: str, lib: Library) -> str:
     # Blood asks for it to read a bool or a struct out of a union, because C may have written another member.
     unsafe = ", std.Unsafe" if any(s.union for s in lib.structs.values()) else ""
     for s in lib.structs.values():
-        name = top_level(s.name)
+        name = ident(s.name)
         size = f"    assert std.mem.size_of<{name}>() == {s.size} && std.mem.align_of<{name}>() == {s.align}\n"
         if s.c_name is None:  # its members are checked through the record that holds it
             tests.append(f'test "size of {s.name} matches C" {{\n{size}}}')
@@ -412,8 +383,8 @@ def layout_tests(head: str, lib: Library) -> str:
             maker, checker = f"make_{c_name}", f"check_{c_name}"
             if has_storage(lib.structs, Record(s.name)):
                 # Behind pointers, and also the other way: Blood writes every member and C reads it.
-                service.append(f'    fn {maker}(mut s: {name}, round: i32) = "{probes.MAKER_PREFIX}{c_name}"')
-                service.append(f'    fn {checker}(s: {name}, round: i32) -> i32 = "{probes.CHECKER_PREFIX}{c_name}"')
+                service.append(f'    fn {maker}(mut s: {name}, round: i32) = "{lib.probe}_make_{c_name}"')
+                service.append(f'    fn {checker}(s: {name}, round: i32) -> i32 = "{lib.probe}_check_{c_name}"')
                 made = [
                     f"let bindgen_s = {zero(lib, Record(s.name))}",
                     f"BindgenProbe.{maker}(mut bindgen_s, bindgen_round)",
@@ -424,7 +395,7 @@ def layout_tests(head: str, lib: Library) -> str:
                     checks += [write_leaf(lib, s, path, place(path, "bindgen_s")) for path, *_ in order]
                     checks.append(f"assert BindgenProbe.{checker}(bindgen_t, bindgen_round) == 0")
             else:
-                service.append(f'    fn {maker}(round: i32) -> {name} = "{probes.MAKER_PREFIX}{c_name}"')
+                service.append(f'    fn {maker}(round: i32) -> {name} = "{lib.probe}_make_{c_name}"')
                 made = [f"let bindgen_s = BindgenProbe.{maker}(bindgen_round)"]
             tests.append(
                 f'test "layout of {s.name} matches C{f", case {case}" if case else ""}" {{\n{size}'
@@ -437,11 +408,11 @@ def layout_tests(head: str, lib: Library) -> str:
 
 def constant_tests(head: str, lib: Library) -> str:
     """Blood reads every constant and compares it with the number or the bytes that C computed."""
-    checks, names = [], constant_names(lib)
+    checks = []
     for c in lib.constants:
         if omission(c):
             continue
-        kind, name = "str" if c.kind == "string" else c.kind, names[c.name]
+        kind, name = "str" if c.kind == "string" else c.kind, ident(c.blood)
         lines = [f"    let v: {kind} = {name}"]  # the explicit type catches a changed one
         if c.kind == "string":
             lines += ["    let b: [u8] = v", f"    assert b.len() == {len(c.value)}"]
@@ -654,11 +625,11 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
                 layouts,
                 {
                     "package.blood": manifest(
-                        name, [f"{probes.MAKER_PREFIX}*", f"{probes.CHECKER_PREFIX}*"], 'c_sources: ["native/probe.c"]'
+                        name, [f"{lib.probe}_make_*", f"{lib.probe}_check_*"], 'c_sources: ["native/probe.c"]'
                     ),
                     **types,
                     "src/layout_tests.blood": layout_tests(head, lib),
-                    "native/probe.c": probes.preprocess(probes.makers(header, lib.structs), cflags),
+                    "native/probe.c": probes.preprocess(probes.makers(header, lib), cflags),
                 },
             )
             checks.append(("struct layouts differ from C", (layouts, "test", "--json")))

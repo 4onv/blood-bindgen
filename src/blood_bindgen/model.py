@@ -45,6 +45,7 @@ class Member:
     storage: str
     offset: int  # in bits, from the start of the storage
     width: int  # bits of one value
+    setter: str  # the getter is called `name`
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,7 @@ class Constant:
     name: str
     kind: str  # an integer Scalar.kind, "bool", "f32", "f64" or "string"
     value: int | bytes  # the bits of a float
+    blood: str = ""  # its name in Blood, see names.py
 
 
 @dataclass
@@ -130,3 +132,5 @@ class Library:
     constants: list[Constant] = field(default_factory=list)
     skipped: list[dict] = field(default_factory=list)
     docs: dict[tuple, str] = field(default_factory=dict)  # see comments.collect
+    macros: set[str] = field(default_factory=set)
+    probe: str = "bindgen"  # the start of the symbols of probe.c

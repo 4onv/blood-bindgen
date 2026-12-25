@@ -54,18 +54,23 @@ class Checker:
     def __init__(self, reader: Reader, structs: dict[str, source.Struct], chosen: dict[str, str]):
         self.structs = structs
         self.functions, self.records = {}, {}  # symbol -> cursor; C name -> type
+        tags = {}
         for c in reader.tu.cursor.get_children():
             if c.kind == K.FUNCTION_DECL:
                 self.functions[c.mangled_name] = c  # the last declaration knows the most
             elif c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
                 self.records[c.spelling] = unqualified(c.underlying_typedef_type)
             elif c.kind == K.STRUCT_DECL and c.spelling:
-                self.records.setdefault(c.spelling, c.type.get_canonical())
+                tags.setdefault(c.spelling, c.type.get_canonical())
+        for name, t in tags.items():
+            if self.records.setdefault(name, t) != t:  # a typedef of another struct has the name
+                self.records[f"struct {name}"] = t
         self.chosen = {}
         for blood, c in chosen.items():
-            if blood not in structs or c.removeprefix("struct ") not in self.records:
+            record = c if c in self.records else c.removeprefix("struct ")
+            if blood not in structs or record not in self.records:
                 raise Failure("unknown name in --struct", "pass --struct BloodStruct=CStruct", [f"{blood}={c}"])
-            self.chosen[blood] = self.records[c.removeprefix("struct ")]
+            self.chosen[blood] = self.records[record]
         self.uses: dict[str, list] = {}  # Blood struct -> C records it stands for in signatures
         self.open: set = set()
         self.ours: set = set()  # Blood structs that C only sees as `void *`
@@ -446,8 +451,11 @@ class Checker:
         if name in self.records:
             return [self.records[name]], "same name"
         ours = norm(name).removeprefix("raw")
-        alike = {norm(n): t for n, t in self.records.items() if norm(n) == ours}
-        alike = alike or {norm(n): t for n, t in self.records.items() if norm(n).endswith(ours) and len(ours) > 3}
+        # `struct Foo` next to a `typedef struct Bar Foo` is kept by both names: a guess cannot tell them apart.
+        found = [(norm(n.removeprefix("struct ")), t) for n, t in self.records.items()]
+        # By type: `_Foo` and its typedef `Foo` are one struct, `struct Foo` and another's `Foo` are two.
+        alike = {t.spelling: t for n, t in found if n == ours}
+        alike = alike or {t.spelling: t for n, t in found if n.endswith(ours) and len(ours) > 3}
         return list(alike.values()), "similar name"
 
     def struct(self, s: source.Struct) -> tuple[str, dict]:

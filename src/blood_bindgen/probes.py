@@ -8,8 +8,6 @@ import tempfile
 
 from .model import Array, Constant, Failure, Member, Record, Storage, has_storage
 
-MAKER_PREFIX = "bindgen_make_"
-CHECKER_PREFIX = "bindgen_check_"
 TIMEOUT = 600  # seconds for one run of clang or Blood
 SIGNED = ("i8", "i16", "i32", "i64", "long", "ssize_t", "off_t")
 
@@ -273,20 +271,26 @@ def c_literal(v: int) -> str:
     return f"{v}ull" if v >= 0 else f"({v + 1}ll - 1)"
 
 
-def c_value(t, value) -> str:
-    """The expected value of a leaf, as a C expression of `round`."""
+def c_value(t, value, prefix: str) -> str:
+    """The expected value of a leaf, as a C expression of the round."""
     if isinstance(value, tuple):
         values = ", ".join(map(c_literal, value))
-        return f"(((const unsigned long long[]){{{values}}})[round % {len(value)}])"
-    return f"(({value} >> round) & 1)" if getattr(t, "kind", "") == "bool" else c_literal(value)
+        return f"(((const unsigned long long[]){{{values}}})[{prefix}_round % {len(value)}])"
+    return f"(({value} >> {prefix}_round) & 1)" if getattr(t, "kind", "") == "bool" else c_literal(value)
 
 
-def makers(header: str, structs) -> str:
+def makers(header: str, lib) -> str:
     """probe.c: one function per struct that makes it with a distinct value in each member.
 
     A struct with storage also gets a function that returns the first member that differs.
     """
+    structs, our = lib.structs, lib.probe  # no name of the header is `our` and `_s`, `_p`, ...
     out = [f'#include "{header}"', "#include <string.h>"]
+    # A macro defined after a struct may have the name of one of its members: `s.b` must stay `s.b`.
+    used = {
+        x for s in structs.values() for x in [*dict(s.fields), *(m.name for m in s.members), *str(s.c_name).split()]
+    }
+    out += [f"#undef {n}" for n in sorted(used & lib.macros)]
     for s in structs.values():
         if s.c_name is None:
             continue
@@ -294,46 +298,46 @@ def makers(header: str, structs) -> str:
         for case, checked in enumerate(cases(structs, s)):
             sets, checks, name = [], [], case_name(s, case)
             for n, (_, path, t, value) in enumerate(checked, 1):
-                member, expected = member_of(path), c_value(t, value)
+                member, expected = member_of(path), c_value(t, value, our)
                 address = getattr(t, "kind", "address") == "address"
                 if any(isinstance(p, Member) for p in path):
                     # A bit-field has no __typeof__ and no address. The struct that owns it may be const,
                     # so write a copy, which `__auto_type` makes without the const.
-                    at = next(i for i, p in enumerate(path) if isinstance(p, Member))
-                    owner, inner = "s" + member_of(path[:at]), member_of(path[at:])
-                    cast = f"(__typeof__(o{inner}))" if address else ""
+                    first = next(i for i, p in enumerate(path) if isinstance(p, Member))
+                    owner, inner = f"{our}_s" + member_of(path[:first]), member_of(path[first:])
+                    cast = f"(__typeof__({our}_o{inner}))" if address else ""
                     sets.append(
-                        f"  {{ __auto_type o = {owner}; o{inner} = {cast}{expected}; "
-                        f"memcpy((void *)&{owner}, &o, sizeof o); }}"
+                        f"  {{ __auto_type {our}_o = {owner}; {our}_o{inner} = {cast}{expected}; "
+                        f"memcpy((void *)&{owner}, &{our}_o, sizeof {our}_o); }}"
                     )
                 else:
                     # memcpy, because the member may be const.
                     sets.append(
-                        f"  {{ __typeof__(s{member}) v = (__typeof__(s{member})){expected}; "
-                        f"memcpy((void *)&s{member}, &v, sizeof v); }}"
+                        f"  {{ __typeof__({our}_s{member}) {our}_v = (__typeof__({our}_s{member})){expected}; "
+                        f"memcpy((void *)&{our}_s{member}, &{our}_v, sizeof {our}_v); }}"
                     )
-                read = f"(unsigned long long)(*p){member}" if address else f"(*p){member}"
+                read = f"(unsigned long long)(*{our}_p){member}" if address else f"(*{our}_p){member}"
                 kind = getattr(t, "kind", "bool")
                 if kind not in ("bool", "f32", "f64") and not any(isinstance(p, Member) for p in path):
                     # The values do not show a wrong sign: the cast makes any of them fit.
                     sets.append(
-                        f"  _Static_assert(((__typeof__(s{member}))-1 < 1) == {int(kind in SIGNED)}, "
+                        f"  _Static_assert(((__typeof__({our}_s{member}))-1 < 1) == {int(kind in SIGNED)}, "
                         f'"{s.name}{member}: the sign differs from C");'
                     )
                 checks.append(f"  if ({read} != {expected}) return {n};")
-            body = f"  {s.c_name} s; memset(&s, 0xAA, sizeof s);\n" + "\n".join(sets)
+            body = f"  {s.c_name} {our}_s; memset(&{our}_s, 0xAA, sizeof {our}_s);\n" + "\n".join(sets)
             if stored:
                 out.append(
-                    f"void {MAKER_PREFIX}{name}({s.c_name} *out, int round) {{\n{body}\n"
-                    "  memcpy((void *)out, &s, sizeof s);\n}"
+                    f"void {our}_make_{name}({s.c_name} *{our}_out, int {our}_round) {{\n{body}\n"
+                    f"  memcpy((void *){our}_out, &{our}_s, sizeof {our}_s);\n}}"
                 )
                 out.append(
-                    f"int {CHECKER_PREFIX}{name}(const {s.c_name} *p, int round) {{\n"
+                    f"int {our}_check_{name}(const {s.c_name} *{our}_p, int {our}_round) {{\n"
                     + "\n".join(checks)
                     + "\n  return 0;\n}"
                 )
             else:
-                out.append(f"{s.c_name} {MAKER_PREFIX}{name}(int round) {{\n{body}\n  return s;\n}}")
+                out.append(f"{s.c_name} {our}_make_{name}(int {our}_round) {{\n{body}\n  return {our}_s;\n}}")
     return "\n".join(out) + "\n"
 
 

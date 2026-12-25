@@ -288,7 +288,7 @@ def describe(source: Source, cursor, kind: str) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[str]) -> dict[tuple, str]:
+def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[str], records: dict) -> dict[tuple, str]:
     """{(kind, name) or ("field", struct, field): text}, for the functions, constants and structs in `names`."""
     sources: dict[str, Source] = {}
     docs: dict[tuple, str] = {}
@@ -316,7 +316,8 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
                     continue
                 add(("constant", e.spelling), e, "constant")
         elif kind(c) in (K.STRUCT_DECL, K.UNION_DECL):
-            name = typedefs.get(c.get_usr()) or c.spelling
+            # `records`: struct USR -> Blood name. One that was not read must not document another of the same name.
+            name = records.get(c.get_usr(), "")
             if c.is_definition():
                 add(("struct", name), c, "struct")
                 for child in c.get_children():
@@ -334,7 +335,7 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
             d = c.underlying_typedef_type.get_canonical().get_declaration()
             # Not another alias, such as `typedef const struct s const_s`.
             if d.kind == K.STRUCT_DECL and c.spelling == typedefs.get(d.get_usr()):
-                add(("struct", c.spelling), c, "typedef")
+                add(("struct", records.get(d.get_usr(), "")), c, "typedef")
     # One word on many functions is a build marker, as `generated` in ncurses.
     markers = Counter(v for k, v in docs.items() if k[0] == "function" and " " not in v)
     return {k: v for k, v in docs.items() if k[0] != "function" or markers[v] < 3}

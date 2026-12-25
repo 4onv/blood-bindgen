@@ -6,13 +6,14 @@ import os
 import re
 import subprocess
 from collections import Counter
+from dataclasses import replace
 from itertools import takewhile
 
 from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import comments, probes, wrap
+from . import comments, names, probes, wrap
 from .comments import kind
 from .model import (
     Address,
@@ -159,6 +160,7 @@ class Reader:
         self.lib = Library()
         self.tu = self.parse()
         self.typedefs: dict[str, str] = {}  # struct USR -> typedef name
+        self.aliased: dict[str, str] = {}  # typedef name of a struct -> its USR
         self.lent: set[str] = set()  # USRs of structs that C hands out by pointer
         self.symbols: dict[str, str] = {}  # function -> linker symbol, which a redeclaration may change
         self.anonymous: dict[int, str] = {}  # hash of a record without a name -> the name given to it
@@ -166,6 +168,8 @@ class Reader:
         self.taken: set[str] = set()  # names that C declares, which a given name must avoid
         self.linked: set[str] = set()  # names and symbols of every function and variable
         self.macros: set[str] = set()
+        self.named: dict[tuple, str] = {}  # (is a typedef, C name) of a record -> its name in Blood
+        self.records: dict[str, str] = {}  # record USR -> the same, for its comments
         self.aliases: set[str] = set()  # every typedef name
         self.globals: dict[str, str] = {}  # wrapper symbol of a getter or setter -> variable
         self.scan()
@@ -225,7 +229,8 @@ class Reader:
                 self.aliases.add(c.spelling)
                 t = c.underlying_typedef_type.get_canonical()
                 if t.kind == T.RECORD and not t.is_const_qualified():
-                    self.typedefs.setdefault(t.get_declaration().get_usr(), c.spelling)
+                    self.aliased[c.spelling] = usr = t.get_declaration().get_usr()
+                    self.typedefs.setdefault(usr, c.spelling)
             elif c.kind == K.STRUCT_DECL and c.is_definition() and (first := next(iter(c.type.get_fields()), None)):
                 t = first.type.get_canonical()
                 if t.kind == T.RECORD:
@@ -290,7 +295,7 @@ class Reader:
             raise Skip("va_list")
         lib = self.lib
         typedef = self.typedefs.get(d.get_usr())
-        name = typedef or d.spelling
+        name = c_name = typedef or d.spelling
         anonymous = not re.fullmatch(r"\w+", name)
         if anonymous:
             if d.hash in self.anonymous:  # not the USR: two unions in the same struct may share it
@@ -298,18 +303,27 @@ class Reader:
             if not path:
                 raise Skip("anonymous struct")
             name = "_".join(path)
-            while name in self.taken or name in lib.structs or name in lib.opaque:
-                name += "_"
-        elif name in lib.structs or name in lib.opaque:
-            return name
+            name = self.type_name(name, name in self.taken)
+        else:
+            # Not by USR: a `struct S` first seen in a prototype has its own, and is bound as one type.
+            if (key := (bool(typedef), name)) not in self.named:
+                # `struct Foo` yields to a `typedef struct Bar Foo`, which C code writes without `struct`.
+                usr = d.get_usr()
+                self.named[key] = self.type_name(name, not typedef and self.aliased.get(name, usr) != usr)
+            name = self.records[d.get_usr()] = self.named[key]
+            if name in lib.structs or name in lib.opaque:
+                return name
         full = d.get_definition()
         if full is None:
             lib.opaque[name] = True
             return name
         union, inner = full.kind == K.UNION_DECL, []
+        if anonymous:  # before its fields, which may want the same name
+            self.anonymous[d.hash] = name
         try:
             fields, members, unnamed = self.layout(full.type, name, union, inner)
-            c_name = name if typedef else f"{'union' if union else 'struct'} {name}"
+            if not typedef:
+                c_name = f"{'union' if union else 'struct'} {c_name}"
             lib.structs[name] = Struct(
                 name,
                 None if anonymous else c_name,
@@ -326,17 +340,24 @@ class Reader:
                 del lib.structs[child]
             self.anonymous = {k: v for k, v in self.anonymous.items() if v not in inner}
             if anonymous:  # the record that holds it reports why
+                del self.anonymous[d.hash]
                 raise
             lib.opaque[name] = True
             kind = "union" if union else "struct"
             lib.skipped.append(
-                {"name": name, "kind": kind, "why": str(e), "effect": "opaque, usable only behind a pointer"}
+                {"name": c_name or name, "kind": kind, "why": str(e), "effect": "opaque, usable only behind a pointer"}
             )
             return name
         if anonymous:
-            self.anonymous[d.hash] = name
             made += [*inner, name]  # `made` exists, because a name needs a path
         return name
+
+    def type_name(self, wanted: str, yields: bool) -> str:
+        # `wanted` may be in no declaration that was seen: a tag of a parameter list, or `outer_field`.
+        used = names.reserved([wanted]) | {"Self", *self.named.values(), *self.anonymous.values()}
+        if yields:
+            used.add(wanted)
+        return names.unique([wanted], used, self.taken)[0]
 
     def members(self, t, union: bool, start: int = 0, end: int = 0):
         """The members of a record as (cursor, offset in bits, whether it stays an unnamed member).
@@ -386,10 +407,7 @@ class Reader:
         for f, offset, anonymous in members:
             field = f.spelling
             if anonymous:
-                n = 0
-                while (field := f"anon{n}") in used:
-                    n += 1
-                used.add(field)
+                [field] = names.unique([f"anon{len(unnamed)}"], used)
                 unnamed.add(field)
             value = None if f.is_bitfield() else self.value(f.type, True, (name, field), made)
             named.append((f, field, offset, value))
@@ -453,18 +471,18 @@ class Reader:
             others += [self.unaligned(f, value, offset) for f, field, offset, value in named if field in whole]
             plain, unit = [], align
         fields, members, cursor = [], [], 0
+        used = {x[1] for x in plain}
+        getters = [n for n, *_ in others]
+        setters = dict(zip(getters, names.unique([f"set_{n}" for n in getters], set(getters)), strict=True))
         for offset, field, value, width, natural in [*plain, (size, None, None, 0, align)]:
             inside = [m for m in others if 8 * cursor <= m[2] < 8 * offset]
             if inside or offset != round_up(cursor, natural):
-                storage = f"bits{cursor}_"
+                storage = names.unique([f"bits{cursor}_"], used)[0]
                 fields.append((storage, Storage((offset - cursor) // unit, unit)))
-                members += [Member(n, v, storage, at - 8 * cursor, w) for n, v, at, w in inside]
+                members += [Member(n, v, storage, at - 8 * cursor, w, setters[n]) for n, v, at, w in inside]
             if field is not None:
                 fields.append((field, value))
             cursor = offset + width
-        for names in ([n for n, _ in fields], [x for m in members for x in (m.name, f"set_{m.name}")]):
-            if len(names) != len(set(names)):
-                raise Skip("names clash with the generated ones")
         return fields, members
 
     def unaligned(self, f, value, offset: int):
@@ -586,6 +604,7 @@ class Reader:
 
     def params(self, function) -> list[Param]:
         arguments = list(function.get_arguments())
+        given = names.parameters([a.spelling for a in arguments])
         counts = [self.count(a) for a in arguments]
         name, result = function.spelling, function.result_type.get_canonical()
         ends, types = ["", *counts, ""], [a.type.get_canonical() for a in arguments]
@@ -602,7 +621,7 @@ class Reader:
             earlier = pointees[i - 2].kind if i > 1 else T.INVALID
             buffer = {after, "" if i > 1 and types[i - 2].kind == T.POINTER else before} & {"value", "bytes"}
             elements = "value" in (after, "" if earlier in (T.VOID, *INTS) else before)
-            key = f"{name}.{f'arg{i}_' if a.spelling in ('', '_', 'C') else a.spelling}"  # as blood.signature
+            key = f"{name}.{given[i]}"
             pointer = types[i].kind in (T.POINTER, *ARRAY_TYPES) and p.kind not in FUNCTION_TYPES
             hits = [(x, how) for x, how in self.overrides if pointer and fnmatch.fnmatchcase(key, x)]
             frees = FREES.search(name) and pointer and not p.is_const_qualified() and p.kind != T.RECORD
@@ -616,7 +635,7 @@ class Reader:
                 raise Failure("--pointer or --array cannot apply here", "fix the pattern", [key])
             self.matched.update(x for x, _ in hits)
             params.append(param)
-        return params
+        return [replace(p, name=n) for p, n in zip(params, given, strict=True)]
 
     def count(self, a) -> str:
         """Whether the parameter may be the length of an array: "value", "bytes", "pointer", "unnamed" or ""."""
@@ -793,7 +812,7 @@ class Reader:
             # Any function or variable of C, so that `set_x` never means something else than in C.
             if name in self.linked or name in self.macros:
                 raise ValueError("the name is taken")
-            setter = wrap.setter(self.package, c, value)
+            setter = wrap.setter(self.package, c, value, self.taken)
             self.globals[setter.symbol] = c.spelling
             self.lib.functions.append(setter)
         except ValueError as e:
@@ -850,7 +869,7 @@ class Reader:
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
                     f = Function(name, self.symbols[name], self.params(d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
-                        wrap.function(self.package, d, f)
+                        wrap.function(self.package, d, f, self.taken)
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
                     if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", f.symbol):
                         raise Skip("symbol that Blood cannot write")
@@ -882,8 +901,12 @@ class Reader:
             raise Failure("no parameter matches --pointer or --array", fix, unused)
         self.compile_wrappers()
         self.constants(macros, seen)
+        lib = self.lib
+        used = names.reserved(self.taken) | {*lib.structs, *lib.opaque}  # types come first
+        for c, blood in zip(lib.constants, names.unique([c.name for c in lib.constants], used), strict=True):
+            c.blood = blood
+        lib.macros, lib.probe = self.macros, names.probe_prefix(self.taken | self.linked)
         if docs:
-            lib = self.lib
-            names = {x.name for x in (*lib.functions, *lib.constants)} | lib.structs.keys() | lib.opaque.keys()
-            lib.docs = comments.collect(self.tu, self.typedefs, self.fields, names)
+            bound = {x.name for x in (*lib.functions, *lib.constants)} | lib.structs.keys() | lib.opaque.keys()
+            lib.docs = comments.collect(self.tu, self.typedefs, self.fields, bound, self.records)
         return self.lib

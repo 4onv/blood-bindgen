@@ -7,7 +7,7 @@ import os
 import re
 import subprocess
 
-from . import probes
+from . import names, probes
 from .model import CString, Failure, Function, Param, Pointer, Record
 
 SOURCE = "native/wrappers.c"
@@ -22,10 +22,15 @@ def symbol(package: str, name: str) -> str:
     return f"{package}_wrap_{name}"
 
 
-def function(package: str, c, f: Function):
+def arguments(count: int, taken: set[str]) -> list[str]:
+    """A macro of the header may be called `bindgen_0`, and a variable that a parameter must not hide."""
+    return names.unique([f"bindgen_{i}" for i in range(count)], set(taken))
+
+
+def function(package: str, c, f: Function, taken: set[str]):
     """Make `f` call the C function through a wrapper."""
     f.symbol = symbol(package, f.name)
-    args = [f"bindgen_{i}" for i in range(len(f.params))]
+    args = arguments(len(f.params), taken)
     declared = ", ".join(f"{typeof(a.type)} {n}" for a, n in zip(c.get_arguments(), args, strict=True))
     result = "void" if f.result is None else typeof(c.result_type)
     f.prototype = f"{result} {f.symbol}({declared or 'void'})"
@@ -38,15 +43,16 @@ def getter(package: str, c, result) -> Function:
     return Function(c.spelling, s, [], result, f"{typeof(c.type)} {s}(void)", f"return {c.spelling};")
 
 
-def setter(package: str, c, value) -> Function:
+def setter(package: str, c, value, taken: set[str]) -> Function:
     if isinstance(value, CString):
         # Blood frees its copy of a string after the call, and C would keep the address.
         raise ValueError("the pointer would outlive the call")
     how = "move" if isinstance(value, Record) else "nullable" if isinstance(value, Pointer) else "value"
     name = f"set_{c.spelling}"
     s = symbol(package, name)
-    prototype = f"void {s}({typeof(c.type)} bindgen_0)"
-    return Function(name, s, [Param("value", how, value)], None, prototype, f"{c.spelling} = bindgen_0;")
+    [arg] = arguments(1, taken)
+    prototype = f"void {s}({typeof(c.type)} {arg})"
+    return Function(name, s, [Param("value", how, value)], None, prototype, f"{c.spelling} = {arg};")
 
 
 def defined(header: str, cflags: list[str]) -> list[str]:
