@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from test_cli import blood_test, cli, needs_blood
+from test_cli import blood_test, cli, edit, needs_blood
 
 HEADER = """
 typedef struct { long a, b; } pair;
@@ -352,3 +352,13 @@ def test_verify_rejects_a_wrong_accessor(tmp_path, old, new):
     bindings.write_text(text.replace(old, new))
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert (code, out["error"]) == (1, "struct layouts differ from C"), out
+
+
+def test_verify_tells_apart_what_blood_refuses(tmp_path):
+    (tmp_path / "s.h").write_text("struct s { int a; };\nint f(struct s *x);\n")
+    code, out, _ = cli("generate", "s.h", "--name", "case", "-o", "out", cwd=tmp_path)
+    assert code == 0, out
+    # Among the types, which the layout tests are built from.
+    edit(tmp_path / "out/src/bindings.blood", "pub extern", "pub fn s.copy(s: s) -> i32 { s.a }\npub extern")
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert (code, out["error"]) == (1, "Blood rejects the bindings"), out

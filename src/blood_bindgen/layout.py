@@ -156,14 +156,15 @@ def struct_fields(structs, t, named):
         plain, unit = [], align
     fields, members, cursor = [], [], 0
     used = {x[1] for x in plain}
-    getters = [n for n, *_ in others]
-    setters = dict(zip(getters, names.unique([f"set_{n}" for n in getters], set(getters)), strict=True))
+    wanted = [n for n, *_ in others]
+    getters = dict(zip(wanted, names.unique(wanted, {"copy", "clone"}, set(wanted)), strict=True))  # Blood's methods
+    setters = dict(zip(wanted, names.unique([f"set_{n}" for n in wanted], set(getters.values())), strict=True))
     for offset, field, value, width, natural in [*plain, (size, None, None, 0, align)]:
         inside = [m for m in others if 8 * cursor <= m[2] < 8 * offset]
         if inside or offset != round_up(cursor, natural):
             storage = names.unique([f"bits{cursor}_"], used)[0]
             fields.append((storage, Storage((offset - cursor) // unit, unit)))
-            members += [Member(n, v, storage, at - 8 * cursor, w, setters[n]) for n, v, at, w in inside]
+            members += [Member(n, v, storage, at - 8 * cursor, w, setters[n], getters[n]) for n, v, at, w in inside]
         if field is not None:
             fields.append((field, value))
         cursor = offset + width

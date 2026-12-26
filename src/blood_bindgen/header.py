@@ -126,7 +126,7 @@ class Reader:
         self.aliases: set[str] = set()  # every typedef name
         self.scan()
 
-    def parse(self):
+    def parse(self, intrinsics: tuple = ("-D__IMMINTRIN_H", "-D__ARM_NEON_H")):
         try:
             resources = subprocess.run(
                 ["clang", "-print-resource-dir"], capture_output=True, text=True, check=True, timeout=probes.TIMEOUT
@@ -143,11 +143,13 @@ class Reader:
         tu = cindex.Index.create().parse(
             main,
             unsaved_files=[(main, f'#include "{self.header}"\n')],
-            # The pip libclang may be older than clang and fail on its intrinsics, which no library API needs.
-            args=["-x", "c", *flags, "-D__IMMINTRIN_H", "-isystem", resources + "/include", *self.cflags],
+            # The pip libclang may be older than clang and fail on its intrinsics, which few headers need.
+            args=["-x", "c", *flags, *intrinsics, "-isystem", resources + "/include", *self.cflags],
             options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
         )
         bad = [str(d) for d in tu.diagnostics if d.severity >= 3]
+        if bad and intrinsics:
+            return self.parse(())
         if bad:
             text = "\n".join(bad)
             if re.search(r"type name '(namespace|class|template|using)'|'(string|iostream|vector|cstdint)' file", text):
@@ -224,8 +226,9 @@ class Reader:
             d = t.get_declaration()
             if d.kind != K.TYPEDEF_DECL:
                 break
-            if d.spelling in NAMED and t.get_canonical().get_size() == 8:  # a header may declare its own
-                return Scalar(NAMED[d.spelling], t.get_canonical().get_size())
+            kinds = ("u64", "ulong") if d.spelling == "size_t" else ("i64", "long")
+            if d.spelling in NAMED and INTS.get(t.get_canonical().kind) in kinds:  # a header may declare its own
+                return Scalar(NAMED[d.spelling], 8)
             t = d.underlying_typedef_type
         c = t.get_canonical()
         if c.kind == T.ENUM:
@@ -241,7 +244,7 @@ class Reader:
         lib = self.lib
         typedef = self.typedefs.get(d.get_usr())
         name = c_name = typedef or d.spelling
-        anonymous = not re.fullmatch(r"\w+", name)
+        anonymous = not re.fullmatch(r"\w+", name, re.ASCII)  # or a name that Blood cannot write
         if anonymous:
             if d.hash in self.anonymous:  # not the USR: two unions in the same struct may share it
                 return self.anonymous[d.hash]
@@ -266,6 +269,8 @@ class Reader:
         if anonymous:  # before its fields, which may want the same name
             self.anonymous[d.hash] = name
         try:
+            if full.type.get_size() > 1 << 18:  # verify overflows the stack of Blood
+                raise Skip("over 256 KiB")
             fields, members, unnamed = self.layout(full.type, name, union, inner)
             if not typedef:
                 c_name = f"{'union' if union else 'struct'} {c_name}"
@@ -315,6 +320,8 @@ class Reader:
                 field = next(x for n in count() if (x := f"anon{n}") not in used)
                 used.add(field)
                 unnamed.add(field)
+            if not re.fullmatch(r"\w*", field, re.ASCII):
+                raise Skip("name that is not ASCII")
             if f.is_bitfield():  # one without a name is only padding
                 value = fixed(self.scalar(f.type)) if field else None
             else:
@@ -469,6 +476,8 @@ class Reader:
         try:
             if t.kind in ARRAY_TYPES:
                 raise Skip("array variable")
+            if not re.fullmatch(r"\w+", c.spelling, re.ASCII):
+                raise Skip("symbol that Blood cannot write")
             value = self.result(c.type)
             # Every C file has its own copy of a static one, and an address in it may be of that copy.
             fixed_value = t.is_const_qualified() and (isinstance(value, CString) or not pointers.holds_pointer(t))
@@ -518,7 +527,8 @@ class Reader:
         seen, macros, variables = set(), {}, []
         for c in self.tu.cursor.get_children():
             name = c.spelling
-            if not name or not self.allowed(c) or name in seen:
+            tag = c.kind in (K.STRUCT_DECL, K.UNION_DECL)  # tags are a namespace of their own in C
+            if not name or "(" in name or not self.allowed(c) or (name in seen and not tag):
                 continue
             if c.kind == K.FUNCTION_DECL:
                 seen.add(name)
@@ -535,6 +545,8 @@ class Reader:
                     # The library does not export a hidden one.
                     if not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
                         raise Skip("hidden symbol")
+                    if c.availability == cindex.AvailabilityKind.NOT_AVAILABLE:
+                        raise Skip("unavailable")
                     if not static and self.symbols[name] in names.RUNTIME:
                         raise Skip("Blood has its own function with this symbol")
                     if not static and not c_convention(c.type.get_canonical()):
@@ -546,7 +558,7 @@ class Reader:
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         wrap.function(self.package, d, f, self.taken)
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
-                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*", f.symbol):
+                    if not re.fullmatch(r"\w+ [A-Za-z_][\w.]*", f"{name} {f.symbol}", re.ASCII):
                         raise Skip("symbol that Blood cannot write")
                     self.lib.functions.append(f)
                 except Skip as e:

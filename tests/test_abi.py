@@ -15,6 +15,12 @@ def test_parts_of_a_struct_must_hold_its_data():
     assert not abi.same(("void", ["i32"]), ("void", ["i64"]))  # not a struct
 
 
+@pytest.mark.parametrize("registers, right", [(5, False), (6, True)])
+def test_a_small_struct_may_be_spelled_in_two_ways_only_on_the_stack(registers, right):
+    before = ["i32"] * registers
+    assert abi.same(("void", [*before, "ptr byval align 8"]), ("void", [*before, "i64"])) == right
+
+
 def test_how_arm64_clang_spells_what_blood_does():
     """clang's IR of an HFA, a `bool`, a large struct and an `__asm__` name, against Blood's."""
     clang = (

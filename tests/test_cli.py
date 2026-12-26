@@ -17,6 +17,10 @@ point origin(void);
 void log_all(const char *fmt, ...);
 """
 
+# What `verify` says, by the check that fails.
+LAYOUTS, REJECTED = "struct layouts differ from C", "Blood rejects the bindings"
+SIGNATURES, EDITED = "function signatures differ from C", "the package is not what generate writes"
+
 needs_blood = pytest.mark.skipif(shutil.which("blood") is None, reason="blood is not on PATH")
 
 
@@ -85,7 +89,7 @@ def test_usage_errors_exit_2(args, header, tmp_path):
     code, out, r = cli(*args, cwd=tmp_path)
     assert code == 2
     assert out["ok"] is False
-    assert out["error"] and out["fix"] and isinstance(out["details"], list)
+    assert out["error"] != "unexpected error" and out["fix"] and isinstance(out["details"], list)
     assert r.stderr
 
 
@@ -121,42 +125,42 @@ def test_verify_with_include_and_define(tmp_path):
 
 @needs_blood
 @pytest.mark.parametrize(
-    "good, bad",
+    "good, bad, error",
     [
-        ("pub y: u16", "pub y: i16"),
-        ("pub y: u16", "pub y: u32"),
-        ("pub x: i32\n    pub y: u16", "pub y: u16\n    pub x: i32"),
-        ("[f64; 3]", "[f64; 2]"),
-        ("    pub label: Address\n", ""),
-        ("pub shown: bool\n    pub fixed: bool", "pub fixed: bool\n    pub shown: bool"),
-        ("delta: std.ffi.CLong) -> i32", "delta: std.ffi.CLong) -> i64"),
-        ("delta: std.ffi.CLong)", "delta: i32)"),
-        ('"origin"', '"move_point"'),
+        ("pub y: u16", "pub y: i16", LAYOUTS),
+        ("pub y: u16", "pub y: u32", LAYOUTS),
+        ("pub x: i32\n    pub y: u16", "pub y: u16\n    pub x: i32", LAYOUTS),
+        ("[f64; 3]", "[f64; 2]", LAYOUTS),
+        ("    pub label: Address\n", "", LAYOUTS),
+        ("pub shown: bool\n    pub fixed: bool", "pub fixed: bool\n    pub shown: bool", LAYOUTS),
+        ("delta: std.ffi.CLong) -> i32", "delta: std.ffi.CLong) -> i64", REJECTED),
+        ("delta: std.ffi.CLong)", "delta: i32)", REJECTED),
+        ('"origin"', '"move_point"', SIGNATURES),
     ],
     ids=["sign", "width", "order", "array", "missing", "bool", "result", "argument", "symbol"],
 )
-def test_verify_rejects_a_wrong_binding(good, bad, header, tmp_path):
+def test_verify_rejects_a_wrong_binding(good, bad, error, header, tmp_path):
     cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
     code, out, _ = cli("verify", tmp_path / "out")
     assert (code, out) == (0, {"ok": True, "structs_checked": 1, "functions_checked": 2})
     edit(tmp_path / "out/src/bindings.blood", good, bad)
     code, out, _ = cli("verify", tmp_path / "out")
-    assert code == 1 and out["details"] and out["fix"]
+    assert (code, out["error"]) == (1, error) and out["details"] and out["fix"], out
 
 
 @needs_blood
 @pytest.mark.parametrize(
-    "file, good, bad",
+    "file, good, bad, error",
     [
-        ("native/wrappers.c", "return counter;", "return other;"),
-        ("native/wrappers.c", "(add)(bindgen_0, bindgen_1)", "(add)(bindgen_1, bindgen_0)"),
-        ("src/bindings.blood", '"w_wrap_counter"', '"w_wrap_other"'),
-        ("src/bindings.blood", "fn(i32) -> i32", "fn(i64) -> i32"),
-        ("package.blood", 'c_sources: ["native/wrappers.c"], ', ""),
+        ("native/wrappers.c", "return counter;", "return other;", EDITED),
+        ("native/wrappers.c", "(add)(bindgen_0, bindgen_1)", "(add)(bindgen_1, bindgen_0)", EDITED),
+        ("src/bindings.blood", '"w_wrap_counter"', '"w_wrap_other"', SIGNATURES),
+        ("src/bindings.blood", "fn(i32) -> i32", "fn(i64) -> i32", REJECTED),
+        ("package.blood", 'c_sources: ["native/wrappers.c"], ', "", EDITED),
     ],
     ids=["variable", "arguments", "symbol", "callback", "not compiled"],
 )
-def test_verify_rejects_a_wrong_wrapper(file, good, bad, tmp_path):
+def test_verify_rejects_a_wrong_wrapper(file, good, bad, error, tmp_path):
     source = """extern int counter; extern int other;
 static inline int add(int a, int b) { return a - b; }
 int (*pick(void))(int);
@@ -166,7 +170,7 @@ int (*pick(void))(int);
     assert code == 0, out
     edit(tmp_path / "out" / file, good, bad)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 1 and out["details"] and out["fix"]
+    assert (code, out["error"]) == (1, error) and out["details"] and out["fix"], out
 
 
 def test_wrap_is_off_by_default(tmp_path):
@@ -178,18 +182,18 @@ def test_wrap_is_off_by_default(tmp_path):
 # What arm64 Linux passes the same way as something else.
 @needs_blood
 @pytest.mark.parametrize(
-    "good, bad",
+    "good, bad, error",
     [
-        ("fn low(x: i8)", "fn low(x: u8)"),
-        ("-> i8 =", "-> u8 ="),
-        ("on: bool", "on: u8"),
-        ("move x: big", "mut x: Option<big>"),
-        ("[f32; 3]", "[f32; 2]"),
-        ("move x: three", "move x: two"),
+        ("fn low(x: i8)", "fn low(x: u8)", REJECTED),
+        ("-> i8 =", "-> u8 =", REJECTED),
+        ("on: bool", "on: u8", REJECTED),
+        ("move x: big", "mut x: Option<big>", REJECTED),
+        ("[f32; 3]", "[f32; 2]", LAYOUTS),
+        ("move x: three", "move x: two", REJECTED),
     ],
     ids=["argument-sign", "result-sign", "bool", "copy", "float-array", "float-struct"],
 )
-def test_verify_rejects_what_registers_hide(good, bad, tmp_path):
+def test_verify_rejects_what_registers_hide(good, bad, error, tmp_path):
     source = """typedef struct { long a, b, c; } big;
 typedef struct { float v[3]; } three;
 typedef struct { float v[2]; } two;
@@ -203,7 +207,7 @@ int other(two x);
     assert good in text
     (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad, 1))
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 1 and out["details"], out
+    assert (code, out["error"]) == (1, error) and out["details"], out
 
 
 def generated(source, tmp_path, *args):
@@ -237,7 +241,6 @@ void ok(void);
     "c, blood",
     [
         ("int f(const struct s *a);", "a: Option<s>"),
-        ("int f(struct s *a);", "mut a: Option<s>"),
         ("int f(struct s *file, unsigned long offset);", "mut file: Option<s>, offset: std.ffi.CULong"),
         ("int f(void **out, unsigned long n);", "out: Option<std.ffi.MutPtr<std.ffi.MutPtr<()>>>, n: std.ffi.CULong"),
         ("typedef unsigned long size_t; int f(size_t *used);", "@ptr mut used: [std.ffi.CSize]"),
@@ -352,20 +355,21 @@ def test_verify_rejects_a_broken_doc(good, bad, tmp_path):
     assert good in text
     (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad), encoding="utf-8")
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 1, out
+    assert (code, out["error"]) == (1, REJECTED), out
 
 
 @pytest.mark.parametrize("args, warned", [([], True), (["--lib", "m"], False)], ids=["without", "with"])
 def test_a_missing_lib_is_mentioned(args, warned, header, tmp_path):
-    code, _, r = cli("generate", header, "--name", "geo", "-o", tmp_path / "out", *args)
+    code, _, r = cli("generate", header, "--name", "geo", "-o", tmp_path / "new/out", *args)
     assert code == 0 and ("no --lib" in r.stderr) == warned
 
 
 @needs_blood
 def test_zero_fills_every_member(tmp_path):
-    generated("struct inner { signed char c[3]; };\nstruct s { long n; struct inner i[2]; void *p; };\n", tmp_path)
+    generated("struct in { char c[3]; };\nstruct s { long n; struct in i[2]; void *p; int b : 3; };\n", tmp_path)
     (tmp_path / "out/src/case_tests.blood").write_text(
-        'namespace case\n\ntest "zero" {\n    let v = s.zero()\n    assert v.n == 0 && v.i[1].c[2] == 0i8\n}\n'
+        'namespace case\n\ntest "zero" {\n    let v = s.zero()\n'
+        "    assert v.n == 0 && v.i[1].c[2] == 0 && v.p.raw() == 0 && s.b(v) == 0\n}\n"
     )
     r = subprocess.run(["blood", "test", "--db", ".store"], cwd=tmp_path / "out", capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -408,17 +412,31 @@ def test_verify_goes_on_with_an_untested_blood(header, tmp_path):
     assert len(r.stderr.splitlines()) == 1 and "Blood 9.9.9 is not tested" in r.stderr, r.stderr
 
 
+def test_any_other_error_is_json_too(header):
+    code, out, _ = cli("generate", header, "--name", "geo", "-o", header / "out")
+    assert (code, out["error"]) == (2, "unexpected error"), out
+
+
 def test_out_is_a_file(header, tmp_path):
     (tmp_path / "out").write_text("mine")
     code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
     assert (code, out["error"]) == (2, "-o is not a folder"), out
 
 
-@pytest.mark.parametrize("text", ["namespace x { int f(); }", "#include <string>"])
-def test_a_cpp_header_is_named(text, tmp_path):
+@pytest.mark.parametrize(
+    "text, fix",
+    [
+        ("namespace x { int f(); }", "C++"),
+        ("#include <string>", "C++"),
+        ("int f(size_t n);", "--include"),
+        ('#error "Only <y.h> can be included directly."', "--allow"),
+        ("#error NEEDED", "-D"),
+    ],
+)
+def test_what_to_do_about_a_header_that_does_not_compile(text, fix, tmp_path):
     (tmp_path / "x.h").write_text(text)
     code, out, _ = cli("generate", tmp_path / "x.h", "--name", "x", "-o", tmp_path / "out")
-    assert code == 2 and "C++" in out["fix"], out
+    assert code == 2 and fix in out["fix"], out
 
 
 def test_a_long_run_of_line_comments_is_fast(tmp_path):

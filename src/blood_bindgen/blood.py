@@ -226,7 +226,7 @@ def accessor(struct: str, m: Member, word: int, docs: str = "") -> str:
         if kind not in ("i64", "u64"):
             value += f".to_{kind}()"
     return (
-        docs + f"pub fn {struct}.{ident(m.name)}(s: {struct}{index}) -> {text}{bounds} {{ {value} }}\n"
+        docs + f"pub fn {struct}.{ident(m.getter)}(s: {struct}{index}) -> {text}{bounds} {{ {value} }}\n"
         f"pub fn {struct}.{m.setter}(mut s: {struct}{index}, v: {text}){bounds} {{\n"
         f"    bindgen_set{word}(mut s.{m.storage}, {at}, {m.width}, {bits})\n}}\n"
     )
@@ -314,7 +314,7 @@ def place(path, root: str) -> str:
     out, call = root, None
     for p in path:
         if isinstance(p, Member):
-            out, call = f"{out}.{ident(p.name)}", ""
+            out, call = f"{out}.{ident(p.getter)}", ""
         elif call is not None:
             call = str(p)
         else:

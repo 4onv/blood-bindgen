@@ -9,6 +9,7 @@ import tempfile
 from .model import Array, Constant, Failure, Member, Record, Storage, has_storage, holds
 
 TIMEOUT = 600  # seconds for one run of clang or Blood
+QUIET = '#pragma clang diagnostic ignored "-Weverything"\n'  # a header may make errors of warnings
 SIGNED = ("i8", "i16", "i32", "i64", "long", "ssize_t", "off_t")
 
 # The order of `BINDGEN_NUMBER`: kind 1 is i8.
@@ -282,7 +283,7 @@ def c_value(t, value, prefix: str) -> str:
 def makers(header: str, lib) -> str:
     """probe.c: makes each struct with a distinct value in each member, and checks one that Blood wrote."""
     structs, our = lib.structs, lib.probe  # no name of the header is `our` and `_s`, `_p`, ...
-    out = [f'#include "{header}"']
+    out = [f'#include "{header}"\n{QUIET}']
     # A macro defined after a struct may have the name of one of its members: `s.b` must stay `s.b`.
     used = {
         x for s in structs.values() for x in [*dict(s.fields), *(m.name for m in s.members), *str(s.c_name).split()]
@@ -351,7 +352,7 @@ def compile_c(source: str, *args: str, env: dict | None = None) -> str:
 
 
 def preprocess(source: str, cflags: list[str], env: dict | None = None) -> str:
-    return compile_c(source, "-E", "-P", *cflags, env=env)
+    return QUIET + compile_c(source, "-E", "-P", *cflags, env=env)
 
 
 def declarations_ir(header: str, cflags: list[str], names: list[str], prototypes: str = "") -> str:

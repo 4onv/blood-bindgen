@@ -17,3 +17,11 @@ struct device {
 union direct { int all; int low : 3; };
 int f(union reg *r, struct device *d, union direct *x);
 int by_value(union reg r);
+
+// A member and a bit-field, or an unaligned member, with the same name, side by side.
+struct part { int id; unsigned flags : 8; };
+union data { struct part part; };
+struct motion { int type; int flags; union data data; };
+struct __attribute__((packed)) shifted { char id; int size; };
+union shift { struct shifted shifted; };
+struct block { int type; int size; union shift shift; };

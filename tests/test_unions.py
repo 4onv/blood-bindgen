@@ -125,4 +125,5 @@ def test_union_calls(tmp_path):
 def test_verify_rejects_a_wrong_union(tmp_path, right, wrong):
     edit(generate(tmp_path) / "src/bindings.blood", right, wrong)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 1, out
+    assert (code, out["error"]) == (1, "struct layouts differ from C"), out
+    assert ".layout of " in out["details"][0], out

@@ -72,6 +72,8 @@ typedef struct { long a, b; } l2;
 typedef struct { unsigned long a, b; } u2;
 typedef struct { unsigned char flag; } flags;
 typedef struct { long x; } wide;
+typedef struct { unsigned char on; } lone;
+extern unsigned char level;
 union number { int i; float f; };
 void count(int n);
 void seventh(int a, int b, int c, int d, int e, int f, l2 g);
@@ -110,17 +112,34 @@ SECOND_WAY = "the declarations differ from the header"
     "mutate, error",
     [
         (retype("count", Scalar("u32", 4)), SECOND_WAY),
+        (retype("count", Scalar("f64", 8)), "function signatures differ from C"),
         (retype("seventh", Record("u2")), SECOND_WAY),
         (retype("byte", Scalar("bool", 1)), SECOND_WAY),
         (retype("write", Scalar("i32", 4), "slice"), SECOND_WAY),
         (retype("three", Pointer(True, Scalar("u32", 4))), SECOND_WAY),
         (retype("three", Pointer(False, Scalar("i32", 4))), SECOND_WAY),
         (retype("inlined", Scalar("u32", 4)), SECOND_WAY),
+        (retype("set_level", Scalar("bool", 1)), SECOND_WAY),
         (refield("flags", Scalar("bool", 1)), SECOND_WAY),
+        (refield("lone", Scalar("bool", 1)), SECOND_WAY),
         (refield("wide", Address()), SECOND_WAY),
         (refield("number", Scalar("u32", 4)), "struct layouts differ from C"),
     ],
-    ids=["sign", "struct", "bool", "lent", "array", "const", "wrapper", "flag", "address", "union"],
+    ids=[
+        "sign",
+        "register",
+        "struct",
+        "bool",
+        "lent",
+        "array",
+        "const",
+        "wrapper",
+        "variable",
+        "flag",
+        "unused",
+        "address",
+        "union",
+    ],
 )
 def test_verify_rejects_a_mistake_of_the_generator(mutate, error, tmp_path, monkeypatch):
     (tmp_path / "m.h").write_text(DECLARATIONS)

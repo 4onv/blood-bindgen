@@ -32,7 +32,7 @@ CASES = {
     "latin_1": (b"/* Tama\xf1o */\n#define N 64\n", {"N": "Tama\u00f1o"}),
     "not_latin_1": (b"/* \xc4\xe3\xba\xc3 */\n#define N 64\n", {}),
     "crlf_line_comment": ("// hello \\\r\nworld\r\nvoid f(void);\r\n", {"f": "hello  world"}),
-    "form_feed": ("/* a\x0cb */\nvoid f(void);\n", {"f": "a b"}),
+    "form_feed": ("/* a\x0cb\u2028c */\nvoid f(void);\n", {"f": "a b c"}),
     "empty_block": ("/**/\nvoid f(void);\n/***/\nvoid g(void);\n", {}),
     "two_fields": (
         "struct s {\n int x, /* of x */\n  y; /* of y */\n};\n",
@@ -51,6 +51,9 @@ CASES = {
     ),
     "macro_enumerator": ("#define O(n) n\nenum e {\n /* of X */\n O(X),\n};\n", {"X": "of X"}),
     "continued_define": ("#define FOO 1 \\\n    /* of FOO */\n#define BAR 2\n", {}),
+    "after_a_directive": ("#define A 1\n/* of f */\nvoid f(void);\n", {"f": "of f"}),
+    "stars": ("/*\n * One.\n *   Two.\n */\nvoid f(void);\n", {"f": "One.\n  Two."}),
+    "trailing_on_its_own_line": ("struct s {\n int a;\n /**< of a */\n int b;\n};\n", {}),
     "tab_column": (
         "struct s {\nint a;\t// of a\n        // more of a\n int b;\n};\n",
         {("s", "a"): "of a\nmore of a"},
@@ -60,6 +63,7 @@ CASES = {
     "banner_below": ("void f(void);\n/* ===== Math =====\n */\n\nvoid g(void);\n", {}),
     "one_line_below": ("void f(void);\n/* No g yet. */\n\n", {}),
     "indented_below": ("void f(void);\n   /* Reads it. */\n\n", {"f": "Reads it."}),
+    "below_at_the_end": ("void f(void);\n   /* Reads it. */", {"f": "Reads it."}),
     "const_alias": ("struct s { int x; };\n/* Read-only */\ntypedef const struct s cs;\n", {}),
     "licence": ("/* Copyright (c) 2020 Someone */\nint f(void);\n", {}),
     "list_of_flags": ("/* Flags: ONE, TWO */\n#define ONE 1\n#define TWO 2\n", {}),

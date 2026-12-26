@@ -87,7 +87,7 @@ def test_constants_have_what_c_code_gets(tmp_path, monkeypatch):
     (tmp_path / "shadow.h").write_text(
         "enum { TWO = 1, HALF = 2, SELF = 3, GROUPED = 4, GONE = 5 };\n"
         "#define TWO 2\n#define HALF 0.5\n#define SELF SELF\n#define GROUPED (GROUPED)\n"
-        "#define GONE 6\n#undef GONE\n#define DAY __DATE__\n"
+        "#define GONE 6\n#undef GONE\n#define DAY __DATE__\nenum : _Bool { NO, YES };\n"
     )
     monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
     code, out, _ = cli("generate", "shadow.h", "--name", "shadow", "-o", "out", cwd=tmp_path)
@@ -97,8 +97,10 @@ def test_constants_have_what_c_code_gets(tmp_path, monkeypatch):
         "pub const GONE: u32 = 5",
         "pub const GROUPED: u32 = 4",
         "pub const HALF: f64 = std.f64.from_bits(0x3fe0000000000000u64)",
+        "pub const NO: bool = false",
         "pub const SELF: u32 = 3",
         "pub const TWO: i32 = 2",
+        "pub const YES: bool = true",
     ]
     assert "DAY" in (tmp_path / "out/report.json").read_text()
     code, out, _ = cli("verify", "out", cwd=tmp_path)

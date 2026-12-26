@@ -4,6 +4,7 @@ import argparse
 import importlib
 import json
 import pathlib
+import subprocess
 import sys
 from collections import Counter
 from importlib.metadata import version
@@ -113,6 +114,8 @@ def main(argv=None):
         code, result = e.code, {"ok": False, "error": e.error, "details": e.details, "fix": e.fix}
     except KeyboardInterrupt:
         code, result = 130, {"ok": False, "error": "interrupted", "details": [], "fix": "run the command again"}
+    except subprocess.TimeoutExpired as e:
+        code, result = 2, {"ok": False, "error": "timed out", "details": [str(e)], "fix": "bind less with --allow"}
     except Exception as e:  # the caller always gets JSON
         code, result = (
             2,

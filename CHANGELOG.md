@@ -4,7 +4,7 @@
 
 ### May break your code
 
-- Many signatures changed. A `const` pointer that was `@ptr mut x: [T]` is now `@ptr x: Option<[T]>`.
+- Many signatures changed. A `const T x[]` that was `@ptr mut x: [T]` is now `@ptr x: Option<[T]>`.
 - A pointer that C may keep is now C's own pointer. For example, zlib's `deflate` takes
   `Option<std.ffi.MutPtr<z_stream>>`, not `mut Option<z_stream>`: make the stream in C memory. `--pointer` and
   `--array` override the choice.
@@ -22,7 +22,7 @@
 
 ### Changed
 
-- `generate` fails if only macros were skipped and nothing was bound, and says so when there is no `--lib`.
+- `generate` fails if only macros were skipped and nothing was bound, and warns when there is no `--lib`.
 - A callback that takes or returns a callback keeps its type instead of a `void` pointer. A function whose callback
   returns one that Blood cannot describe is left out.
 

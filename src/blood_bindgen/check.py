@@ -74,9 +74,8 @@ def is_union(t) -> bool:
     return t.get_canonical().get_declaration().kind == K.UNION_DECL
 
 
-def stored(s: source.Struct) -> bool:
-    """A struct with the storage that `generate` makes for bit-fields and unaligned members."""
-    return any(re.fullmatch(r"bits\d+_", f) for f, _ in s.fields)
+def storage(field: str, t: Type) -> bool:  # one that `generate` made for bit-fields and unaligned members
+    return bool(re.fullmatch(r"bits\d+_+\[u\d+; \d+\]", field + text(t)))
 
 
 def read_only_loan(c, why: str = "Blood lends it read-only") -> Unknown:
@@ -264,6 +263,8 @@ class Checker:
                 if c.get_size() < 0:
                     raise Unknown(f"{c.spelling} is declared without its values")
                 children = c.get_declaration().get_children()
+                if b.name == INTS.get(c.get_declaration().enum_type.get_canonical().kind) == "bool":
+                    return
                 values = [e.enum_value for e in children if comments.kind(e) == K.ENUM_CONSTANT_DECL]
                 low = -(1 << 8 * size - 1) if signed else 0
                 fits = all(low <= v < low + (1 << 8 * size) for v in values)
@@ -412,7 +413,10 @@ class Checker:
     def unit(self, t: Type) -> bool:
         """A union or a struct with storage, which is compared as a whole."""
         s = self.structs.get(t.name)
-        return bool(s) and (s.repr == UNION or (s.repr == "C" and stored(s)))
+        return bool(s) and (s.repr == UNION or (s.repr == "C" and any(storage(*x) for x in s.fields)))
+
+    def nameless(self, field: str, t: Type) -> bool:  # a name that `generate` made up
+        return bool(re.fullmatch(r"anon\d+", field)) and self.structs.get(t.name, ADDRESS) != ADDRESS
 
     def layout_of(self, t: Type, seen: tuple = ()) -> tuple[int, int, list]:
         """(size, alignment, [(offset, Blood type, path of names)]) of a repr(C) member."""
@@ -437,8 +441,8 @@ class Checker:
         parts = [self.layout_of(member, (*seen, t.name)) for _, member in s.fields]
         where, size, align = layout.offsets([(size, align) for size, align, _ in parts], s.repr == UNION)
         leaves = [
-            (offset + o, x, (field, *p))
-            for offset, (field, _), (*_, inner) in zip(where, s.fields, parts, strict=True)
+            (offset + o, x, p if self.nameless(*member) else (member[0], *p))
+            for offset, member, (*_, inner) in zip(where, s.fields, parts, strict=True)
             for o, x, p in inner
         ]
         return size, align, [(0, t, ())] if self.unit(t) else leaves
@@ -453,12 +457,15 @@ class Checker:
         elif t.kind == T.INCOMPLETEARRAY:
             raise Unknown("flexible array member")
         elif t.kind == T.RECORD and (top or not (is_union(t) or self.packs(t))):
+            own = {f.hash for f, *_ in layout.members(t, False)}  # `generate` joined the rest to `t`
             for f in t.get_fields():
                 if f.is_bitfield():
+                    if not f.spelling:  # only padding
+                        continue
                     raise Unknown("bit-field member")
                 name = () if anonymous(f.type) else (f.spelling,)
                 at = base + f.get_field_offsetof() // 8
-                yield from self.members(f.type, at, array, (*path, *name), False)
+                yield from self.members(f.type, at, array, (*path, *name), f.hash not in own)
         else:
             yield base, t, array, path
 
@@ -471,7 +478,7 @@ class Checker:
 
     def packs(self, c) -> bool:
         """Whether `generate` gives this C struct storage, so that it is compared as a whole."""
-        bits = any(f.is_bitfield() for f in c.get_fields())
+        bits = any(f.is_bitfield() and f.spelling for f in c.get_fields())
         return bits or bool((s := self.generated(c)) and any(isinstance(t, Storage) for _, t in s.fields))
 
     def blood_names(self, t: Type, seen: tuple = ()) -> set[str]:
@@ -481,7 +488,8 @@ class Checker:
         if not s or s == ADDRESS or t.name in seen:
             return set()
         inner = (self.blood_names(x, (*seen, t.name)) for _, x in s.fields)
-        return {f for f, _ in s.fields if not re.fullmatch(r"anon\d+|bits\d+_", f)}.union(*inner)
+        read = re.findall(rf"\0fn\0(?:r#)?{s.name}\.(?:r#)?(\w+)\0\(\0s\0", self.tokens)  # by accessors
+        return {*read, *(x[0] for x in s.fields if not (storage(*x) or self.nameless(*x)))}.union(*inner)
 
     def compare_leaves(self, ours: list, theirs: list) -> list[str]:
         differences = []
@@ -492,7 +500,7 @@ class Checker:
             ],
             [(path, c_names(t) if is_union(t) else ()) for _, t, _, path in theirs],
         )
-        if order:
+        if order and not self.strict:  # the layout tests of `verify` compare every member by its name
             differences.append(f"fields in another order: {', '.join(order)}")
         unknown = None
         for (offset, b, _), (at, t, array, _) in zip(ours, theirs, strict=True):
@@ -535,7 +543,7 @@ class Checker:
             differences.append(f"size {size} align {align} in Blood, size {c.get_size()} align {c.get_align()} in C")
         if union:
             return differences or self.compare_union(s, c)
-        if stored(s):
+        if any(storage(*x) for x in s.fields):
             expected = self.generated(c)
             if expected and any(isinstance(t, Storage) for _, t in expected.fields):
                 return differences or self.compare_stored(s, expected)
@@ -581,7 +589,7 @@ class Checker:
         if [(f, blood.type_text(t)) for f, t in expected.fields] != [(f, text(t)) for f, t in s.fields]:
             raise Unknown(f"the fields are not the ones `generate` makes for {expected.c_name}")
         words = {f: 8 * t.unit for f, t in expected.fields if isinstance(t, Storage)}
-        code = [blood.accessor(s.name, m, words[m.storage]) for m in expected.members]
+        code = [blood.accessor(blood.ident(s.name), m, words[m.storage]) for m in expected.members]
         for w in sorted({words[m.storage] for m in expected.members}):
             helpers = blood.BITS.format(w=w)
             code.append(helpers.replace(".to_u64()", "") if w == 64 else helpers)
@@ -753,6 +761,8 @@ class Checker:
         self.attempt("result", lambda: self.result(f.result, c.result_type.get_canonical()), wrong, unknown)
         if variadic:
             unknown.append("variadic function: Blood declares a fixed list of arguments")
+        if f.fails:
+            unknown.append("fails: the header does not say that a negative result sets errno")
         if self.strict:  # a wrapper calls what no library has
             return wrong, unknown
         if c.storage_class == cindex.StorageClass.STATIC:

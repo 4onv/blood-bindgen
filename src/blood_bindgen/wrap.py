@@ -69,7 +69,8 @@ def replaced(header: str, cflags: list[str], names: list[str]) -> set[str]:
 
 def definitions(header: str, functions: list[Function]) -> str:
     """The unpreprocessed source: the header, then one wrapper per line."""
-    return f'#include "{header}"\n' + "".join(f"{f.prototype} {{ {f.body} }}\n" for f in functions if f.body)
+    top = f'#include "{header}"\n{probes.QUIET}'
+    return top + "".join(f"{f.prototype} {{ {f.body} }}\n" for f in functions if f.body)
 
 
 def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[Function]:
@@ -91,7 +92,7 @@ def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[
         )
 
     wrapped = [f for f in functions if f.body]
-    left, _ = probes.drop_failing(wrapped, build, "<stdin>", 2, orphans)
+    left, _ = probes.drop_failing(wrapped, build, "<stdin>", 3, orphans)
     return [f for f in wrapped if f not in left]
 
 

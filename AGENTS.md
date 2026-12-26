@@ -7,7 +7,8 @@
 4. Call the library: put a test in `sqlite/src/sqlite_tests.blood` and run `blood test` in `sqlite`, or use the
    package from your own, as the programs in [examples](examples) do.
 
-Each command prints one JSON object on stdout. If `ok` is false, read `details` and follow `fix`.
+Each command prints one JSON object on stdout. If `ok` is false, read `details` and follow `fix`; `check` lists the
+wrong declarations in `incorrect` instead.
 Do not edit `bindings.blood` or `package.blood`: change the command and generate again. `generate` removes your edits.
 If C needs memory of its own (`calloc`, `strdup`), declare it in your own package and list it in that package's `ffi`
 symbols, as the programs in [examples](examples) do.
@@ -24,20 +25,21 @@ If a function is missing, look for its name in `report.json`:
 | `why` | What to do |
 |---|---|
 | `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `returns a function pointer`, `pointer to a function pointer`, `no prototype`, `calling convention` | Write a C function with a plain signature that calls it (below) |
-| `union`, `packed or aligned struct`, `anonymous struct`, `const bit-field`, `unaligned member`, `const unaligned member`, `empty struct` | Write C functions that read and write the value |
+| `packed or aligned struct`, `packed or aligned union`, `anonymous struct`, `bit-field NAME in a union`, `const bit-field NAME`, `unaligned member NAME`, `const unaligned member NAME`, `empty struct`, `empty union`, `over 256 KiB` | Write C functions that read and write the value |
 | `by-value struct with bit-fields or packed members` | Write a C function that takes a pointer to it |
-| `callback without a fixed prototype`, `by-value field`, `zero-length array`, `clang loses bytes of this union` | Write a C function that takes a pointer or plain values |
+| `callback without a fixed prototype`, `type NAME`, `by-value field of unsupported type NAME`, `zero-length array`, `clang loses bytes of this union when it is passed by value` | Write a C function that takes a pointer or plain values |
+| `unavailable` | Nothing to bind: C refuses to call it |
 | `hidden symbol` | Nothing to bind: the library does not export it |
 | `Blood has its own function with this symbol`, `symbol that Blood cannot write` | Write a C function with another name that calls it |
 | `symbol without the _ prefix` | macOS only: write a C function that calls it (below) |
 | `global variable`, `not a constant`, `pointer`, `struct or union value`, `long double`, `unsupported number type`, `wide string`, `string that is not UTF-8` | Write a C function that returns it |
 | `function alias` | Call the function that the macro names: it is usually bound already |
 | `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
-| `name that is not ASCII` | Write the value in your code, under another name |
+| `name that is not ASCII` | Write the value in your code, under another name; for a struct, write C functions that read and write it |
 | `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
 | `array variable`, `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
 | `a macro replaces the name`, `the wrapper symbol is taken` | With `--wrap`: write a C function with another name |
-| `the header defines NAME, ...` | Move the definition to a C file of the library, or write the C functions yourself |
+| `the header defines NAME, which wrappers.c would define again` | Move the definition to a C file of the library, or write the C functions yourself |
 | `the pointer would outlive the call`, `the name is taken` | With `--wrap`: there is no `set_NAME`; write it in C |
 
 For `static inline`, function pointers and global variables, try `generate --wrap` first.
@@ -72,8 +74,8 @@ C does not say what a pointer means. It stays C's, `Ptr<T>` or `MutPtr<T>`, if C
 a `set`, returns an object, takes a callback or a `T **`, or writes a struct with pointers (text: only if it frees, or
 has a callback too). So does a struct that C returns, that starts a longer one (like `sockaddr`), lists functions,
 holds pointers C writes, or is a `key`. The rest is lent for the call: numbers as a slice, a struct as one (a slice if
-plural or counted), `T **` as one output (not if a count is next to it and `T` is no struct). A mutable `void *` needs
-a count next to it.
+plural or counted), `T **` as one output (not if plural, or if a count is next to it and `T` is no
+struct). A mutable `void *` needs a count next to it.
 
 ### Structs and names
 
@@ -95,6 +97,7 @@ a `str`: pass `std.ffi.CStr.from_str(X)?`, with `std.mem.Arena` provided.
 
 Functions are found by their symbol. A struct is paired with the C struct that the signatures put in its place, or else
 by an equal or similar name: confirm a guess with `--struct Blood=C`. `not_stated` lists what was not compared. `check`
-does not see `--wrap` symbols.
+does not see `--wrap` symbols. It leaves `unchecked` a function that `fails`, and one with a type such as `gui.Rect`
+if no file given has `namespace gui`.
 
 To change blood-bindgen itself, read [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -4,8 +4,8 @@ The most useful contribution is a C header that blood-bindgen gets wrong.
 
 ## Set up
 
-Install git, clang and [Blood](README.md#install) 0.0.23. For all the tests, also install the packages in
-[.github/workflows/ci.yml](.github/workflows/ci.yml). Then:
+Install git, clang and [Blood](README.md#install) 0.0.23. For all the tests but SDL3's, also install the
+packages in [.github/workflows/ci.yml](.github/workflows/ci.yml). Then:
 
 ```sh
 git clone https://github.com/DiegoCraft26/blood-bindgen && cd blood-bindgen
@@ -28,7 +28,7 @@ int f(struct p *x);
 ```
 
 `pytest tests/test_headers.py -k NAME` generates the bindings for `tests/headers/NAME.h` and verifies them against C.
-A `// flags: ...` line adds options to `generate`. A `// skipped on x86-64:` or `// skipped on apple:` line counts only
+A `// flags: ...` line adds options to `generate`. A `// has: TEXT` line must appear in the bindings. A `// skipped on x86-64:` or `// skipped on apple:` line counts only
 there. Fix the problem, or open the pull request with only the failing case.
 
 To add a library, add a line to `tests/libraries.txt`.
@@ -38,7 +38,7 @@ To add a library, add a line to `tests/libraries.txt`.
 | Module | Job |
 |---|---|
 | `header.py` | Walks the header with libclang and fills the model |
-| `pointers.py` | The pointer rules of the README |
+| `pointers.py` | The pointer rules of AGENTS.md |
 | `layout.py` | Sizes, alignment, registers, unions and bit-fields |
 | `ctype.py` | Questions about C types that several modules ask |
 | `model.py` | What the header declares |

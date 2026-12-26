@@ -13,10 +13,15 @@ int use_more(struct eight *items, int count);
 int by_value(struct flags f);
 // skipped: returned: by-value struct with bit-fields or packed members
 struct nested returned(void);
+// skipped: by_list: by-value struct with bit-fields or packed members
+struct listed { struct flags list[2]; };
+int by_list(struct listed l);
 // skipped: callback: by-value struct with bit-fields or packed members
 void callback(void (*f)(struct mixed m));
 // skipped: fixed_bits: const bit-field a
 struct fixed_bits { const int a : 3; };
 struct clash { int a : 3; int set_a : 3; };
+// skipped: wide: type __int128
+struct wide { __int128 a : 70; };
 // skipped: only_padding: empty struct
 struct only_padding { int : 3; };

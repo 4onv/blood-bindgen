@@ -1,5 +1,6 @@
 """Read the `extern service` and `struct` declarations of Blood files that we did not generate."""
 
+import itertools
 import re
 from dataclasses import dataclass
 
@@ -39,6 +40,7 @@ class Function:
     result: Type | None
     problem: str = ""
     by_attribute: bool = False  # the symbol is from `@c_symbol`: with `= "..."` Blood calls it
+    fails: bool = False
 
 
 @dataclass
@@ -50,7 +52,8 @@ class Struct:
 
 
 class Tokens:
-    def __init__(self, text: str):
+    def __init__(self, text: str, namespaces: set = frozenset()):
+        self.namespaces = namespaces  # of the files read together
         self.items = [m[2] or m[4] for m in TOKEN.finditer(text) if not m[1]]
         self.at = 0
 
@@ -118,7 +121,11 @@ class Tokens:
             while not self.accept(">"):
                 args.append(self.type())
                 self.accept(",")
-        return Type(unqualified(token.removeprefix("std.ffi.")), tuple(args))
+        name = token.removeprefix("std.ffi.")
+        space = name.rpartition(".")[0]  # `gui.Rect` is not our `Rect` unless a file is in `gui`
+        if not space or any(f".{n}".endswith(f".{space}") for n in self.namespaces):
+            name = unqualified(name)
+        return Type(name, tuple(args))
 
 
 def unqualified(name: str) -> str:
@@ -156,6 +163,7 @@ def function(t: Tokens, service: str, symbol: str) -> Function:
     # What follows: effects, then the symbol. It ends where the next declaration starts.
     while t.peek() not in ("", "fn", "pub", "priv", "}") and not t.peek().startswith("@"):
         token = t.take()
+        f.fails |= token == "fails"
         if token == "=" and quoted(t.peek()) is not None:
             f.symbol, f.by_attribute = quoted(t.take()), False
         elif token in ("{", "(", "["):
@@ -203,7 +211,7 @@ def struct(t: Tokens, name: str, layout: str) -> Struct:
     if not t.accept("{"):
         s.problem = "not a struct with named fields"
         return s
-    body = Tokens("")
+    body = Tokens("", t.namespaces)
     body.items = [*t.block(), "}"]
     try:
         while not body.accept("}"):
@@ -221,8 +229,9 @@ def struct(t: Tokens, name: str, layout: str) -> Struct:
 def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct]]:
     functions, structs = [], {}
     layout, seen = "", set()  # the attributes of the declaration that follows them
+    spaces = {b for x in texts for a, b in itertools.pairwise(Tokens(x).items) if a == "namespace"}
     for text in texts:
-        t = Tokens(text)
+        t = Tokens(text, spaces)
         while t.peek():
             token = t.take()
             if token.startswith("@"):

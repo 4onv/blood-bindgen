@@ -33,9 +33,10 @@ def reserved(c_names) -> set[str]:
 
 
 def parameters(spellings: list[str]) -> list[str]:
-    """`C` would hide the service of the same name."""
+    """`C` would hide the service of the same name, and Blood has only ASCII names."""
     used = set(spellings)
-    return [n if n not in ("", "_", "C") else unique([f"arg{i}_"], used)[0] for i, n in enumerate(spellings)]
+    ok = re.compile(r"(?!(_|C)$)\w+", re.ASCII).fullmatch
+    return [n if ok(n) else unique([f"arg{i}_"], used)[0] for i, n in enumerate(spellings)]
 
 
 def probe_prefix(c_names) -> str:

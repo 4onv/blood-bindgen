@@ -3,11 +3,14 @@
 import json
 import os
 import subprocess
+import sys
 
 import pytest
 from test_cli import cli, generated, needs_blood
 
 from blood_bindgen import probes
+from blood_bindgen.cli import main
+from blood_bindgen.header import Reader
 from blood_bindgen.model import Failure
 
 
@@ -72,6 +75,7 @@ def test_the_header_cannot_change_how_constants_are_read(macro, tmp_path):
     assert found == {"N": ("i32", 5), "D": ("f64", 0x4014000000000000)}
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="Apple's IR marks such a name, so it forges nothing")
 def test_a_header_cannot_forge_a_value(tmp_path):
     forged = 'unsigned long long x __asm__("bindgen_constants.bindgen_v0") __attribute__((used)) = 99;'
     with pytest.raises(Failure):
@@ -120,10 +124,20 @@ def test_verify_does_not_pass_what_it_did_not_compare(header, option, value, tmp
     assert (code, out["error"]) == (1, "the package is not what generate writes"), out
 
 
-def test_clang_that_hangs_is_stopped(tmp_path, monkeypatch):
+def test_clang_that_hangs_is_stopped(tmp_path, monkeypatch, capsys):
     (tmp_path / "clang").write_text("#!/bin/sh\nexec sleep 5\n")
     (tmp_path / "clang").chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(probes, "TIMEOUT", 0.2, raising=False)
     with pytest.raises(subprocess.TimeoutExpired):
         probes.compile_c("int x;\n", "-S")
+    (tmp_path / "a.h").write_text("int x;\n")
+    with pytest.raises(SystemExit):
+        main(["generate", str(tmp_path / "a.h"), "--name", "a", "-o", str(tmp_path / "out")])
+    assert json.loads(capsys.readouterr().out)["error"] == "timed out"
+
+
+def test_intrinsics_that_libclang_cannot_read_are_skipped(tmp_path):
+    # The pip libclang cannot read the arm_neon.h of a newer clang, which SDL includes.
+    (tmp_path / "n.h").write_text('#ifndef __ARM_NEON_H\n#error "arm_neon.h"\n#endif\nint f(void);\n')
+    assert Reader(str(tmp_path / "n.h"), [], [], [], [])

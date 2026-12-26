@@ -2,6 +2,7 @@
 
 import json
 import platform
+import subprocess
 
 import pytest
 from test_cli import cli, generated, needs_blood
@@ -32,9 +33,10 @@ CASES = {
         int e(op *list, unsigned long *count);
         int f(op *, void *, unsigned long);
         void g(op *list, void *context, int entries);
+        void h(op slot[2]);
         int install(op *slot, const char *name, int flags);
         int find(int type, int *nid, op *keygen);""",
-        {k: SLOT for k in "abcdefg"},
+        {k: SLOT for k in "abcdefgh"},
     ),
     "a macro with the name": (
         """static inline int add(int a) { return a; }
@@ -75,7 +77,11 @@ CASES = {
         """extern int foo;
         int case_wrap_foo(void);
         static inline int bar(void) { return 1; }
-        extern int renamed(void) __asm__("case_wrap_bar");""",
+        #ifdef __APPLE__
+        extern int renamed(void) __asm__("_case_wrap_bar");
+        #else
+        extern int renamed(void) __asm__("case_wrap_bar");
+        #endif""",
         {"foo": ("variable", TAKEN), "bar": ("function", TAKEN), "set_foo": None},
     ),
     "the header defines a variable": (
@@ -101,7 +107,7 @@ CASES = {
     "a poisoned name beside a macro": (
         """static inline int old(void) { return 1; }
         static inline int add(int a) { return a; }
-        static inline int other(int a) { return -a; }
+        int other(int a);
         #define add other
         #pragma GCC poison old""",
         {"old": ("function", "C cannot compile the wrapper"), "add": ("function", MACRO)},
@@ -214,6 +220,11 @@ def test_getters_have_the_comments_of_the_header(tmp_path):
 def test_time_does_not_change_the_wrappers(tmp_path):
     generate(tmp_path, "static inline const char *built(void) { return __DATE__ __TIME__; }")
     assert "Jan  1 1970" in (tmp_path / "out/native/wrappers.c").read_text()
+
+
+def test_a_warning_that_the_header_makes_an_error_spares_the_wrappers(tmp_path):
+    generate(tmp_path, '#pragma GCC diagnostic error "-Wmissing-prototypes"\nstatic inline int one(void) { return 1; }')
+    subprocess.run(["clang", "-fsyntax-only", tmp_path / "out/native/wrappers.c"], check=True)
 
 
 @needs_blood

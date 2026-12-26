@@ -1,7 +1,8 @@
 """Every file in tests/headers is one case.
 
-The bindings must pass `verify`, and exactly the names in its `// skipped: NAME: WHY` lines must be left out.
-A `// flags: ...` line adds options to `generate`. A `// skipped on x86-64:` or `on apple:` line counts only there.
+The bindings must pass `verify` and hold the text of its `// has: ...` lines, and exactly the names in its
+`// skipped: NAME: WHY` lines must be left out. A `// skipped on x86-64:` or `on apple:` line counts only there.
+A `// flags: ...` line adds options to `generate`.
 """
 
 import json
@@ -27,6 +28,9 @@ def test_header(header, tmp_path):
     assert code == 0, out
     report = json.loads((tmp_path / "report.json").read_text())
     assert {s["name"]: s["why"] for s in report["skipped"]} == expected
+    text = re.sub(r"(?m)^ *///.*", "", (tmp_path / "src/bindings.blood").read_text())  # this comment may be a doc there
+    for line in re.findall(r"^// has: (.+)$", header.read_text(), re.M):
+        assert line in text
     code, out, _ = cli("verify", tmp_path)
     assert code == 0, out
 

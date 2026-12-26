@@ -38,6 +38,7 @@ int now(void);
 #define QUOTES "say \"hi\" \\ $HOME ${x}"
 #define LINES "a\nb\r\tc\0d\x01"
 #define ACCENTS "año ☃ 😀 \u200b\u2028"
+// has: "año ☃ 😀 \u{200b}\u{2028}"
 #define NOTHING ""
 #define LETTER 'a'
 #define NEWLINE '\n'

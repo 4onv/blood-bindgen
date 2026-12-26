@@ -190,3 +190,15 @@ def test_verify_pairs_structs_as_generate_named_them(tmp_path):
     )
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
+
+
+def test_a_function_does_not_hide_a_struct_of_its_name(tmp_path):
+    text = generate(tmp_path, "int timer(void);\nstruct timer { int a; };\n")
+    assert "pub struct timer {" in text and "fn timer()" in text
+
+
+def test_verify_takes_a_member_that_c_calls_anon0(tmp_path):
+    header = "typedef struct { union { char type; } anon0; _Bool other; char d; } pair;\nstruct outer { pair d; };\n"
+    generate(tmp_path, header + "int f(struct outer *o);\n")
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out

@@ -5,3 +5,5 @@ neg f(neg n);
 enum big g(enum big b);
 typedef struct { neg n; enum big b; } es;
 es h(es e);
+// has: pub const INSIDE: u32 = 7
+struct holder { enum { INSIDE = 7 } kind; };

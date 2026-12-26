@@ -3,6 +3,7 @@ int f(struct p *x);
 typedef struct __attribute__((packed)) {
     unsigned char tag; unsigned short id; long long when; float ratio; double exact; _Bool ok; char *name; int list[3];
 } record;
+// has: fn record.list(s: record, i: u64) -> i32 requires i < 3
 struct __attribute__((packed)) bits { char a; int b : 30; unsigned c : 27; long d : 61; _Bool e : 1; };
 struct __attribute__((packed)) even { int a; int b; };
 struct __attribute__((packed)) odd { long a; char b; };

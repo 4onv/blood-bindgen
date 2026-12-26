@@ -102,7 +102,8 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
                 if not out["ok"] and re.search("undefined (symbol|reference)", json.dumps(out)):
                     out = blood.run(*arguments, "--release")
                 if not out["ok"]:
-                    raise Failure(error, REGENERATE, blood.problems(out), code=1)
+                    ran = out.get("choices") or error[:6] != "struct"  # else no layout test did
+                    raise Failure(error if ran else "Blood rejects the bindings", REGENERATE, blood.problems(out), 1)
         wrong = []
         if lib.functions:
             ir = "\n".join(p.read_text() for p in sorted(pathlib.Path(tmp, "ir").glob("*.ll")))

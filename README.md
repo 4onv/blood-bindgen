@@ -67,13 +67,16 @@ blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MAC
 ```
 
 - `--lib` is the linker name, as in `-lz`. `generate` and `verify` do not check it: a wrong name fails when you link.
+  Blood does not search Homebrew: on macOS, put `common: Link { lib_dirs: ["/opt/homebrew/lib"] }` in the `ffi` of your
+  own package.
 - `generate` binds what `HEADER` itself declares. For declarations in included headers, use `--allow`: SDL2 needs
   `--allow 'SDL_*'`. It then picks everything by name, constants too.
 - If the header needs another one before it, add `--include stdio.h`.
 - Run `verify` from the same folder as `generate`.
-- `--wrap` also binds `static inline` functions, functions that return or take a pointer to a function pointer, and
-  global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with `C.set_counter(x)`.
-  Generate on the system that builds the package. Blood can pass a function pointer back to C, but cannot call it.
+- `--wrap` also binds `static inline` functions, functions that return a function pointer or take a pointer to one,
+  and global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with
+  `C.set_counter(x)`. Generate on the system that builds the package. Blood can pass a function pointer
+  back to C, but cannot call it.
 
 `DIR` gets `package.blood`, `src/bindings.blood`, `report.json` and, with `--wrap`, `native/wrappers.c`. `generate`
 replaces the files that it wrote before, with your changes to them. It does not replace a package that it did not write.
@@ -180,6 +183,7 @@ $ blood-bindgen check /usr/include/sqlite3.h app/main.blood sqlite/src/bindings.
 
 A union is a `@repr(C, union)` struct: build it with one field, as in `number { f: 1.5 }`. Blood asks for
 `std.Unsafe` to read a `bool`, a struct or a union out of it.
+
 ## Pointers
 
 C does not say what a pointer means, so `generate` guesses. A pointer that C may keep stays C's, `Ptr<T>` or

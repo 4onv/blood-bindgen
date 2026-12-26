@@ -50,6 +50,8 @@ def test_correct_bindings(tmp_path):
     assert (code, out["ok"], out["incorrect"], out["unchecked"]) == (0, True, [], []), out
     assert len(out["correct"]) == 10
     pairs = {e["struct"]: (e["c"], e["matched_by"]) for e in out["correct"] if "struct" in e}
+    notes = {names([e])[0]: e["not_stated"] for e in out["correct"] if "not_stated" in e}
+    assert notes == {f"Hand.{f}": ["Window does not say what struct window * points to"] for f in ("open", "close")}
     assert pairs == {"Vector": ("vec", "use in signatures"), "Rect": ("struct rect", "use in signatures")}
 
 
@@ -115,9 +117,15 @@ def test_struct_pairs_can_be_chosen(tmp_path):
 
 
 def test_usage_errors(tmp_path):
-    assert check(tmp_path, "fn f() {}")[0] == 2
-    assert check(tmp_path, BINDINGS, HEADER, "--struct", "Nothing=vec")[0] == 2
-    assert cli("check", HEADER, tmp_path / "missing.blood")[0] == 2
+    for bindings, args, error in [
+        ("fn f() {}", [], "nothing to check"),
+        (BINDINGS, ["--struct", "Nothing=vec"], "unknown name in --struct"),
+        (BINDINGS, ["--struct", "Vector"], "invalid --struct"),
+        (BINDINGS, [tmp_path / "missing.blood"], "bindings not found"),
+        ("extern service S {\n    @c_symbol(f) fn f()\n}\n", [], "could not read the Blood file"),
+    ]:
+        code, out = check(tmp_path, bindings, HEADER, *args)
+        assert (code, out["error"]) == (2, error), out
 
 
 @pytest.mark.parametrize("header", sorted(HEADERS.glob("*.h")), ids=lambda p: p.stem)
@@ -323,7 +331,7 @@ def judge(tmp_path, c, blood, *args):
             "incorrect",
         ),
         ("struct s { float m[3]; };", struct("s", "m1: f32, m2: f32, m3: f32"), "s", "correct"),
-        ("__attribute__((vectorcall)) void f(float x);", one("fn f(x: f32)"), "S.f", "unchecked"),
+        ("__attribute__((swiftcall)) void f(float x);", one("fn f(x: f32)"), "S.f", "unchecked"),
         (
             "struct s { void (__attribute__((ms_abi)) *cb)(int); };",
             struct("s", f"cb: {CFN.format('i32')}"),
@@ -404,11 +412,70 @@ def judge(tmp_path, c, blood, *args):
             "s",
             "incorrect",
         ),
+        ("struct s { char v[16]; };", struct("s", "v: [u8; 1_6]"), "s", "correct"),
+        ("void f(int x);", "namespace other\n" + one("fn f(x: other.i32)"), "S.f", "unchecked"),
+        ("void f(int x);", '@target(arch: "x86_64")\n' + one("fn f(x: f32)"), "S.f", "incorrect"),
+        ("void f(void);", 'const A: str = "\\" extern service X {"\n' + one("fn f()"), "S.f", "correct"),
+        ("struct s { int *p; };", struct("s", "p: Option<std.ffi.MutPtr<i32>>"), "s", "incorrect"),  # 16 bytes in Blood
+        ("struct s { int n; int v[]; };", struct("s", "n: i32"), "s", "unchecked"),
+        ("struct s { int k; union { int i; float f; } v; };", struct("s", "k: i32, v: i32"), "s", "unchecked"),
+        ("struct s { signed char v[4]; };", struct("s", "v: [u8; 4]"), "s", "incorrect"),
+        ("struct s { int x; };", struct("s<T>", "x: i32"), "s", "unchecked"),
+        ("struct s { int x; };", "@repr(C) pub(crate) struct s { x: i32 }", "s", "correct"),
+        ("struct s { int x; };", struct("s", "x: f32") + struct("s", "x: i32"), "s", "unchecked"),
+        ("struct __attribute__((packed)) e { int a, b; };", struct("e", "b: i32, a: i32"), "e", "incorrect"),
+        ("union u { int a : 3; int b; };", struct("u", "a: i32, b: i32", "C, union"), "u", "unchecked"),
+        ("union u { double d; char c[8]; };", struct("u", "d: f64, c: [u8; 4]", "C, union"), "u", "incorrect"),
     ],
 )
 def test_verdict(c, blood, name, kind, tmp_path):
     report = judge(tmp_path, c, blood)
     assert report[name][0] == kind, report
+
+
+FUNCTIONS = [
+    ("void f(int x);", "fn f(x: std.ffi.CStr)", "incorrect"),
+    ("void f(int x);", "fn f(x: std.ffi.Ptr<i32>)", "incorrect"),
+    ("void f(int x);", "fn f(x: std.ffi.CFn<fn()>)", "incorrect"),
+    ("void f(int x);", "fn f(x: ())", "unchecked"),
+    ("void f(int x);", "fn f(@ptr x: i32)", "unchecked"),
+    ("void f(int x);", "fn f(@ptr x: [i32])", "incorrect"),
+    ("void f(int x);", "fn f(mut x: i32)", "incorrect"),
+    ("void f(int x);", "@indirect fn f(x: i32)", "unchecked"),
+    ("void f(int x);", "fn f(x: wrapper)", "unchecked"),
+    ("void f(enum e x);", "fn f(x: f32)", "incorrect"),
+    ("void f(struct s *p);", "fn f(p: std.ffi.MutPtr<i32>)", "incorrect"),
+    ("void f(struct opaque *p);", "fn f(mut p: opaque)", "unchecked"),
+    ("void f(const struct s *p);", "fn f(@ptr p: [std.ffi.CStr])", "incorrect"),
+    ("void f(void *p);", "fn f(p: mine)", "unchecked"),
+    ("void f(const void *p);", "fn f(@ptr p: [f32])", "unchecked"),
+    ("void f(void (*p)(void));", "fn f(p: std.ffi.Ptr<i32>)", "unchecked"),
+    ("void f(int *cb);", "fn f(cb: std.ffi.CFn<fn()>)", "incorrect"),
+    ("void f(void (*cb)(int));", "fn f(cb: std.ffi.CFn<fn(i32, i32)>)", "incorrect"),
+    ("void f(void (*cb)(int, ...));", "fn f(cb: std.ffi.CFn<fn(i32)>)", "incorrect"),
+    ("void f(int v[]);", "fn f(v: std.ffi.MutPtr<i32>)", "unchecked"),
+    ("void f(const int *p, size_t n);", "fn f(p: Option<[i32]>)", "unchecked"),
+    ("void f(const int *p, int n);", "fn f(p: [i32])", "incorrect"),
+    ("int f(void);", "fn f()", "incorrect"),
+    ("void f(void);", "fn f() -> i32", "incorrect"),
+    ("void f(void);", "fn f(x: (i32, i32))", "unchecked"),
+    ("void f();", "fn f()", "unchecked"),
+    ("void f(int x, ...);", "fn f(x: i32)", "unchecked"),
+    ("static inline void f(void) {}", "fn f()", "incorrect"),
+    ("int f(void) { return 1; }", "fn f() -> i32", "unchecked"),
+]
+
+
+def test_what_a_function_gets_wrong(tmp_path):
+    """All in one header, with a number after each `f`."""
+    c = "".join(c.replace("f(", f"f{i}(") + "\n" for i, (c, *_) in enumerate(FUNCTIONS))
+    blood = "\n".join(blood.replace("f(", f"f{i}(", 1) for i, (_, blood, _) in enumerate(FUNCTIONS))
+    head = "".join(struct(name, "x: i32") for name in ("s", "mine", "opaque")) + struct(
+        "wrapper", "x: i32", "transparent"
+    )
+    report = judge(tmp_path, "struct s { int x; }; struct opaque; enum e { A };\n" + c, head + one(blood))
+    for i, (*case, kind) in enumerate(FUNCTIONS):
+        assert report[f"S.f{i}"][0] == kind, (case, report[f"S.f{i}"])
 
 
 def test_tags_and_typedefs_are_apart(tmp_path):
@@ -456,6 +523,12 @@ def test_bit_fields_need_the_generated_accessors(tmp_path):
     for right, wrong in [("s.bits0_, 0, 3", "s.bits0_, 1, 3"), ("55).to_i64() >> 55", "54).to_i64() >> 54")]:
         assert right in good
         assert judge(tmp_path, BITS, good.replace(right, wrong))["s"][0] == "unchecked"
+
+
+def test_bit_fields_by_value(tmp_path):
+    c = "struct s { int a : 3; };"
+    good, _ = generated(c, tmp_path)
+    assert judge(tmp_path, c + " void f(struct s x);", good + one("fn f(move x: s)"))["S.f"][0] == "unchecked"
 
 
 def test_a_shared_placeholder_does_not_depend_on_the_order(tmp_path):
@@ -637,3 +710,32 @@ def test_an_array_of_plain_char_takes_either_sign(byte, tmp_path):
     )
     code, out = check(tmp_path, bindings, tmp_path / "c.h")
     assert (code, out["incorrect"], out["unchecked"]) == (0, [], []), out
+
+
+@pytest.mark.parametrize(
+    "header, bindings, why",
+    [
+        (
+            "int f(void);\n",
+            'extern service C {\n    fn f() -> i32 fails { std.os.Errno } = "f"\n}\n',
+            "fails: the header does not say that a negative result sets errno",
+        ),
+        (
+            "typedef struct { int w; } Rect;\nint f(const Rect *r);\n",
+            "@repr(C) @derive(Copy)\nstruct Rect { w: i32 }\n"
+            'extern service C {\n    fn f(r: gui.Rect) -> i32 = "f"\n}\n',
+            "r: gui.Rect is not declared in the files given",
+        ),
+    ],
+    ids=["fails", "namespace"],
+)
+def test_what_the_header_cannot_say_is_unchecked(tmp_path, header, bindings, why):
+    (tmp_path / "h.h").write_text(header)
+    code, out = check(tmp_path, bindings, tmp_path / "h.h")
+    assert code == 0 and [e["why"] for e in out["unchecked"] if "function" in e] == [why], out
+
+
+def test_bit_fields_of_a_struct_with_a_keyword_name(tmp_path):
+    generated("struct match { int low : 3; };\nint f(struct match *m);\n", tmp_path)
+    code, out, _ = cli("check", "case.h", "out/src/bindings.blood", cwd=tmp_path)
+    assert (code, names(out["correct"]), out["unchecked"]) == (0, ["C.f", "match"], []), out

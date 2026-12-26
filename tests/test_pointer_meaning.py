@@ -2,7 +2,9 @@
 
 import pytest
 from system import native
-from test_cli import blood_test, cli, generated, needs_blood
+from test_cli import REJECTED, blood_test, cli, generated, needs_blood
+
+from blood_bindgen import pointers
 
 
 def raw(t, mut="Mut"):
@@ -25,7 +27,9 @@ CASES = [
     ("int f(const unsigned char *v, const unsigned char **end);", f"v: {raw('u8', '')}"),
     ("struct z { char *next; }; int f(struct z *z, const unsigned char *d);", f"d: {raw('u8', '')}"),
     ("struct z { char *next; }; int f(struct z *z, const char *version);", "version: Option<std.ffi.CStr>"),
-    ("struct z { char *next; }; int f(const struct z *z, const int *v);", "@ptr v: Option<[i32]>"),
+    ("struct z { char *next; }; int f(struct z z[1], const int *v);", f"v: {raw('i32', '')}"),
+    ("struct z { char *next; }; typedef struct z zs[1]; int f(const zs z, const int *v);", "@ptr v: Option<[i32]>"),
+    ("struct z { char *next; }; int f(const struct z *z, const int *v);", "z: Option<z>, @ptr v: Option<[i32]>"),
     ("void s_free(const int *ids);", f"ids: {raw('i32', '')}"),
     ("int s_realloc(void *p, int size);", f"p: {raw('()')}"),
     ("int FreeType_init(const int *v);", "@ptr v: Option<[i32]>"),
@@ -62,6 +66,10 @@ CASES = [
         "int f(const struct h *p);",
         f"p: {raw('h', '')}",
     ),
+    (
+        "struct h { int n; }; struct a { struct h h; }; struct b { struct h h; }; int f(struct h *p);",
+        "mut p: Option<h>",
+    ),
     ("struct z { char *v; }; struct z f(struct s *a);", f"a: {raw('s')}"),
     # One struct, or several.
     ("int f(const struct s *a, int flags, int len);", "@ptr a: Option<[s]>"),
@@ -75,6 +83,15 @@ CASES = [
     ("int f(char **strv);", f"strv: {raw('std.ffi.MutPtr<i8>')}"),
     ("int f(char **, int);", f"arg0_: {raw('std.ffi.MutPtr<i8>')}"),
 ]
+
+
+def test_words():
+    for rule, yes, no in (
+        (pointers.COUNT, "nmemb buf_len avail_out numItems n_rows", "on kind long_name"),
+        (pointers.PLURAL, "items argv envp iov str_array names_out", "bus class status"),
+        (pointers.FREES, "s_free unmap_file mydallocx s_realloc", "freeze freetype_init funmap"),
+    ):
+        assert all(map(rule.search, yes.split())) and not any(map(rule.search, no.split()))
 
 
 @pytest.mark.parametrize("c, blood", CASES)
@@ -174,7 +191,7 @@ def test_calls(tmp_path):
         assert old in good
         bindings.write_text(good.replace(old, new))
         code, out, _ = cli("verify", "out", cwd=tmp_path)
-        assert code == 1 and out["details"], out
+        assert (code, out["error"]) == (1, REJECTED), out
 
 
 def test_check_accepts_a_const_array(tmp_path):

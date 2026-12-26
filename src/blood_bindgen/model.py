@@ -40,12 +40,13 @@ class Storage:
 class Member:
     """A bit-field or an unaligned member, read and written by generated functions."""
 
-    name: str
+    name: str  # in C
     type: object  # a Scalar, an Address, or an Array of them
     storage: str
     offset: int  # in bits, from the start of the storage
     width: int  # bits of one value
-    setter: str  # the getter is called `name`
+    setter: str
+    getter: str  # `name`, unless Blood reserves it
 
 
 @dataclass(frozen=True)
