@@ -28,8 +28,8 @@ int f(struct p *x);
 ```
 
 `pytest tests/test_headers.py -k NAME` generates the bindings for `tests/headers/NAME.h` and verifies them against C.
-A `// flags: ...` line adds options to `generate`. A `// has: TEXT` line must appear in the bindings. A `// skipped on x86-64:` or `// skipped on apple:` line counts only
-there. Fix the problem, or open the pull request with only the failing case.
+A `// flags: ...` line adds options to `generate`. The TEXT of a `// has: TEXT` line must be in the bindings. A
+`// skipped on x86-64:` or `// skipped on apple:` line counts only there. Fix the problem, or open the pull request with only the failing case.
 
 To add a library, add a line to `tests/libraries.txt`.
 

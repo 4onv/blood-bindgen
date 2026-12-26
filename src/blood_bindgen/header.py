@@ -144,12 +144,18 @@ class Reader:
             main,
             unsaved_files=[(main, f'#include "{self.header}"\n')],
             # The pip libclang may be older than clang and fail on its intrinsics, which few headers need.
-            args=["-x", "c", *flags, *intrinsics, "-isystem", resources + "/include", *self.cflags],
+            args=["-x", "c", "-ferror-limit=0", *flags, *intrinsics, "-isystem", resources + "/include", *self.cflags],
             options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
         )
-        bad = [str(d) for d in tu.diagnostics if d.severity >= 3]
-        if bad and intrinsics:
-            return self.parse(())
+        errors = [d for d in tu.diagnostics if d.severity >= 3]
+        if not intrinsics:  # what an older libclang cannot read there does not matter, unless the header needs it
+            errors = [d for d in errors if d.severity > 3 or not str(d.location.file).startswith(resources)]
+        elif errors:
+            try:
+                return self.parse(())
+            except Failure:
+                pass  # the errors without them are easier to read
+        bad = [str(d) for d in errors]
         if bad:
             text = "\n".join(bad)
             if re.search(r"type name '(namespace|class|template|using)'|'(string|iostream|vector|cstdint)' file", text):

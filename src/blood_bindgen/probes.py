@@ -17,8 +17,9 @@ KINDS = ("i8", "u8", "i16", "u16", "bool", "i32", "u32", "i64", "u64", "f32", "f
 
 # Nothing is run: each constant initializes a static variable, whose value is read in the IR of clang.
 GLOBALS = r"""
-// Every name here has a prefix: a macro of the header may be called `n` or `v`. These three would change the result.
+// Every name here has a prefix: a macro of the header may be called `n` or `v`. These would change the result.
 #undef static
+#undef _Bool
 #undef _Generic
 #undef __builtin_bit_cast
 // A second argument is an error: `#define RGB 1, 2, 3` is not one value.

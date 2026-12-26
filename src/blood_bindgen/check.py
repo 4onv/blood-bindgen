@@ -27,7 +27,7 @@ BYTES = (*CHARS, T.SCHAR, T.UCHAR)
 UNION = "C , union"  # as source reads `@repr(C, union)`
 # Conventions that pass arguments unlike the one of Blood, as clang spells them.
 CONVENTIONS = re.compile(r"\b(ms_abi|vectorcall|regcall|swiftcall|swiftasynccall|preserve_(most|all|none))\b")
-PADDING = re.compile(r"_*(pad|padding|reserved|unused|spare)\w*", re.I)
+PADDING = re.compile(r"_*(pad|padding|reserved|unused|spare)[_\d]*", re.I)
 ADDRESS = source.Struct("Address", "C", [("bits", Type("u64"))])  # the helper that stands for any pointer
 
 

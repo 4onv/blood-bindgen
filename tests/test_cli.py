@@ -412,6 +412,21 @@ def test_verify_goes_on_with_an_untested_blood(header, tmp_path):
     assert len(r.stderr.splitlines()) == 1 and "Blood 9.9.9 is not tested" in r.stderr, r.stderr
 
 
+@pytest.mark.parametrize("report", ["", "[]", "null", "{}", '{"options": null}', '{"options": {"header": 1}}'])
+def test_verify_with_a_broken_report(report, tmp_path):
+    (tmp_path / "report.json").write_text(report)
+    code, out, _ = cli("verify", tmp_path)
+    assert (code, out["error"]) == (2, "report.json not found or invalid"), out
+
+
+def test_verify_with_bindings_that_are_not_text(header, tmp_path):
+    cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    with open(tmp_path / "out/src/bindings.blood", "ab") as f:
+        f.write(b"// \xff\n")
+    code, out, _ = cli("verify", tmp_path / "out")
+    assert (code, out["error"]) == (1, EDITED), out
+
+
 def test_any_other_error_is_json_too(header):
     code, out, _ = cli("generate", header, "--name", "geo", "-o", header / "out")
     assert (code, out["error"]) == (2, "unexpected error"), out

@@ -15,7 +15,9 @@
 - `check` compares bindings written by hand with the C header.
 - `generate --wrap` binds `static inline` functions, function pointers and global variables through C wrappers.
 - `--pointer FUNCTION.PARAM` and `--array FUNCTION.PARAM`.
-- Unions and bit-fields are bound. 0.1.0 left them out.
+- Unions, bit-fields, anonymous structs, and constants that are floats or strings with escapes are bound. 0.1.0 left
+  them out.
+- The comments of the header are copied to the bindings.
 - Structs have `T.zero()`.
 - Works with Blood 0.0.21 to 0.0.23. `verify` warns about any other version.
 - Linux arm64 and macOS arm64, for bindings generated on each.

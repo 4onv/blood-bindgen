@@ -69,7 +69,7 @@ def test_constants_bit_for_bit(tmp_path):
     assert sorted(rejected) == ["ADDRESS", "MEMBERS"]
 
 
-@pytest.mark.parametrize("macro", ["static", "_Generic(...)", "__builtin_bit_cast(a, b)"])
+@pytest.mark.parametrize("macro", ["static", "_Bool int", "_Generic(...)", "__builtin_bit_cast(a, b)"])
 def test_the_header_cannot_change_how_constants_are_read(macro, tmp_path):
     found, _ = values(tmp_path, f"#define {macro}\n#define N 5\n#define D 5.0\n", "N D")
     assert found == {"N": ("i32", 5), "D": ("f64", 0x4014000000000000)}
@@ -135,6 +135,16 @@ def test_clang_that_hangs_is_stopped(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit):
         main(["generate", str(tmp_path / "a.h"), "--name", "a", "-o", str(tmp_path / "out")])
     assert json.loads(capsys.readouterr().out)["error"] == "timed out"
+
+
+def test_errors_in_intrinsics_do_not_hide_those_of_the_header(tmp_path):
+    # `Missing` stands for a type of the header; the pip libclang may also reject the intrinsics of a newer clang.
+    (tmp_path / "n.h").write_text(
+        "#include <stddef.h>\n#if __x86_64__\n#include <immintrin.h>\n#endif\nint f(Missing x);\n"
+    )
+    with pytest.raises(Failure) as e:
+        Reader(str(tmp_path / "n.h"), [], [], [], [])
+    assert len(e.value.details) == 1 and "Missing" in e.value.details[0]
 
 
 def test_intrinsics_that_libclang_cannot_read_are_skipped(tmp_path):

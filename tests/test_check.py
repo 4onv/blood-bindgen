@@ -412,6 +412,13 @@ def judge(tmp_path, c, blood, *args):
             "s",
             "incorrect",
         ),
+        (  # these names look like padding, but they are values
+            "struct s { int padding_left, padding_right; };",
+            struct("s", "padding_right: i32, padding_left: i32"),
+            "s",
+            "incorrect",
+        ),
+        ("struct s { int pad1, x, pad2; };", struct("s", "pad2: i32, x: i32, pad1: i32"), "s", "correct"),
         ("struct s { char v[16]; };", struct("s", "v: [u8; 1_6]"), "s", "correct"),
         ("void f(int x);", "namespace other\n" + one("fn f(x: other.i32)"), "S.f", "unchecked"),
         ("void f(int x);", '@target(arch: "x86_64")\n' + one("fn f(x: f32)"), "S.f", "incorrect"),

@@ -38,6 +38,11 @@ CASES = {
         "struct s {\n int x, /* of x */\n  y; /* of y */\n};\n",
         {("s", "x"): "of x", ("s", "y"): "of y"},
     ),
+    "fields_on_a_line": (
+        "struct s {\n int x, /* of x */ y, /* of y */ z; /* of z */ // NOLINT\n};",
+        {("s", "x"): "of x", ("s", "y"): "of y", ("s", "z"): "of z"},
+    ),
+    "union_typedef": ("typedef union { int i; float f; } u; /* A number. */\n", {"u": "A number."}),
     "both_fields": ("struct s {\n int x, y; /* size */\n};\n", {("s", "x"): "size", ("s", "y"): "size"}),
     "brace_before_comma": (
         "#define END }\nenum e {\n A = 1 END;\nenum f {\n B = 2, // of B\n};\n",

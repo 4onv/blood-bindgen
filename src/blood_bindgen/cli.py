@@ -92,9 +92,12 @@ def verify(a) -> dict:
     folder = pathlib.Path(a.dir)
     try:
         options = json.loads((folder / "report.json").read_text())["options"]
-    except (OSError, ValueError, KeyError) as e:
+        header = pathlib.Path(options["header"])
+        for k in ("name", "lib", "allow", "include", "define", "before"):
+            options[k]
+    except (OSError, ValueError, KeyError, TypeError) as e:
         raise Failure("report.json not found or invalid", "pass the folder that `generate -o` wrote", [str(e)]) from e
-    if not pathlib.Path(options["header"]).is_file():
+    if not header.is_file():
         raise Failure("header not found", "run verify from the folder where you ran generate", [options["header"]])
     reader, lib = read(options, docs=False)
     return module("verify").verify(folder, options["name"], reader, options["lib"], lib)

@@ -34,7 +34,10 @@ def verify(folder: pathlib.Path, name: str, reader, libs: list[str], lib: Librar
     source = folder / "src/bindings.blood"
     if not source.is_file():
         raise Failure("bindings not found", "pass the folder that `generate -o` wrote", [str(source)])
-    text, head = source.read_text(encoding="utf-8"), blood.heading(name, header)
+    try:
+        text, head = source.read_text(encoding="utf-8"), blood.heading(name, header)
+    except UnicodeDecodeError as e:
+        raise Failure("the package is not what generate writes", REGENERATE, [f"{source}: {e}"], code=1) from e
     doubt = blood.version_doubt()
     if doubt:
         print(f"blood-bindgen: {doubt}", file=sys.stderr)

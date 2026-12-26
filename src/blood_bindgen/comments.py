@@ -3,7 +3,7 @@
 import bisect
 import re
 import textwrap
-from collections import Counter
+from collections import Counter, defaultdict
 
 from clang.cindex import CursorKind as K
 
@@ -61,10 +61,11 @@ class Source:
 
     def __init__(self, path: str):
         with open(path, "rb") as f:
-            data = f.read()
+            data = f.read() + b"\n"
         self.starts = [0] + [m.end() for m in re.finditer(rb"\n", data)]
         code = bytearray(data)
-        self.first: dict[int, tuple] = {}  # line -> (start, end, text) of the first comment that starts there
+        self.on: dict[int, list] = defaultdict(list)  # line -> (start, end, text) of each comment that starts there
+        self.first: dict[int, tuple] = {}  # line -> the first of them
         self.last: dict[int, tuple] = {}  # line -> the comment that ends there
         for m in TOKEN.finditer(data):
             if m[0][:1] != b"/":
@@ -77,6 +78,7 @@ class Source:
                     continue  # not Latin-1: better no comment than a garbled one
                 comment = m[0].decode("latin-1")
             c = (m.start(), m.end(), comment.replace("\r\n", "\n"))
+            self.on[self.line(c[0])].append(c)
             self.first.setdefault(self.line(c[0]), c)
             self.last[self.line(c[1] - 1)] = c
         self.data, self.code, self.raw = data, bytes(code), data.split(b"\n")
@@ -132,8 +134,11 @@ class Source:
         line = self.line(end)
         stop = self.code.find(b"\n", end)
         rest = self.code[end : stop if stop >= 0 else len(self.code)]
-        # The first of `closers` that the line has: `;` before `,` for a field.
+        # The first of `closers` that the line has: `;` before `,` for a field, unless its comment follows the `,`.
         found = next((i for i in map(rest.find, closers) if i >= 0), -1)
+        comma = rest.find(b",") if b"," in closers else -1
+        if comma >= 0 and re.match(rb"\s*/[/*]", self.data[end + comma + 1 : end + len(rest)]):
+            found = comma
         if found >= 0:
             end += found + 1
         elif closers and not rest.strip():
@@ -142,7 +147,7 @@ class Source:
             later = re.compile(b"[" + closers + b"{;]").search(self.code, end)
             if later and later[0] in closers:
                 end, line = later.end(), self.line(later.start())
-        c = next((c for c in (self.first.get(line), self.last.get(line)) if c and c[0] >= end), None)
+        c = next((c for c in self.on.get(line, ()) if c[0] >= end), None)
         if not c or self.data[end : c[0]].strip():
             return [], line
         if self.line(c[1] - 1) > line and self.code[c[1] : self.code.find(b"\n", c[1])].strip():
@@ -329,7 +334,7 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
         if c.kind == K.TYPEDEF_DECL:
             d = c.underlying_typedef_type.get_canonical().get_declaration()
             # Not another alias, such as `typedef const struct s const_s`.
-            if d.kind == K.STRUCT_DECL and c.spelling == typedefs.get(d.get_usr()):
+            if kind(d) in (K.STRUCT_DECL, K.UNION_DECL) and c.spelling == typedefs.get(d.get_usr()):
                 add(("struct", records.get(d.get_usr(), "")), c, "typedef")
     # One word on many functions is a build marker, as `generated` in ncurses.
     markers = Counter(v for k, v in docs.items() if k[0] == "function" and " " not in v)
