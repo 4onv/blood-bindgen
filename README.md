@@ -1,13 +1,39 @@
 # blood-bindgen
 
-Generate [Blood](https://github.com/anomalyco/blood) bindings from a C header, and verify them against C.
+Generate [Blood](https://github.com/anomalyco/blood) bindings from a C header, and check them against C.
+
+## Before you choose
+
+- It needs Linux (x86-64 or arm64) or macOS (arm64), Python 3.11 or newer, clang, and Blood 0.0.21 to 0.0.23.
+  With another Blood version, `verify` still runs, and says so if it fails.
+- C++, Intel Macs and Windows are not supported.
+- The result is an ordinary Blood package. Its signatures follow C: you may need C memory, `calloc` and `std.Unsafe`.
+- `verify` checks layouts and calls. It does not check who frees a pointer, or how long C keeps it.
+- It leaves out variadic functions, `static inline` ones without `--wrap`, and more. `report.json` says why.
+
+## Install
+
+On Ubuntu 24.04:
+
+```sh
+sudo apt-get install clang git curl python3-venv
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh
+sh install.sh --version 0.0.23
+python3 -m venv ~/.venvs/blood-bindgen
+~/.venvs/blood-bindgen/bin/pip install git+https://github.com/DiegoCraft26/blood-bindgen
+export PATH="$HOME/.venvs/blood-bindgen/bin:$HOME/.blood/bin:$PATH"
+```
+
+## First run
+
+Install the development package of the library too (here `libzstd-dev`):
 
 ```console
 $ blood-bindgen generate /usr/include/zstd.h --name zstd --lib zstd -o zstd
-{"ok": true, "functions": 71, "structs": 4, "opaque": 4, "constants": 83, "skipped": {"macro": 10}}
+{"ok": true, "functions": 66, "structs": 3, "opaque": 4, "constants": 74, "skipped": {"macro": 8}}
 
 $ blood-bindgen verify zstd
-{"ok": true, "structs_checked": 4, "functions_checked": 71}
+{"ok": true, "structs_checked": 3, "functions_checked": 66}
 ```
 
 The result is an ordinary Blood package. This calls the real library:
@@ -28,27 +54,9 @@ test "compress" {
 }
 ```
 
-## Install
+The counts depend on the version of the library. The programs in [examples](examples) do more.
 
-You need Linux (x86-64 or arm64) or macOS (arm64), Python 3.11 or newer, clang, and Blood 0.0.21 to 0.0.23. Bindings
-describe the platform that generated them: generate them again on each one.
-
-```sh
-pip install git+https://github.com/DiegoCraft26/blood-bindgen
-```
-
-## Why verify
-
-A wrong binding often compiles, and then corrupts memory. `blood check` cannot see that, and it ignores the signature
-of an external function that nobody calls. `verify` compares the bindings with C:
-
-- **Structs.** C fills every field with a distinct value, and Blood reads it back.
-- **Functions.** Blood and clang both compile a declaration of every function, and `verify` compares how they pass
-  each argument and result.
-
-It does not need the compiled library. C also computes all constants, and Blood compares each one, floats bit by bit.
-
-## Use
+## Commands
 
 ```
 blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
@@ -58,46 +66,59 @@ blood-bindgen verify DIR
 blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
 ```
 
-- `generate` binds what `HEADER` itself declares. If the declarations are in headers that it includes, use
-  `--allow 'prefix*'`, which then picks everything by name: SDL2 needs `--allow 'SDL_*'`.
+- `--lib` is the linker name, as in `-lz`. `generate` and `verify` do not check it: a wrong name fails when you link.
+- `generate` binds what `HEADER` itself declares. For declarations in included headers, use `--allow`: SDL2 needs
+  `--allow 'SDL_*'`. It then picks everything by name, constants too.
 - If the header needs another one before it, add `--include stdio.h`.
 - Run `verify` from the same folder as `generate`.
-- `--wrap` also binds what has no symbol or no plain signature: `static inline` functions, functions that return a
-  function pointer or take a pointer to one, and global variables. `counter` is read with `C.counter()` and, unless it
-  is `const`, written with `C.set_counter(x)`. The C is in `native/wrappers.c`, preprocessed: generate it on the system
-  that builds it. Blood can pass a function pointer back to C, but cannot call it.
+- `--wrap` also binds `static inline` functions, functions that return or take a pointer to a function pointer, and
+  global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with `C.set_counter(x)`.
+  Generate on the system that builds the package. Blood can pass a function pointer back to C, but cannot call it.
 
-`DIR` gets `package.blood` (symbols and libraries), `src/bindings.blood` (structs, constants and the `C` service),
-`report.json` (what was left out, and why) and, with `--wrap`, `native/wrappers.c`. `generate` never replaces a package that
-it did not write.
+`DIR` gets `package.blood`, `src/bindings.blood`, `report.json` and, with `--wrap`, `native/wrappers.c`. `generate`
+replaces the files that it wrote before, with your changes to them. It does not replace a package that it did not write.
 
-`generate` and `check` run nothing from the header (clang only compiles it), but `verify` builds and runs the package in
-`DIR` together with C from the header, so run it only on a header and a folder that you trust.
+`generate` and `check` run nothing from the header (clang only compiles it). `verify` builds and runs the package in
+`DIR` with C from the header: run it only on a header and a folder that you trust.
 
-Every command prints one JSON object on stdout, and messages for people on stderr. The exit code is 0 for success, 1 if
-the bindings are wrong, and 2 for a usage error or an invalid header. Errors have `error`, `details` and `fix`.
+Commands print one JSON object on stdout, and messages for people on stderr. The exit code is 0 for success, 1 if the
+bindings are wrong, and 2 for a usage error or an invalid header. Errors have `error`, `details` and `fix`.
 
-### Check bindings written by hand
+## What verify checks
+
+A wrong binding often compiles, and then corrupts memory. `verify` compares the bindings with C, without the compiled
+library: it fills every struct field in C and reads it back in Blood, compares how Blood and clang pass the arguments
+and result of every function, and compares every constant, floats bit by bit.
+
+## Calling C
+
+Functions and constants keep their C names. A function-like macro or an alias is left out: GMP's `mpz_init` is bound
+as `C.__gmpz_init`.
+
+C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Make those in C memory, with `calloc`,
+`malloc` or `strdup`, declared in your own package and listed in its `ffi` symbols, as the
+[zlib](examples/zlib/main.blood) and [libuv](examples/libuv/main.blood) examples do. Do not add them to the generated
+`package.blood`: `verify` then fails, and the next `generate` removes them.
+
+`.None` is NULL. To have C fill a struct, pass a variable: `let s = Option.Some(T.zero())`, then `f(mut s)`.
+
+## Check bindings written by hand
 
 `check` compares the `extern service` declarations and `@repr(C)` structs of any Blood files with a C header. Pass
-every file that declares a type the services use, as [below](#from-another-package-with-your-own-types).
-
+every file that declares a type the services use, as [below](#your-own-types).
 The JSON has three lists: `correct`, `incorrect` and `unchecked`, with reasons. The exit code is 1 only if something is
-incorrect: read `unchecked` too.
+incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a pointer or how long a buffer
+lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
 
-Functions are found by their symbol. A struct is paired with the C struct that the signatures put in its place, or else
-by an equal or similar name: confirm a guess with `--struct Blood=C`. A correct entry says that the types agree, not who
-frees a pointer or how long a buffer lives, and `not_stated` lists what was not compared. It does not see `--wrap` symbols.
-
-### From another package, with your own types
+## Your own types
 
 C says `void *` or `char *` where you know more. Declare the function again with your type, list its symbol in `ffi`,
-and run `check`. A Blood function needs a symbol (`@c_fn`) before C can call it. In a workspace, run `blood run app.main`:
+and run `check`. A Blood function needs a symbol (`@c_fn`) before C can call it. In a workspace, run
+`blood run app.main`:
 
 ```blood
 // workspace.blood
 Workspace { members: ["app", "sqlite"] }
-
 // app/package.blood
 Package {
     name: "app"
@@ -105,28 +126,26 @@ Package {
     ffi: Ffi { symbols: ["sqlite3_exec", "app_on_row"] }
     deps: [Dep { name: "sqlite", source: .Path { path: "../sqlite" }, allow_ffi: true }]
 }
-
 // app/main.blood
 namespace app
-
 @repr(C) @derive(Copy)
 struct Rows { count: i32 }
-
 extern service Sql {
     fn exec(
         db: Option<std.ffi.MutPtr<sqlite.sqlite3>>, sql: std.ffi.CStr,
-        row: std.ffi.CFn<fn(mut Rows, i32, std.ffi.Ptr<std.ffi.Ptr<u8>>, std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32>, mut rows: Rows, error: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>,
+        row: std.ffi.CFn<fn(mut Rows, i32, std.ffi.Ptr<std.ffi.Ptr<u8>>, std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32>,
+        mut rows: Rows, error: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>,
     ) -> i32 = "sqlite3_exec"
     @c_symbol("app_on_row")
     fn on_row() -> std.ffi.CFn<fn(mut Rows, i32, std.ffi.Ptr<std.ffi.Ptr<u8>>, std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32>
 }
-
 @c_fn("app_on_row")
-fn on_row(mut rows: Rows, columns: i32, values: std.ffi.Ptr<std.ffi.Ptr<u8>>, names: std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32 {
+fn on_row(
+    mut rows: Rows, columns: i32, values: std.ffi.Ptr<std.ffi.Ptr<u8>>, names: std.ffi.Ptr<std.ffi.Ptr<u8>>,
+) -> i32 {
     rows.count += 1
     0
 }
-
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { sqlite.C, Sql } {
         let db: Option<std.ffi.MutPtr<sqlite.sqlite3>> = .None
@@ -142,8 +161,6 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 ```console
 $ blood-bindgen check /usr/include/sqlite3.h app/main.blood sqlite/src/bindings.blood
 ```
-
-The programs in [examples](examples) also read text and feed `z_stream`.
 
 ## Types
 
@@ -163,60 +180,39 @@ The programs in [examples](examples) also read text and feed `z_stream`.
 
 A union is a `@repr(C, union)` struct: build it with one field, as in `number { f: 1.5 }`. Blood asks for
 `std.Unsafe` to read a `bool`, a struct or a union out of it.
+## Pointers
 
-A struct or union without a name is named after where it is: the type of `in` in `outer` is `outer_in`. The members of
-an anonymous `struct { int d; };` join the parent, as in C, if it is of the same kind and no field moves. Otherwise they are in `anon0`.
-C comments become `///` docs.
+C does not say what a pointer means, so `generate` guesses. A pointer that C may keep stays C's, `Ptr<T>` or
+`MutPtr<T>`. The rest is lent to C for the call, as a slice or a struct.
+The rules are in [AGENTS.md](AGENTS.md#details).
 
-C does not say what a pointer means. It stays C's, `Ptr<T>` or `MutPtr<T>`, if C may keep it: the function frees, is a
-`set`, returns an object, takes a callback or a `T **`, or writes a struct with pointers (text: only if it frees, or has
-a callback too). So does a struct that C returns, that starts a longer one (like `sockaddr`), lists functions, holds
-pointers C writes, or is a `key`. The rest is lent: numbers as a slice, a struct as one (a slice if plural or counted),
-`T **` as one output (not if a count is next to it and `T` is no struct). A mutable `void *` needs a count next to it.
-
-A wrong guess about lending is one flag away. `--pointer FUNCTION.PARAM` passes C's pointer and `--array FUNCTION.PARAM`
-lends a slice (not of pointers). Both take globs, can be repeated, are repeated by `verify`, and fail if they match
-nothing. `--pointer` wins over `--array`:
+If a guess is wrong, `--pointer FUNCTION.PARAM` passes C's pointer and `--array FUNCTION.PARAM` lends a slice (not of
+pointers). Both take globs, can be repeated, are repeated by `verify`, and fail if they match nothing. `--pointer` wins:
 
 ```console
-$ blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib --pointer 'compress*.source' --array 'crc32.buf'
+$ blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib \
+    --pointer 'compress*.source' --array 'crc32.buf'
 ```
-
-C remembers the address of a `z_stream` or a `uv_timer_t`, so make it in C memory, with `calloc`. The
-[zlib](examples/zlib/main.blood) and [libuv](examples/libuv/main.blood) examples do.
-
-For a `const` parameter, `opt.map { move p => std.ffi.Ptr.as_const(p) }` turns an `Option<MutPtr>` into its
-`Option<Ptr>`. A string constant is a `str`: pass `std.ffi.CStr.from_str(X)?`, with `std.mem.Arena` provided.
-
-`.None` is NULL: to have C fill a struct, pass a variable, `let s = Option.Some(T.zero())` and `f(mut s)`.
-`T.zero()` sets every member to zero (in a union, the first one).
 
 ## Limits
 
-- `verify` proves that both sides agree on layouts and calls. It cannot know who frees a pointer, how long C keeps
-  one, or if a rule above guessed wrong. Read the documentation of the C library.
 - Some headers do not show what C does: `LZ4_loadDict` and `ZSTD_CCtx_refPrefix` keep the buffer for a later call,
   `png_read_image` takes many rows through a `T **`, and `strcpy` returns a pointer into your buffer. Use `--pointer`.
-- Blood frees a buffer or a string after its last use. If C keeps the address of one, as `sqlite3_bind_text` with
+- Blood frees a buffer or a string after its last use. If C keeps its address, as `sqlite3_bind_text` with
   `SQLITE_STATIC` does, use C memory or `defer` a use of it.
-- `std.ffi.MutPtr.from_raw<T>(a.raw())` turns an `Address` back into a pointer: it needs `std.Unsafe`, and `ffi: Ffi {}`
-  in your package. To store a callback, do the same with `f.raw()` and pass the result to `Address.of`.
-- A slice that C writes cannot be NULL, and C does not know its length: pass at least what the function writes, which
-  is one element for an output such as `int *count`.
-- Variadic and inline functions are left out, and so are packed unions and bit-fields directly in a union. `report.json`
-  lists them. A struct or union that cannot be translated still works behind a pointer.
-- Bit-fields and unaligned members of packed structs are read with `T.name(s)` and written with
-  `T.set_name(mut s, v)`; an array also takes an index. Structs with them cross only behind a pointer.
-- Plain `char` is `u8` on Linux arm64 and `i8` elsewhere, as in C.
-- On macOS, a function that `__asm__` gives a name without a leading `_` is left out.
-- C++, Intel Macs and Windows are not supported yet.
-- Blood changes often. With a version that is not tested, `verify` still runs, and says so if it fails.
+- A slice that C writes cannot be NULL, and C does not know its length: pass at least what the function writes. A C
+  array type, such as `uuid_t`, is a slice too, and its length is not checked.
+- Variadic and inline functions, packed unions and bit-fields directly in a union are left out. A struct or union that
+  cannot be translated still works behind a pointer.
+- Plain `char` is `u8` on Linux arm64 and `i8` elsewhere, as in C. Generate the bindings again on each platform.
+- [AGENTS.md](AGENTS.md#details) covers bit-fields, packed structs and addresses kept in structs.
 
 ## Tested
 
-`verify` passes for the 9,620 functions and 906 structs that blood-bindgen binds in these 26 libraries, on CachyOS with
-clang 23: ALSA, bzip2, cairo, curl, Expat, GLFW, libgit2, libjpeg, libpng, libsodium, libuv, LZ4, ncurses, OpenSSL
-(EVP), Opus, PCRE2, PortAudio, Readline, SDL2, SDL3, SQLite, Vulkan, X11, xz, zlib, Zstandard. CI checks all but SDL3.
+`verify` passes for the 12,410 functions and 1,380 structs that blood-bindgen binds in the 33 libraries of
+[tests/libraries.txt](tests/libraries.txt), on Ubuntu 24.04 x86-64 with clang 18.1.3, Blood 0.0.23 and the headers of
+SDL 3.2.0. The CI file installs all of them but SDL3 on Linux.
+
 A library that does not work is the best bug report.
 [Open an issue](https://github.com/DiegoCraft26/blood-bindgen/issues), or [add it to the tests](CONTRIBUTING.md).
 

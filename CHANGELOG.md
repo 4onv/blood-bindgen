@@ -1,15 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
+### May break your code
+
+- Many signatures changed. A `const` pointer that was `@ptr mut x: [T]` is now `@ptr x: Option<[T]>`.
+- A pointer that C may keep is now C's own pointer. For example, zlib's `deflate` takes
+  `Option<std.ffi.MutPtr<z_stream>>`, not `mut Option<z_stream>`: make the stream in C memory. `--pointer` and
+  `--array` override the choice.
+- Generate your packages again. `verify` can fail on a folder that 0.1.0 wrote.
+
+### New
+
+- `check` compares bindings written by hand with the C header.
+- `generate --wrap` binds `static inline` functions, function pointers and global variables through C wrappers.
+- `--pointer FUNCTION.PARAM` and `--array FUNCTION.PARAM`.
+- Unions and bit-fields are bound. 0.1.0 left them out.
+- Structs have `T.zero()`.
 - Works with Blood 0.0.21 to 0.0.23. `verify` warns about any other version.
 - Linux arm64 and macOS arm64, for bindings generated on each.
-- Structs have `T.zero()`.
-- A `const T x[4]` parameter is read-only in Blood too.
-- `check` rejects a pointer or slice of `CStr`, and accepts your own struct where C takes `void *`.
+
+### Changed
+
 - `generate` fails if only macros were skipped and nothing was bound, and says so when there is no `--lib`.
-- `generate --wrap` binds `static inline` functions, function pointers and global variables through C wrappers.
-- A callback that takes or returns a callback keeps its type instead of a `void` pointer. A function whose callback returns one that Blood cannot describe is left out.
+- A callback that takes or returns a callback keeps its type instead of a `void` pointer. A function whose callback
+  returns one that Blood cannot describe is left out.
 
 ## 0.1.0
 

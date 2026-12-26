@@ -8,7 +8,13 @@
    package from your own, as the programs in [examples](examples) do.
 
 Each command prints one JSON object on stdout. If `ok` is false, read `details` and follow `fix`.
-Do not edit `bindings.blood`: change the command and generate again.
+Do not edit `bindings.blood` or `package.blood`: change the command and generate again. `generate` removes your edits.
+If C needs memory of its own (`calloc`, `strdup`), declare it in your own package and list it in that package's `ffi`
+symbols, as the programs in [examples](examples) do.
+
+`generate` and `verify` do not check `--lib`. A wrong name fails only when Blood links, in `blood test` or `blood run`.
+
+If `verify` fails on a folder that an older blood-bindgen wrote, run `generate` again.
 
 [README.md](README.md) explains how C types and pointers are translated, and how to use the bindings from another
 package.
@@ -54,5 +60,38 @@ blood-bindgen generate mine.h --name zlib --lib z --wrap --allow 'mine_*' --allo
 
 To check bindings that somebody wrote by hand, run `blood-bindgen check HEADER BINDINGS.blood`. An `unchecked` entry
 is not a correct one.
+
+## Details
+
+### Pointers
+
+C does not say what a pointer means. It stays C's, `Ptr<T>` or `MutPtr<T>`, if C may keep it: the function frees, is
+a `set`, returns an object, takes a callback or a `T **`, or writes a struct with pointers (text: only if it frees, or
+has a callback too). So does a struct that C returns, that starts a longer one (like `sockaddr`), lists functions,
+holds pointers C writes, or is a `key`. The rest is lent for the call: numbers as a slice, a struct as one (a slice if
+plural or counted), `T **` as one output (not if a count is next to it and `T` is no struct). A mutable `void *` needs
+a count next to it.
+
+### Structs and names
+
+A struct or union without a name is named after where it is: the type of `in` in `outer` is `outer_in`. The members
+of an anonymous `struct { int d; };` join the parent if it is of the same kind and no field moves; otherwise they are in
+`anon0`. C comments become `///` docs.
+
+`T.zero()` sets every member to zero (in a union, the first one). For a `const` parameter,
+`opt.map { move p => std.ffi.Ptr.as_const(p) }` turns an `Option<MutPtr>` into an `Option<Ptr>`. A string constant is
+a `str`: pass `std.ffi.CStr.from_str(X)?`, with `std.mem.Arena` provided.
+
+- `std.ffi.MutPtr.from_raw<T>(a.raw())` turns an `Address` back into a pointer: it needs `std.Unsafe`, and
+  `ffi: Ffi {}` in your package. To store a callback, do the same with `f.raw()` and pass the result to `Address.of`.
+- Bit-fields and unaligned members of packed structs are read with `T.name(s)` and written with
+  `T.set_name(mut s, v)`; an array also takes an index. Structs with them cross only behind a pointer.
+- On macOS, a function that `__asm__` gives a name without a leading `_` is left out.
+
+### `check`
+
+Functions are found by their symbol. A struct is paired with the C struct that the signatures put in its place, or else
+by an equal or similar name: confirm a guess with `--struct Blood=C`. `not_stated` lists what was not compared. `check`
+does not see `--wrap` symbols.
 
 To change blood-bindgen itself, read [CONTRIBUTING.md](CONTRIBUTING.md).
