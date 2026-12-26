@@ -208,7 +208,8 @@ $ blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib \
   array type, such as `uuid_t`, is a slice too, and its length is not checked.
 - Variadic and inline functions, packed unions and bit-fields directly in a union are left out. A struct or union that
   cannot be translated still works behind a pointer.
-- Plain `char` is `u8` on Linux arm64 and `i8` elsewhere, as in C. Generate the bindings again on each platform.
+- Plain `char` is `u8` on Linux arm64 and `i8` elsewhere, and `uint64_t` is `CULong` on Linux and `u64` on macOS, as in
+  C. Generate the bindings again on each platform.
 - [AGENTS.md](AGENTS.md#details) covers bit-fields, packed structs and addresses kept in structs.
 
 ## Tested

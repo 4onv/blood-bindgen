@@ -2,6 +2,7 @@
 
 import pathlib
 import platform
+import re
 import sys
 
 from blood_bindgen import target
@@ -20,9 +21,12 @@ def find(header: str) -> pathlib.Path | None:
 
 
 def native(blood: str) -> str:
-    """The examples and the README are written for x86-64, where `char` is signed."""
+    """The examples and the README are written for x86-64 Linux: `char` is signed, `uint64_t` is `unsigned long`."""
     if sys.platform == "linux" and platform.machine() == "aarch64":
         return blood.replace("Ptr<i8>", "Ptr<u8>")
+    if sys.platform == "darwin":
+        blood = re.sub(r"std\.ffi\.CULong\.from_u64\(([^()]*)\)", r"\1", blood)
+        return re.sub(r"(uv_timer_get_repeat\(.*\))\.to_u64\(\)", r"\1", blood)
     return blood
 
 

@@ -1,5 +1,6 @@
 /// A timer that counts to three and stops itself.
 /// Bindings: `blood-bindgen generate /usr/include/uv.h --name libuv --lib uv --allow 'uv_*' --allow 'UV_*' -o libuv`
+/// This is for Linux. On macOS `uint64_t` is `u64`: write `n` for `std.ffi.CULong.from_u64(n)`, and no `.to_u64()`.
 namespace app
 
 /// libuv keeps the address of every handle until it is closed, so a timer lives in C's heap.
