@@ -1,0 +1,44 @@
+/// A timer that counts to three and stops itself.
+/// Bindings: `blood-bindgen generate /usr/include/uv.h --name libuv --lib uv --allow 'uv_*' --allow 'UV_*' -o libuv`
+/// This is for Linux. On macOS `uint64_t` is `u64`: write `n` for `std.ffi.CULong.from_u64(n)`, and no `.to_u64()`.
+namespace app
+
+/// libuv keeps the address of every handle until it is closed, so a timer lives in C's heap.
+extern service Heap {
+    fn calloc(count: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<libuv.uv_timer_t>> = "calloc"
+    fn free(p: Option<std.ffi.MutPtr<libuv.uv_timer_t>>) = "free"
+}
+
+extern service Callbacks {
+    @c_symbol("app_tick") fn tick() -> std.ffi.CFn<fn(Option<std.ffi.MutPtr<libuv.uv_timer_t>>)>
+}
+
+/// The delay in milliseconds is also the counter: a handle has nowhere else to keep a number.
+@c_fn("app_tick")
+fn tick(timer: Option<std.ffi.MutPtr<libuv.uv_timer_t>>) needs { libuv.C } {
+    let count = libuv.C.uv_timer_get_repeat(timer.map { move p => std.ffi.Ptr.as_const(p) }).to_u64()
+    if count == 3 {
+        let _ = libuv.C.uv_timer_stop(timer)
+    } else {
+        libuv.C.uv_timer_set_repeat(timer, std.ffi.CULong.from_u64(count + 1))
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { libuv.C, Heap, Callbacks, std.Unsafe } {
+        let events = libuv.C.uv_default_loop()
+        let size = std.ffi.CSize.from_u64(std.mem.size_of<libuv.uv_timer_t>())
+        let .Some(timer) = Heap.calloc(std.ffi.CSize.from_u64(1), size) else { return }
+        defer Heap.free(.Some(timer))
+        let ms = std.ffi.CULong.from_u64(1)
+        assert libuv.C.uv_timer_init(events, .Some(timer)) == 0
+        assert libuv.C.uv_timer_start(.Some(timer), .Some(Callbacks.tick()), ms, ms) == 0
+        assert libuv.C.uv_run(events, libuv.UV_RUN_DEFAULT) == 0
+        let count = libuv.C.uv_timer_get_repeat(.Some(std.ffi.Ptr.as_const(timer))).to_u64()
+        std.sys.Stdio.write_out("the timer fired $count times\n")?
+
+        // Only after the loop runs again does libuv let go of the memory.
+        libuv.C.uv_close(.Some(std.ffi.MutPtr.from_raw<libuv.uv_handle_t>(timer.raw())), .None)
+        assert libuv.C.uv_run(events, libuv.UV_RUN_DEFAULT) == 0
+    }
+}

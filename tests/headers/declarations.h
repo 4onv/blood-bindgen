@@ -1,3 +1,4 @@
+// skipped on apple: renamed: symbol without the _ prefix
 // skipped: f: no prototype
 int f();
 int g(void);

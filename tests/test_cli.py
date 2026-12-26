@@ -1,13 +1,12 @@
 import json
 import os
-import pathlib
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
-EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 HEADER = """
 #define ANSWER 42
 #define GREETING "hi"
@@ -17,6 +16,10 @@ int move_point(point *p, const char *why, long delta);
 point origin(void);
 void log_all(const char *fmt, ...);
 """
+
+# What `verify` says, by the check that fails.
+LAYOUTS, REJECTED = "struct layouts differ from C", "Blood rejects the bindings"
+SIGNATURES, EDITED = "function signatures differ from C", "the package is not what generate writes"
 
 needs_blood = pytest.mark.skipif(shutil.which("blood") is None, reason="blood is not on PATH")
 
@@ -36,6 +39,23 @@ def tree(folder):
     return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
 
 
+def edit(path, good, bad, count=-1):
+    text = path.read_text(encoding="utf-8")
+    assert good in text, text
+    path.write_text(text.replace(good, bad, count), encoding="utf-8")
+
+
+def blood_test(package, name, header, source, tests):
+    """Link the C `source` of `header` into the package and run the Blood `tests` against it."""
+    (package / f"{name}.h").write_text(header)
+    (package / f"{name}.c").write_text(source)
+    (package / f"src/{name}_tests.blood").write_text(tests)
+    edit(package / "package.blood", "libs: []", f'c_sources: ["{name}.c"]')
+    edit(package / "package.blood", "symbols: [", f'symbols: ["{name}_*",')
+    r = subprocess.run(["blood", "test", "--db", package / ".store"], cwd=package, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 @pytest.fixture
 def header(tmp_path):
     path = tmp_path / "geo.h"
@@ -50,11 +70,6 @@ def test_generate_reports_counts_and_writes_the_package(header, tmp_path):
     assert set(tree(tmp_path / "out")) == {"package.blood", "report.json", "src/bindings.blood"}
     report = json.loads((tmp_path / "out/report.json").read_text())
     assert report["skipped"] == [{"name": "log_all", "kind": "function", "why": "variadic"}]
-
-
-def test_relative_header_path(header, tmp_path):
-    code, _, _ = cli("generate", "geo.h", "--name", "geo", "-o", "out", cwd=tmp_path)
-    assert code == 0
 
 
 @pytest.mark.parametrize(
@@ -74,7 +89,7 @@ def test_usage_errors_exit_2(args, header, tmp_path):
     code, out, r = cli(*args, cwd=tmp_path)
     assert code == 2
     assert out["ok"] is False
-    assert out["error"] and out["fix"] and isinstance(out["details"], list)
+    assert out["error"] != "unexpected error" and out["fix"] and isinstance(out["details"], list)
     assert r.stderr
 
 
@@ -110,45 +125,89 @@ def test_verify_with_include_and_define(tmp_path):
 
 @needs_blood
 @pytest.mark.parametrize(
-    "good, bad",
+    "good, bad, error",
     [
-        ("pub y: u16", "pub y: i16"),
-        ("pub y: u16", "pub y: u32"),
-        ("pub x: i32\n    pub y: u16", "pub y: u16\n    pub x: i32"),
-        ("[f64; 3]", "[f64; 2]"),
-        ("    pub label: Address\n", ""),
-        ("pub shown: bool\n    pub fixed: bool", "pub fixed: bool\n    pub shown: bool"),
-        ("delta: std.ffi.CLong) -> i32", "delta: std.ffi.CLong) -> i64"),
-        ("delta: std.ffi.CLong)", "delta: i32)"),
-        ('"origin"', '"move_point"'),
+        ("pub y: u16", "pub y: i16", LAYOUTS),
+        ("pub y: u16", "pub y: u32", LAYOUTS),
+        ("pub x: i32\n    pub y: u16", "pub y: u16\n    pub x: i32", LAYOUTS),
+        ("[f64; 3]", "[f64; 2]", LAYOUTS),
+        ("    pub label: Address\n", "", LAYOUTS),
+        ("pub shown: bool\n    pub fixed: bool", "pub fixed: bool\n    pub shown: bool", LAYOUTS),
+        ("delta: std.ffi.CLong) -> i32", "delta: std.ffi.CLong) -> i64", REJECTED),
+        ("delta: std.ffi.CLong)", "delta: i32)", REJECTED),
+        ('"origin"', '"move_point"', SIGNATURES),
     ],
     ids=["sign", "width", "order", "array", "missing", "bool", "result", "argument", "symbol"],
 )
-def test_verify_rejects_a_wrong_binding(good, bad, header, tmp_path):
+def test_verify_rejects_a_wrong_binding(good, bad, error, header, tmp_path):
     cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
     code, out, _ = cli("verify", tmp_path / "out")
     assert (code, out) == (0, {"ok": True, "structs_checked": 1, "functions_checked": 2})
-    bindings = tmp_path / "out/src/bindings.blood"
-    text = bindings.read_text()
-    assert good in text
-    bindings.write_text(text.replace(good, bad))
+    edit(tmp_path / "out/src/bindings.blood", good, bad)
     code, out, _ = cli("verify", tmp_path / "out")
-    assert code == 1 and out["details"] and out["fix"]
+    assert (code, out["error"]) == (1, error) and out["details"] and out["fix"], out
 
 
 @needs_blood
 @pytest.mark.parametrize(
-    "name, header, lib", [("zlib", "zlib.h", "z"), ("sqlite", "sqlite3.h", "sqlite3"), ("zstd", "zstd.h", "zstd")]
+    "file, good, bad, error",
+    [
+        ("native/wrappers.c", "return counter;", "return other;", EDITED),
+        ("native/wrappers.c", "(add)(bindgen_0, bindgen_1)", "(add)(bindgen_1, bindgen_0)", EDITED),
+        ("src/bindings.blood", '"w_wrap_counter"', '"w_wrap_other"', SIGNATURES),
+        ("src/bindings.blood", "fn(i32) -> i32", "fn(i64) -> i32", REJECTED),
+        ("package.blood", 'c_sources: ["native/wrappers.c"], ', "", EDITED),
+    ],
+    ids=["variable", "arguments", "symbol", "callback", "not compiled"],
 )
-def test_example_calls_the_library(name, header, lib, tmp_path):
-    path = pathlib.Path("/usr/include", header)
-    if not path.is_file():
-        pytest.skip(f"{path} is not installed")
-    code, out, _ = cli("generate", path, "--name", name, "--lib", lib, "-o", tmp_path)
+def test_verify_rejects_a_wrong_wrapper(file, good, bad, error, tmp_path):
+    source = """extern int counter; extern int other;
+static inline int add(int a, int b) { return a - b; }
+int (*pick(void))(int);
+"""
+    generated(source, tmp_path, "--wrap", "--name", "w")
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
-    shutil.copy(EXAMPLES / f"{name}_tests.blood", tmp_path / "src")
-    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=tmp_path, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
+    edit(tmp_path / "out" / file, good, bad)
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert (code, out["error"]) == (1, error) and out["details"] and out["fix"], out
+
+
+def test_wrap_is_off_by_default(tmp_path):
+    _, skipped = generated("static inline int one(void) { return 1; }\nextern int counter;\n", tmp_path)
+    assert skipped == {"one": "static inline", "counter": "global variable"}
+    assert not (tmp_path / "out/native").exists()
+
+
+# What arm64 Linux passes the same way as something else.
+@needs_blood
+@pytest.mark.parametrize(
+    "good, bad, error",
+    [
+        ("fn low(x: i8)", "fn low(x: u8)", REJECTED),
+        ("-> i8 =", "-> u8 =", REJECTED),
+        ("on: bool", "on: u8", REJECTED),
+        ("move x: big", "mut x: Option<big>", REJECTED),
+        ("[f32; 3]", "[f32; 2]", LAYOUTS),
+        ("move x: three", "move x: two", REJECTED),
+    ],
+    ids=["argument-sign", "result-sign", "bool", "copy", "float-array", "float-struct"],
+)
+def test_verify_rejects_what_registers_hide(good, bad, error, tmp_path):
+    source = """typedef struct { long a, b, c; } big;
+typedef struct { float v[3]; } three;
+typedef struct { float v[2]; } two;
+signed char low(signed char x);
+int flag(_Bool on);
+int first(big x);
+int length(three x);
+int other(two x);
+"""
+    text, _ = generated(source, tmp_path)
+    assert good in text
+    (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad, 1))
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert (code, out["error"]) == (1, error) and out["details"], out
 
 
 def generated(source, tmp_path, *args):
@@ -164,7 +223,6 @@ def test_omissions_are_reported(tmp_path):
         """#include <stdarg.h>
 extern int counter;
 #define SQUARE(x) ((x) * (x))
-union number { int i; float f; };
 int print_all(const char *format, va_list args);
 int sum(int values[4][4]);
 void ok(void);
@@ -174,7 +232,6 @@ void ok(void);
     assert skipped == {
         "counter": "global variable",
         "SQUARE": "function-like macro",
-        "number": "union",
         "print_all": "va_list",
         "sum": "array parameter",
     }
@@ -184,9 +241,8 @@ void ok(void);
     "c, blood",
     [
         ("int f(const struct s *a);", "a: Option<s>"),
-        ("int f(struct s *a);", "mut a: Option<s>"),
         ("int f(struct s *file, unsigned long offset);", "mut file: Option<s>, offset: std.ffi.CULong"),
-        ("int f(void **out, unsigned long size);", "mut out: Option<std.ffi.MutPtr<()>>, size: std.ffi.CULong"),
+        ("int f(void **out, unsigned long n);", "out: Option<std.ffi.MutPtr<std.ffi.MutPtr<()>>>, n: std.ffi.CULong"),
         ("typedef unsigned long size_t; int f(size_t *used);", "@ptr mut used: [std.ffi.CSize]"),
         ("void f(void (*done)(struct s value));", "done: Option<std.ffi.CFn<fn(move s)>>"),
         ("int f(struct s *items, int count);", "@ptr mut items: [s], count: i32"),
@@ -207,14 +263,27 @@ def test_what_a_pointer_means(c, blood, tmp_path):
     assert f"fn f({blood})" in text
 
 
-def test_macro_does_not_hide_a_function(tmp_path):
-    text, skipped = generated("int next(int x);\n#define next(x) (x)\n", tmp_path)
-    assert "fn next(x: i32) -> i32" in text and not skipped
+@pytest.mark.parametrize(
+    "c, line",
+    [
+        ("int next(int x);\n#define next(x) (x)\n", "fn next(x: i32) -> i32"),
+        (
+            "void f(const int a[4], const char b[], int c[2]);\n",
+            "fn f(@ptr a: Option<[i32]>, b: Option<std.ffi.CStr>, @ptr mut c: [i32])",
+        ),
+    ],
+    ids=["a macro does not hide a function", "const arrays stay const"],
+)
+def test_declaration(c, line, tmp_path):
+    text, skipped = generated(c, tmp_path)
+    assert line in text and not skipped
 
 
-def test_nothing_to_bind_exits_2(header, tmp_path):
-    code, out, _ = cli("generate", header, "--name", "geo", "--allow", "nothing*", "-o", tmp_path / "out")
-    assert code == 2 and "--allow" in out["fix"]
+@pytest.mark.parametrize("source, args", [(HEADER, ["--allow", "nothing*"]), ("#define SQUARE(x) ((x) * (x))\n", [])])
+def test_nothing_to_bind_exits_2(source, args, tmp_path):
+    (tmp_path / "case.h").write_text(source)
+    code, out, _ = cli("generate", "case.h", "--name", "case", "-o", "out", *args, cwd=tmp_path)
+    assert (code, out["error"]) == (2, "nothing to bind") and "--allow" in out["fix"], out
 
 
 @needs_blood
@@ -230,3 +299,163 @@ def test_enum_constants_fit_enum_parameters(tmp_path):
         ["blood", "check", "--db", tmp_path / ".store"], cwd=tmp_path / "out", capture_output=True, text=True
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+COMMENTED = """\
+/** A point. */
+typedef struct point {
+    int x; /* from the left */
+} point;
+typedef struct handle handle; // opaque
+
+/* Window functions */
+int open_window(void);   // Open it
+void close_window(void); // Close it
+
+/// @brief Adds `*/` to /* and "\u00e9" \\.\r
+/// @param[in] a first
+/// @returns the sum
+int add(int a);
+
+/******** Misc ********/
+int misc(void);
+int below(void);
+/*
+   below() is documented under it.
+*/
+
+/* Error codes */
+#define OK 0
+#define BAD 1 /* broken */
+"""
+
+
+def test_comments_become_docs(tmp_path):
+    text, _ = generated(COMMENTED, tmp_path)
+    assert "/// A point.\n@repr(C)" in text
+    assert "    /// from the left\n    pub x: i32" in text
+    assert "/// opaque\n/// Opaque C type" in text
+    assert '    /// Adds `*/` to /* and "\u00e9" \\.\n    /// `a`: first\n    /// Returns: the sum\n    fn add' in text
+    assert "    /// below() is documented under it.\n    fn below" in text
+    assert "    /// Open it\n    fn open_window" in text
+    assert "/// broken\npub const BAD" in text
+    assert "Window functions" not in text and "Misc" not in text and "Error codes" not in text
+
+
+@needs_blood
+@pytest.mark.parametrize(
+    "good, bad",
+    [("    /// Open it", "    Open it"), ("/// A point.\n", "/// A point.\n\n")],
+    ids=["unescaped", "detached"],
+)
+def test_verify_rejects_a_broken_doc(good, bad, tmp_path):
+    text, _ = generated(COMMENTED, tmp_path)
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+    assert good in text
+    (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad), encoding="utf-8")
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert (code, out["error"]) == (1, REJECTED), out
+
+
+@pytest.mark.parametrize("args, warned", [([], True), (["--lib", "m"], False)], ids=["without", "with"])
+def test_a_missing_lib_is_mentioned(args, warned, header, tmp_path):
+    code, _, r = cli("generate", header, "--name", "geo", "-o", tmp_path / "new/out", *args)
+    assert code == 0 and ("no --lib" in r.stderr) == warned
+
+
+@needs_blood
+def test_zero_fills_every_member(tmp_path):
+    generated("struct in { char c[3]; };\nstruct s { long n; struct in i[2]; void *p; int b : 3; };\n", tmp_path)
+    (tmp_path / "out/src/case_tests.blood").write_text(
+        'namespace case\n\ntest "zero" {\n    let v = s.zero()\n'
+        "    assert v.n == 0 && v.i[1].c[2] == 0 && v.p.raw() == 0 && s.b(v) == 0\n}\n"
+    )
+    r = subprocess.run(["blood", "test", "--db", ".store"], cwd=tmp_path / "out", capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("file", ["package.blood", "src/bindings.blood"])
+def test_generate_keeps_the_files_of_the_user(file, header, tmp_path):
+    mine = tmp_path / "out" / file
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine")
+    code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    assert code == 2 and out["details"] == [str(mine)], out
+    assert tree(tmp_path / "out") == {file: b"mine"}
+
+
+def blood_of_version(version, tmp_path, otherwise):
+    """PATH with a `blood` that reports `version` and runs the shell line `otherwise` for anything else."""
+    script = tmp_path / "bin/blood"
+    script.parent.mkdir()
+    script.write_text(f'#!/bin/sh\n[ "$1" = --version ] && echo "blood {version} (#0)" && exit\n{otherwise}\n')
+    script.chmod(0o755)
+    return {"PATH": f"{script.parent}{os.pathsep}{os.environ['PATH']}"}
+
+
+@pytest.mark.parametrize("version, doubted", [("9.9.9", True), ("0.0.23", False)], ids=["untested", "tested"])
+def test_a_failure_with_an_untested_blood_says_so(version, doubted, header, tmp_path):
+    cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    code, out, r = cli("verify", tmp_path / "out", env=blood_of_version(version, tmp_path, "echo broken >&2; exit 1"))
+    assert code == 1 and out["details"]
+    assert ("Blood 9.9.9 is not tested" in out["details"][0]) == doubted, out
+    assert ("not tested" in r.stderr) == doubted, r.stderr
+
+
+@needs_blood
+def test_verify_goes_on_with_an_untested_blood(header, tmp_path):
+    cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    env = blood_of_version("9.9.9", tmp_path, f'exec "{shutil.which("blood")}" "$@"')
+    code, out, r = cli("verify", tmp_path / "out", env=env)
+    assert (code, out["ok"]) == (0, True), out
+    assert len(r.stderr.splitlines()) == 1 and "Blood 9.9.9 is not tested" in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("report", ["", "[]", "null", "{}", '{"options": null}', '{"options": {"header": 1}}'])
+def test_verify_with_a_broken_report(report, tmp_path):
+    (tmp_path / "report.json").write_text(report)
+    code, out, _ = cli("verify", tmp_path)
+    assert (code, out["error"]) == (2, "report.json not found or invalid"), out
+
+
+def test_verify_with_bindings_that_are_not_text(header, tmp_path):
+    cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    with open(tmp_path / "out/src/bindings.blood", "ab") as f:
+        f.write(b"// \xff\n")
+    code, out, _ = cli("verify", tmp_path / "out")
+    assert (code, out["error"]) == (1, EDITED), out
+
+
+def test_any_other_error_is_json_too(header):
+    code, out, _ = cli("generate", header, "--name", "geo", "-o", header / "out")
+    assert (code, out["error"]) == (2, "unexpected error"), out
+
+
+def test_out_is_a_file(header, tmp_path):
+    (tmp_path / "out").write_text("mine")
+    code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    assert (code, out["error"]) == (2, "-o is not a folder"), out
+
+
+@pytest.mark.parametrize(
+    "text, fix",
+    [
+        ("namespace x { int f(); }", "C++"),
+        ("#include <string>", "C++"),
+        ("int f(size_t n);", "--include"),
+        ('#error "Only <y.h> can be included directly."', "--allow"),
+        ("#error NEEDED", "-D"),
+    ],
+)
+def test_what_to_do_about_a_header_that_does_not_compile(text, fix, tmp_path):
+    (tmp_path / "x.h").write_text(text)
+    code, out, _ = cli("generate", tmp_path / "x.h", "--name", "x", "-o", tmp_path / "out")
+    assert code == 2 and fix in out["fix"], out
+
+
+def test_a_long_run_of_line_comments_is_fast(tmp_path):
+    (tmp_path / "x.h").write_text("// text\n" * 20000 + "int f(void);\n")
+    start = time.monotonic()
+    assert cli("generate", tmp_path / "x.h", "--name", "x", "-o", tmp_path / "out")[0] == 0
+    assert time.monotonic() - start < 20

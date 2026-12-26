@@ -1,16 +1,16 @@
 ---
 name: A C library does not work
-about: generate or verify fails, or a binding is wrong
+about: generate, verify or check fails, or a binding is wrong
 labels: library
 ---
 
 **Library, version and header**
 
-**Command and its output**
+**Command and its output** (the JSON and the messages)
 
 **Smallest header that shows the problem**
 
 ```c
 ```
 
-**Versions** (`blood --version`, `clang --version`)
+**System and versions** (OS and CPU, `blood --version`, `clang --version`, commit of blood-bindgen)

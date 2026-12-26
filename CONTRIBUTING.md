@@ -4,9 +4,11 @@ The most useful contribution is a C header that blood-bindgen gets wrong.
 
 ## Set up
 
-Install clang and Blood 0.0.23, then:
+Install git, clang and [Blood](README.md#install) 0.0.23. For all the tests but SDL3's, also install the
+packages in [.github/workflows/ci.yml](.github/workflows/ci.yml). Then:
 
 ```sh
+git clone https://github.com/DiegoCraft26/blood-bindgen && cd blood-bindgen
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e '.[test]'
 pytest -rs
@@ -21,12 +23,13 @@ left out:
 
 ```c
 // skipped: p: packed or aligned struct
-struct __attribute__((packed)) p { char a; int b; };
+struct __attribute__((aligned(16))) p { char a; int b; };
 int f(struct p *x);
 ```
 
-`pytest -k NAME` generates the bindings and verifies them against C. Fix the problem, or open the pull request with
-only the failing case.
+`pytest tests/test_headers.py -k NAME` generates the bindings for `tests/headers/NAME.h` and verifies them against C.
+A `// flags: ...` line adds options to `generate`. The TEXT of a `// has: TEXT` line must be in the bindings. A
+`// skipped on x86-64:` or `// skipped on apple:` line counts only there. Fix the problem, or open the pull request with only the failing case.
 
 To add a library, add a line to `tests/libraries.txt`.
 
@@ -34,11 +37,22 @@ To add a library, add a line to `tests/libraries.txt`.
 
 | Module | Job |
 |---|---|
-| `header.py` | Reads the header with libclang |
+| `header.py` | Walks the header with libclang and fills the model |
+| `pointers.py` | The pointer rules of AGENTS.md |
+| `layout.py` | Sizes, alignment, registers, unions and bit-fields |
+| `ctype.py` | Questions about C types that several modules ask |
 | `model.py` | What the header declares |
-| `blood.py` | Everything that depends on Blood's syntax or command line |
-| `probes.py` | The C side of the checks |
+| `names.py` | Names everything in Blood, without collisions |
+| `comments.py` | Finds the comment of each declaration |
+| `wrap.py` | The C wrappers of `--wrap` |
+| `blood.py` | Blood's syntax and command line |
+| `verify.py` | `verify`: runs the checks of a generated package |
+| `probes.py` | The C side of the checks, and how clang is run |
 | `abi.py` | Compares how Blood and clang pass arguments |
+| `source.py` | Reads Blood declarations |
+| `check.py` | Compares them with the header, for `check` and `verify` |
+| `cli.py` | The commands and their JSON |
+| `target.py` | What differs between platforms |
 
 ## Rules
 

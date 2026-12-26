@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.2.0
+
+### May break your code
+
+- Many signatures changed. A `const T x[]` that was `@ptr mut x: [T]` is now `@ptr x: Option<[T]>`.
+- A pointer that C may keep is now C's own pointer. For example, zlib's `deflate` takes
+  `Option<std.ffi.MutPtr<z_stream>>`, not `mut Option<z_stream>`: make the stream in C memory. `--pointer` and
+  `--array` override the choice.
+- Generate your packages again. `verify` can fail on a folder that 0.1.0 wrote.
+
+### New
+
+- `check` compares bindings written by hand with the C header.
+- `generate --wrap` binds `static inline` functions, function pointers and global variables through C wrappers.
+- `--pointer FUNCTION.PARAM` and `--array FUNCTION.PARAM`.
+- Unions, bit-fields, anonymous structs, and constants that are floats or strings with escapes are bound. 0.1.0 left
+  them out.
+- The comments of the header are copied to the bindings.
+- Structs have `T.zero()`.
+- Works with Blood 0.0.21 to 0.0.23. `verify` warns about any other version.
+- Linux arm64 and macOS arm64, for bindings generated on each.
+
+### Changed
+
+- `generate` fails if only macros were skipped and nothing was bound, and warns when there is no `--lib`.
+- A callback that takes or returns a callback keeps its type instead of a `void` pointer. A function whose callback
+  returns one that Blood cannot describe is left out.
+
 ## 0.1.0
 
 First release, for Blood 0.0.23 on Linux x86-64.

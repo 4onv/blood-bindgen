@@ -1,0 +1,87 @@
+/// Compresses and restores text through zlib's streams, a small block at a time.
+/// Bindings: `blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib`
+namespace app
+
+/// zlib remembers the address of a stream, and a stream holds those of its buffers, so all of them live in C's heap.
+extern service Heap {
+    fn new_stream(count: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<zlib.z_stream>> = "calloc"
+    fn free_stream(p: Option<std.ffi.MutPtr<zlib.z_stream>>) = "free"
+    fn malloc(size: std.ffi.CSize) -> Option<std.ffi.MutPtr<u8>> = "malloc"
+    fn free(p: Option<std.ffi.MutPtr<u8>>) = "free"
+    fn copy_in(to: std.ffi.MutPtr<u8>, @ptr from: [u8], size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "memcpy"
+    fn copy_out(@ptr mut to: [u8], from: std.ffi.MutPtr<u8>, size: std.ffi.CSize) -> std.ffi.MutPtr<u8> = "memcpy"
+}
+
+@derive(Copy)
+struct ZError { code: i32 }
+
+const BLOCK: u32 = 64
+
+/// Feeds `input` to an open stream and collects what comes out.
+fn pump(stream: std.ffi.MutPtr<zlib.z_stream>, input: [u8], compress: bool) -> Vec<u8> needs { Heap, zlib.C, std.Unsafe } fails { ZError } {
+    let size = std.ffi.CSize.from_u64(BLOCK.to_u64())
+    let .Some(from) = Heap.malloc(size) else { fail ZError { code: zlib.Z_MEM_ERROR } }
+    defer Heap.free(.Some(from))
+    let .Some(to) = Heap.malloc(size) else { fail ZError { code: zlib.Z_MEM_ERROR } }
+    defer Heap.free(.Some(to))
+    let out: Vec<u8> = []
+    let read: u64 = 0
+    while true {
+        let z = stream.read()
+        if z.avail_in == 0 && read < input.len() {
+            let n = std.num.min(input.len() - read, BLOCK.to_u64())
+            Heap.copy_in(from, input[read..read + n], std.ffi.CSize.from_u64(n))
+            z.next_in = zlib.Address.of(from)
+            z.avail_in = n.to_u32()
+            read += n
+        }
+        z.next_out = zlib.Address.of(to)
+        z.avail_out = BLOCK
+        stream.write(z)
+        let flush = if read == input.len() { zlib.Z_FINISH } else { zlib.Z_NO_FLUSH }
+        let code = if compress { zlib.C.deflate(.Some(stream), flush) } else { zlib.C.inflate(.Some(stream), zlib.Z_NO_FLUSH) }
+        let n = (BLOCK - stream.read().avail_out).to_u64()
+        let block: [u8; 64] = [0; 64]
+        Heap.copy_out(mut block, to, std.ffi.CSize.from_u64(n))
+        for b in block[0..n] { out.push(b) }
+        if code == zlib.Z_STREAM_END { break }
+        if code != zlib.Z_OK { fail ZError { code } }
+    }
+    out
+}
+
+fn new_stream() -> std.ffi.MutPtr<zlib.z_stream> needs { Heap } fails { ZError } {
+    let one = std.ffi.CSize.from_u64(1)
+    let .Some(z) = Heap.new_stream(one, std.ffi.CSize.from_u64(std.mem.size_of<zlib.z_stream>())) else { fail ZError { code: zlib.Z_MEM_ERROR } }
+    z
+}
+
+fn deflate(input: [u8]) -> Vec<u8> needs { Heap, zlib.C, std.Unsafe } fails { ZError } {
+    let z = new_stream()?
+    defer Heap.free_stream(.Some(z))
+    let code = zlib.C.deflateInit_(.Some(z), zlib.Z_BEST_COMPRESSION, zlib.C.zlibVersion(), std.mem.size_of<zlib.z_stream>().to_i32())
+    if code != zlib.Z_OK { fail ZError { code } }
+    defer zlib.C.deflateEnd(.Some(z))
+    pump(z, input, true)?
+}
+
+fn inflate(input: [u8]) -> Vec<u8> needs { Heap, zlib.C, std.Unsafe } fails { ZError } {
+    let z = new_stream()?
+    defer Heap.free_stream(.Some(z))
+    let code = zlib.C.inflateInit_(.Some(z), zlib.C.zlibVersion(), std.mem.size_of<zlib.z_stream>().to_i32())
+    if code != zlib.Z_OK { fail ZError { code } }
+    defer zlib.C.inflateEnd(.Some(z))
+    pump(z, input, false)?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, ZError } {
+    provide { Heap, zlib.C, std.Unsafe } {
+        let text: Vec<u8> = []
+        for i in 0..2000u64 { std.Vec.append_move(mut text, std.bytes.of_str("line $i\n")) }
+        let packed = deflate(text)?
+        let back = inflate(packed)?
+        assert back == text
+        std.sys.Stdio.write_out("${text.len()} -> ${packed.len()} -> ${back.len()} bytes\n")?
+        try { let _ = inflate(text)? } catch { ZError { code } => std.sys.Stdio.write_out("bad input: $code\n")? }
+    }
+}

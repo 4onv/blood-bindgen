@@ -1,0 +1,87 @@
+/// Queries with bound parameters, read row by row and with a callback.
+/// Bindings: `blood-bindgen generate /usr/include/sqlite3.h --name sqlite --lib sqlite3 -o sqlite`
+namespace app
+
+/// Two functions of SQLite with better types than the generated ones: the text is a C string, and the
+/// callback of `sqlite3_exec` gets our own struct instead of `void *`.
+extern service Sql {
+    fn column_text(stmt: Option<std.ffi.MutPtr<sqlite.sqlite3_stmt>>, column: i32) -> Option<std.ffi.CStr> = "sqlite3_column_text"
+    // `char *` is `i8` here. On Linux arm64, where `char` is unsigned, write `u8`.
+    fn each(
+        db: Option<std.ffi.MutPtr<sqlite.sqlite3>>, sql: std.ffi.CStr,
+        row: std.ffi.CFn<fn(mut Totals, i32, std.ffi.Ptr<std.ffi.Ptr<u8>>, std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32>,
+        mut totals: Totals, error: Option<std.ffi.MutPtr<std.ffi.MutPtr<i8>>>,
+    ) -> i32 = "sqlite3_exec"
+    @c_symbol("app_on_row")
+    fn on_row() -> std.ffi.CFn<fn(mut Totals, i32, std.ffi.Ptr<std.ffi.Ptr<u8>>, std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32>
+}
+
+@repr(C) @derive(Copy)
+struct Totals { rows: u64, bytes: u64 }
+
+@derive(Copy)
+struct SqlError { code: i32 }
+
+/// SQLite calls this for every row. `values` has one string for each column.
+@c_fn("app_on_row")
+fn on_row(mut totals: Totals, columns: i32, values: std.ffi.Ptr<std.ffi.Ptr<u8>>, names: std.ffi.Ptr<std.ffi.Ptr<u8>>) -> i32 {
+    totals.rows += 1
+    provide { std.Unsafe } {
+        let text = values.read()
+        let length: u64 = 0
+        while text.read_at(length) != 0u8 { length += 1 }
+        totals.bytes += length
+    }
+    0
+}
+
+/// Prints SQLite's own message and fails, unless `code` says that all is well.
+fn check(db: Option<std.ffi.MutPtr<sqlite.sqlite3>>, code: i32) needs { sqlite.C, std.sys.Stdio } fails { SqlError, std.Malformed } {
+    if code == sqlite.SQLITE_OK || code == sqlite.SQLITE_DONE { return }
+    if sqlite.C.sqlite3_errmsg(db) is .Some(message) { std.sys.Stdio.eprintln("sqlite: ${message.to_str()?}") }
+    fail SqlError { code }
+}
+
+fn prepare(db: Option<std.ffi.MutPtr<sqlite.sqlite3>>, sql: std.ffi.CStr) -> Option<std.ffi.MutPtr<sqlite.sqlite3_stmt>> needs { sqlite.C, std.sys.Stdio } fails { SqlError, std.Malformed } {
+    let stmt: Option<std.ffi.MutPtr<sqlite.sqlite3_stmt>> = .None
+    let tail: Option<std.ffi.Ptr<i8>> = .None
+    check(db, sqlite.C.sqlite3_prepare_v2(db, .Some(sql), -1, mut stmt, mut tail))?
+    stmt
+}
+
+pub fn main() needs { std.sys.Stdio } fails { SqlError, std.Malformed, std.sys.IoError } {
+    provide { sqlite.C, Sql, std.mem.Arena } {
+        let db: Option<std.ffi.MutPtr<sqlite.sqlite3>> = .None
+        check(db, sqlite.C.sqlite3_open(.Some(c":memory:"), mut db))?
+        defer sqlite.C.sqlite3_close(db)
+        let create = c"CREATE TABLE books (title TEXT, year INT)"
+        check(db, sqlite.C.sqlite3_exec(db, .Some(create), .None, .None, mut .None))?
+
+        let insert = prepare(db, c"INSERT INTO books VALUES (?, ?)")?
+        defer sqlite.C.sqlite3_finalize(insert)
+        let books: Vec<(str, i32)> = [("Pedro Páramo", 1955), ("Rayuela", 1963), ("2666", 2004)]
+        for book in books {
+            // `.None` is SQLITE_STATIC: SQLite keeps the address, so the Arena must outlive the step.
+            let title = std.ffi.CStr.from_str(book.0)?
+            check(db, sqlite.C.sqlite3_bind_text(insert, 1, .Some(title), -1, .None))?
+            check(db, sqlite.C.sqlite3_bind_int(insert, 2, book.1))?
+            check(db, sqlite.C.sqlite3_step(insert))?
+            check(db, sqlite.C.sqlite3_reset(insert))?
+        }
+
+        let select = prepare(db, c"SELECT title, year FROM books WHERE year < ? ORDER BY year DESC")?
+        defer sqlite.C.sqlite3_finalize(select)
+        check(db, sqlite.C.sqlite3_bind_int(select, 1, 2000))?
+        let step = sqlite.C.sqlite3_step(select)
+        while step == sqlite.SQLITE_ROW {
+            let title = match Sql.column_text(select, 0) { .Some(t) => t.to_str()?, .None => "NULL" }
+            std.sys.Stdio.write_out("$title, ${sqlite.C.sqlite3_column_int(select, 1)}\n")?
+            step = sqlite.C.sqlite3_step(select)
+        }
+        check(db, step)?
+
+        let totals = Totals { rows: 0, bytes: 0 }
+        check(db, Sql.each(db, c"SELECT title FROM books", Sql.on_row(), mut totals, .None))?
+        std.sys.Stdio.write_out("${totals.rows} rows, ${totals.bytes} bytes of titles\n")?
+    }
+}

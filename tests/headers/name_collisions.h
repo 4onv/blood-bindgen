@@ -8,3 +8,6 @@ struct Option { int a; };
 int o(struct Option *x);
 struct Address { int street; };
 int ad(struct Address *a);
+// skipped: dyn: empty struct
+struct dyn {};
+int d(struct dyn *x);

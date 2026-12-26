@@ -29,6 +29,27 @@ class Record:
 
 
 @dataclass(frozen=True)
+class Storage:
+    """Bytes that only accessors read, and padding."""
+
+    count: int
+    unit: int = 1
+
+
+@dataclass(frozen=True)
+class Member:
+    """A bit-field or an unaligned member, read and written by generated functions."""
+
+    name: str  # in C
+    type: object  # a Scalar, an Address, or an Array of them
+    storage: str
+    offset: int  # in bits, from the start of the storage
+    width: int  # bits of one value
+    setter: str
+    getter: str  # `name`, unless Blood reserves it
+
+
+@dataclass(frozen=True)
 class Void:
     """A pointee that Blood cannot describe: void, unions, functions."""
 
@@ -70,22 +91,43 @@ class Function:
     symbol: str  # differs from the name if the header renames it with __asm__
     params: list[Param]
     result: object | None
+    prototype: str = ""  # these three only for a C wrapper, see wrap.py
+    body: str = ""
+    variable: str = ""  # the global variable that a wrapper reads or writes
 
 
 @dataclass
 class Struct:
     name: str
-    c_name: str
+    c_name: str | None  # None for a type without a C name, which its parent's checks cover
     size: int
     align: int
     fields: list[tuple[str, object]]
+    members: list[Member] = field(default_factory=list)
+    union: bool = False
+    unnamed: frozenset[str] = frozenset()  # fields that hold a C anonymous member, so C paths skip them
+
+
+def holds(structs, t, wanted) -> bool:
+    """Whether `wanted` is true of a type that is in `t`, at any depth."""
+    if isinstance(t, Array):
+        return holds(structs, t.element, wanted)
+    if isinstance(t, Record):
+        return any(holds(structs, x, wanted) for _, x in structs[t.name].fields)
+    return wanted(t)
+
+
+def has_storage(structs, t) -> bool:
+    """Such a struct is bound behind pointers only: C may pass it in other registers than Blood."""
+    return holds(structs, t, lambda x: isinstance(x, Storage))
 
 
 @dataclass
 class Constant:
     name: str
-    kind: str  # an integer Scalar.kind, or "string"
-    value: int | bytes
+    kind: str  # an integer Scalar.kind, "bool", "f32", "f64" or "string"
+    value: int | bytes  # the bits of a float
+    blood: str = ""  # its name in Blood, see names.py
 
 
 @dataclass
@@ -95,3 +137,6 @@ class Library:
     functions: list[Function] = field(default_factory=list)
     constants: list[Constant] = field(default_factory=list)
     skipped: list[dict] = field(default_factory=list)
+    docs: dict[tuple, str] = field(default_factory=dict)  # see comments.collect
+    macros: set[str] = field(default_factory=set)
+    probe: str = "bindgen"  # the start of the symbols of probe.c

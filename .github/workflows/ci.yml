@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    - cron: "0 12 * * 1"
+    - cron: "0 12 * * *"
   workflow_dispatch:
 
 permissions:
@@ -13,13 +13,21 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
         python: ["3.11", "3.13"]
+        blood: ["0.0.23"]
+        include:
+          - {os: ubuntu-24.04, archive: linux-x86_64}
+          - {os: ubuntu-24.04-arm, archive: linux-arm64}
+          - {os: macos-15, archive: macos-arm64}
+          # The oldest in TESTED.
+          - {os: ubuntu-24.04, archive: linux-x86_64, python: "3.11", blood: "0.0.21"}
     env:
-      BLOOD_VERSION: "0.0.23"
+      BLOOD_VERSION: ${{ matrix.blood }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,22 +35,31 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
-      - name: Install clang and the libraries in tests/libraries.txt
+      - &libraries
+        name: Install clang and the libraries in tests/libraries.txt
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang libasound2-dev libbz2-dev libcairo2-dev libcurl4-openssl-dev libexpat1-dev \
             libgit2-dev libglfw3-dev libjpeg-dev liblz4-dev liblzma-dev libncurses-dev libopus-dev libpcre2-dev \
             libpng-dev libreadline-dev libsdl2-dev libsodium-dev libsqlite3-dev libssl-dev libuv1-dev libvulkan-dev \
-            libx11-dev libzstd-dev portaudio19-dev zlib1g-dev
+            libx11-dev libzstd-dev portaudio19-dev zlib1g-dev \
+            libbrotli-dev libglib2.0-dev libjack-jackd2-dev libmariadb-dev libmicrohttpd-dev libsystemd-dev libxcb1-dev
+      # Apple's clang and the SDK are already there. Homebrew has what the SDK lacks.
+      - name: Install the libraries in tests/libraries.txt
+        if: runner.os == 'macOS'
+        run: |
+          brew install cairo glfw jpeg-turbo libgit2 libpng libsodium libuv lz4 opus pcre2 portaudio sdl2 vulkan-headers \
+            xz zstd
       - name: Install pinned Blood, checked against SHA256SUMS
         run: |
           cd "$RUNNER_TEMP"
           release="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
-          archive="blood-$BLOOD_VERSION-linux-x86_64.tar.gz"
+          archive="blood-$BLOOD_VERSION-${{ matrix.archive }}.tar.gz"
           curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
           curl -fsSLO "$release/SHA256SUMS.txt"
           curl -fsSLO "$release/$archive"
-          sha256sum -c --ignore-missing SHA256SUMS.txt
+          shasum -a 256 -c --ignore-missing SHA256SUMS.txt
           sh install.sh --version "$BLOOD_VERSION" --archive "$archive" --checksums SHA256SUMS.txt
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood --version
@@ -51,10 +68,10 @@ jobs:
       - run: pip install ruff && ruff check . && ruff format --check .
 
   latest-blood:
-    # Early warning only: a new Blood release must not block anything.
+    # Early warning only: it never runs on a push or a pull request, so it blocks nothing. A failure must turn the
+    # run red, or GitHub notifies nobody.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,8 +79,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Install C tools
-        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libsqlite3-dev
+      - *libraries
       - name: Install latest Blood (the installer checks SHA256SUMS)
         run: |
           cd "$RUNNER_TEMP"

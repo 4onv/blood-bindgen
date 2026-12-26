@@ -25,3 +25,10 @@ vk vulkan/vulkan.h --allow vk*
 x11 X11/Xlib.h
 zlib zlib.h
 zstd zstd.h
+brotli brotli/encode.h
+gobject glib-2.0/glib-object.h --allow g_* -I /usr/include/glib-2.0 -I /usr/lib/x86_64-linux-gnu/glib-2.0/include -I /usr/lib/aarch64-linux-gnu/glib-2.0/include -I /usr/lib/glib-2.0/include
+jack jack/jack.h
+mariadb mariadb/mysql.h
+microhttpd microhttpd.h --include stdint.h --include stdarg.h --include sys/types.h --include sys/socket.h
+systemd systemd/sd-daemon.h
+xcb xcb/xcb.h --allow xcb_*

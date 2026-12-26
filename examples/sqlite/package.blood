@@ -1,0 +1,6 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    ffi: Ffi { symbols: ["sqlite3_column_text", "sqlite3_exec", "app_on_row"] }
+    deps: [Dep { name: "sqlite", source: .Path { path: "../sqlite" }, allow_ffi: true }]
+}

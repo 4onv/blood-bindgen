@@ -1,0 +1,6 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    ffi: Ffi { symbols: ["malloc", "calloc", "free", "memcpy"] }
+    deps: [Dep { name: "zlib", source: .Path { path: "../zlib" }, allow_ffi: true }]
+}
