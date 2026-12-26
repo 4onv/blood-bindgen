@@ -67,8 +67,8 @@ blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MAC
 ```
 
 - `--lib` is the linker name, as in `-lz`. `generate` and `verify` do not check it: a wrong name fails when you link.
-  Blood does not search Homebrew: on macOS, put `common: Link { lib_dirs: ["/opt/homebrew/lib"] }` in the `ffi` of your
-  own package.
+  For a library from Homebrew, add `-I /opt/homebrew/include`, and put
+  `macos: Link { ld_flags: ["-L/opt/homebrew/lib"] }` in the `ffi` of your own package.
 - `generate` binds what `HEADER` itself declares. For declarations in included headers, use `--allow`: SDL2 needs
   `--allow 'SDL_*'`. It then picks everything by name, constants too.
 - If the header needs another one before it, add `--include stdio.h`.

@@ -29,4 +29,4 @@ def native(blood: str) -> str:
 def homebrew(manifest: pathlib.Path, header: pathlib.Path):
     """Blood does not search Homebrew for libraries."""
     if str(header).startswith("/opt/homebrew"):
-        manifest.write_text(manifest.read_text().replace("libs: [", 'lib_dirs: ["/opt/homebrew/lib"], libs: ['))
+        manifest.write_text(manifest.read_text().replace("libs: [", 'ld_flags: ["-L/opt/homebrew/lib"], libs: ['))

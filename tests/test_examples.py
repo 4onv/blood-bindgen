@@ -45,7 +45,8 @@ def test_example(name, url, tmp_path):
     # The command is the one in the comment at the top of the program.
     command = (EXAMPLES / name / "main.blood").read_text().split("`blood-bindgen ")[1].split("`")[0]
     command = command.replace("/usr/include/", str(find(header))[: -len(header)])
-    code, out, _ = cli(*shlex.split(command), cwd=tmp_path)
+    brew = ["-I", "/opt/homebrew/include"] if str(find(header)).startswith("/opt/homebrew") else []
+    code, out, _ = cli(*shlex.split(command), *brew, cwd=tmp_path)
     assert code == 0, out
     homebrew(tmp_path / name / "package.blood", find(header))
     args = ["--", url] if name == "curl" else []

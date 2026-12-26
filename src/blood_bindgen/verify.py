@@ -102,7 +102,7 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
         with ThreadPoolExecutor() as pool:
             for (error, arguments), out in zip(checks, pool.map(lambda c: blood.run(*c[1]), checks), strict=True):
                 # Without optimization clang may keep an unused `static inline` of the header, and ask for its library.
-                if not out["ok"] and re.search("undefined (symbol|reference)", json.dumps(out)):
+                if not out["ok"] and re.search("undefined (symbol|reference)", json.dumps(out), re.I):
                     out = blood.run(*arguments, "--release")
                 if not out["ok"]:
                     ran = out.get("choices") or error[:6] != "struct"  # else no layout test did
