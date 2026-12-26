@@ -6,7 +6,7 @@ import re
 import subprocess
 import tempfile
 
-from .model import Array, Constant, Failure, Member, Record, Storage, has_storage
+from .model import Array, Constant, Failure, Member, Record, Storage, has_storage, holds
 
 TIMEOUT = 600  # seconds for one run of clang or Blood
 SIGNED = ("i8", "i16", "i32", "i64", "long", "ssize_t", "off_t")
@@ -56,6 +56,28 @@ def evaluate_constants(header: str, cflags: list[str], names: list[str]):
     return [values[n] for n in names if n in values and n not in moved], rejected
 
 
+def clang(*args: str, source: str | None = None, errors: str = "replace", env: dict | None = None):
+    run = {"input": source, "errors": errors, "env": env, "capture_output": True, "text": True, "timeout": TIMEOUT}
+    return subprocess.run(["clang", "-w", *args], **run)
+
+
+def drop_failing(
+    items: list, build, where: str, first: int, orphans
+) -> tuple[list, subprocess.CompletedProcess | None]:
+    """Drop what does not compile until the rest does, as an error can hide those of a later stage.
+
+    `build(items)` puts item i on line `first + i` of `where`; `orphans` blames the errors on no such line."""
+    while items:
+        r = build(items)
+        if not r.returncode:
+            return items, r
+        errors = re.findall(rf"^{re.escape(where)}:(\d+):\d+: (?:fatal )?error", r.stderr, re.M)
+        lines = {int(n) - first for n in errors}
+        bad = [x for i, x in enumerate(items) if i in lines] or orphans(items, r)
+        items = [x for x in items if x not in bad]
+    return items, None
+
+
 def compile_constants(header: str, cflags: list[str], names: list[str], macro: str, moved: bool = False) -> dict:
     """Compile one line per name, drop the lines that fail, and read the values of the rest."""
     head = f'#include "{header}"\n' + GLOBALS
@@ -66,33 +88,25 @@ def compile_constants(header: str, cflags: list[str], names: list[str], macro: s
         # Moved, the lines are in an included file: another `__INCLUDE_LEVEL__`, `__FILE__` and `__LINE__`.
         lines_file = pathlib.Path(tmp, "elsewhere.h") if moved else source
         first_line = 9000 if moved else head.count("\n") + 1
-        while names:
-            body = "".join(f"{macro}({i}, {n})\n" for i, n in enumerate(names)) + "}\n"
+
+        def build(some):
+            body = "".join(f"{macro}({i}, {n})\n" for i, n in enumerate(some)) + "}\n"
             if moved:
                 source.write_text(head + '(void)__COUNTER__;\n#include "elsewhere.h"\n')
                 lines_file.write_text("#line 9000\n" + body)
             else:
                 source.write_text(head + body)
-            r = subprocess.run(
-                ["clang", "-w", "-ferror-limit=0", *cflags, "-S", "-emit-llvm", "-O0", str(source), "-o", "-"],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                env=env,
-                timeout=TIMEOUT,
+            return clang("-ferror-limit=0", *cflags, "-S", "-emit-llvm", "-O0", str(source), "-o", "-", env=env)
+
+        def orphans(some, r):
+            raise Failure(
+                "could not evaluate constants",
+                "check that the header compiles on its own with clang",
+                r.stderr.replace(tmp, "<tmp>").strip().splitlines()[-10:],
             )
-            if r.returncode == 0:
-                return read_constants(r.stdout, names, macro)
-            bad = {int(m) - first_line for m in re.findall(rf"{re.escape(str(lines_file))}:(\d+):\d+: error", r.stderr)}
-            good = [n for i, n in enumerate(names) if i not in bad]
-            if len(good) == len(names):
-                raise Failure(
-                    "could not evaluate constants",
-                    "check that the header compiles on its own with clang",
-                    r.stderr.replace(tmp, "<tmp>").strip().splitlines()[-10:],
-                )
-            names = good
-    return {}
+
+        left, r = drop_failing(names, build, str(lines_file), first_line, orphans)
+        return read_constants(r.stdout, left, macro) if left else {}
 
 
 def read_constants(ir: str, names: list[str], macro: str) -> dict:
@@ -152,42 +166,23 @@ def rejection_reasons(header: str, cflags: list[str], names: list[str]) -> dict[
 def compiling(header: str, cflags: list[str], names: list[str], test: str) -> list[str]:
     """The names for which `_Static_assert(test)` compiles."""
     head = f'#include "{header}"\n'
-    first_line = head.count("\n")
-    while names:
-        source = head + "".join(f'_Static_assert({test.format(x=n)}, "");\n' for n in names)
-        r = subprocess.run(
-            ["clang", "-w", "-ferror-limit=0", *cflags, "-fsyntax-only", "-x", "c", "-"],
-            input=source,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=TIMEOUT,
-        )
-        if r.returncode == 0:
-            break
-        bad = {int(m) - first_line - 1 for m in re.findall(r"<stdin>:(\d+):\d+: error", r.stderr)}
-        good = [n for i, n in enumerate(names) if i not in bad]
-        names = good if len(good) < len(names) else []
-    return names
+
+    def build(some):
+        source = head + "".join(f'_Static_assert({test.format(x=n)}, "");\n' for n in some)
+        return clang("-ferror-limit=0", *cflags, "-fsyntax-only", "-x", "c", "-", source=source)
+
+    # An error that no line explains leaves nothing to tell them apart.
+    return drop_failing(names, build, "<stdin>", head.count("\n") + 1, lambda some, _: some)[0]
 
 
 def fill(size: int, kind: str, k: int) -> int:
     """A value that uses every byte and the sign bit, so a narrower type or a wrong sign cannot match."""
-    v = int.from_bytes(bytes([0x81] + list(range(2, size)) + [k])[-size:], "big") if size > 1 else 0x80 + k % 100
+    v = int.from_bytes(bytes([0x81, *range(2, size), 0]), "big") + k if size > 1 else 0x80 + k % 127
     return v - (1 << 8 * size) if kind in SIGNED else v
 
 
-def has_bool(structs, t) -> bool:
-    if isinstance(t, Array):
-        return has_bool(structs, t.element)
-    if isinstance(t, Record):
-        return any(has_bool(structs, x) for _, x in structs[t.name].fields)
-    return getattr(t, "kind", "") == "bool"
-
-
 def patterns(k: int, width: int, signed: bool, bits: int) -> tuple:
-    """The values of the k-th bit-field, one per round: all ones where bit r of k is set, the inverse, 1, the sign,
-    and different bytes, so that no two parts of a wide value can trade places."""
+    """Values of the k-th bit-field, one per round, so that no two bit-fields or parts of one can trade places."""
     ones, top = (1 << width) - 1, 1 << (width - 1)
     raw = [ones * (k >> r & 1) for r in range(bits)]
     raw += [ones ^ v for v in raw] + [1, top, fill(8, "u64", k % 256) & ones]
@@ -206,11 +201,9 @@ def case_count(structs, t) -> int:
 
 
 def cases(structs, struct):
-    """For each case, every checked member of a struct as (path, C path, type, value).
+    """(path, C path, type, value) of each checked member, per case: a union has one member in each.
 
-    A path is a list of field names (str), array indexes (int) and accessors (Member). The value of an integer
-    behind an accessor is a tuple, with one value per round. A union has one member in each case.
-    """
+    A path holds field names, array indexes and accessors; behind an accessor, an integer has one value per round."""
     return [leaves(structs, struct, case) for case in range(case_count(structs, Record(struct.name)))]
 
 
@@ -220,17 +213,20 @@ def leaves(structs, struct, case: int):
     def walk(path, c_path, t, n, width=0):
         nonlocal k
         if isinstance(t, Array):
-            # Every element of a short array; the ends of a long one. Blood traps on a bool that is not 0 or 1.
-            whole = t.count <= 8 or has_bool(structs, t.element)
-            for i in range(t.count) if whole else (0, t.count - 1):
+            # All of a short array or of bools, as Blood traps on one that is not 0 or 1; else the ends and the middle.
+            whole = t.count <= 8 or holds(structs, t.element, lambda x: getattr(x, "kind", "") == "bool")
+            for i in range(t.count) if whole else (0, t.count // 2, t.count - 1):
                 walk([*path, i], [*c_path, i], t.element, n, width)
         elif isinstance(t, Record):
             record(path, c_path, structs[t.name], n)
         else:
-            k = k % 100 + 1
+            k += 1
             kind = getattr(t, "kind", "address")
             # A bool has room for one bit, so it gets the bits of k over several rounds.
-            value = k if kind in ("bool", "f32", "f64") else fill(t.size, kind, k)
+            if kind in ("f32", "f64"):  # a sign and a long mantissa, both exact in the type
+                value = -(k % 2000 + 5461 / 8192) if kind == "f32" else -(k + 0x5555555555 / 2**40)
+            else:
+                value = k if kind == "bool" else fill(t.size, kind, k)
             # A bit-field gets its values below, when the number of them is known.
             out.append(
                 (path, c_path, t, (width,) if width and kind not in ("bool", "f32", "f64", "address") else value)
@@ -269,7 +265,9 @@ def case_name(struct, case: int) -> str:
     return f"{case}_{struct.name}" if case else struct.name
 
 
-def c_literal(v: int) -> str:
+def c_literal(v: int | float) -> str:
+    if isinstance(v, float):
+        return repr(v)
     return f"{v}ull" if v >= 0 else f"({v + 1}ll - 1)"
 
 
@@ -282,10 +280,7 @@ def c_value(t, value, prefix: str) -> str:
 
 
 def makers(header: str, lib) -> str:
-    """probe.c: one function per struct that makes it with a distinct value in each member.
-
-    A struct with storage also gets a function that returns the first member that differs.
-    """
+    """probe.c: makes each struct with a distinct value in each member, and checks one that Blood wrote."""
     structs, our = lib.structs, lib.probe  # no name of the header is `our` and `_s`, `_p`, ...
     out = [f'#include "{header}"']
     # A macro defined after a struct may have the name of one of its members: `s.b` must stay `s.b`.
@@ -344,11 +339,8 @@ def makers(header: str, lib) -> str:
 
 
 def compile_c(source: str, *args: str, env: dict | None = None) -> str:
-    command = ["clang", "-w", *args, "-x", "c", "-", "-o", "-"]
     # surrogateescape: the bytes of a string in the header that is not UTF-8 go through as they are.
-    r = subprocess.run(
-        command, input=source, capture_output=True, text=True, errors="surrogateescape", env=env, timeout=TIMEOUT
-    )
+    r = clang(*args, "-x", "c", "-", "-o", "-", source=source, errors="surrogateescape", env=env)
     if r.returncode:
         raise Failure(
             "clang could not compile the checks",

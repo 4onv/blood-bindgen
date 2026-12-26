@@ -1,7 +1,4 @@
-"""All that differs between Linux x86-64, Linux arm64 and macOS arm64.
-
-The target is clang's, which compiles the C here and, on a supported system, is also Blood's.
-"""
+"""All that differs between targets, by clang's: it compiles the C here and is Blood's too."""
 
 import functools
 import subprocess

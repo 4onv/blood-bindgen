@@ -1,7 +1,4 @@
-"""The documentation of a C header: which comment describes which declaration.
-
-A missing comment is better than a wrong one, so a comment that may head a whole section is left out.
-"""
+"""Which comment documents which declaration: a missing one is better than a wrong one."""
 
 import bisect
 import re
@@ -194,10 +191,7 @@ class Source:
         return before.endswith((b",", b";")) or re.match(rb"[^,;{}]*[,;]\s*[^\s}]", after) is not None
 
     def below(self, line: int) -> list[str]:
-        """zlib's and libpng's style: a comment right under a function, followed by a blank line.
-
-        On one line at the margin, it is more likely about something else.
-        """
+        """A comment under a function, as in zlib, unless it is one line at the margin, likely about something else."""
         c = self.first.get(line + 1)
         if not c or not c[2].startswith("/*") or not self.alone(c) or not ("\n" in c[2] or self.column(c[0])):
             return []

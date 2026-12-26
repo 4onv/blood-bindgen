@@ -1,17 +1,16 @@
-"""Compare hand-written Blood declarations with a C header.
-
-A declaration is correct only if every part of it was compared. What cannot be compared is `unchecked`.
-"""
+"""Compare Blood declarations with a C header: what cannot be compared is `unchecked`, never `correct`."""
 
 import pathlib
 import re
+from functools import partial
 
 from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import blood, comments, source, target
-from .header import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Reader, Skip, is_va_list, read_only
+from . import blood, comments, layout, source, target
+from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, is_va_list, read_only
+from .header import Reader
 from .model import Failure, Record, Storage, has_storage
 from .source import Type
 
@@ -40,6 +39,10 @@ class Unknown(Exception):
     pass
 
 
+class Suspect(Unknown):
+    """Cannot be judged in a file written by hand, but `generate` never writes it: `verify` rejects it."""
+
+
 def text(t: Type) -> str:
     if t.name == "[]":
         return f"[{text(t.args[0])}]" if t.extra is None else f"[{text(t.args[0])}; {t.extra}]"
@@ -53,12 +56,6 @@ def option(t: Type) -> Type:
     return t.args[0] if t.name == "Option" and len(t.args) == 1 else t
 
 
-def width(p: source.Param) -> int:
-    """How many C arguments a Blood parameter is: a slice without @ptr is a pointer and a length."""
-    t = option(p.type)
-    return 2 if t.name == "[]" and t.extra is None and not p.flat else 1
-
-
 def unqualified(c):
     """The record type without `const` or `volatile`."""
     return c.get_canonical().get_declaration().type.get_canonical()
@@ -66,12 +63,6 @@ def unqualified(c):
 
 def norm(name: str) -> str:
     return name.replace("_", "").lower()
-
-
-def anonymous(t) -> bool:
-    """A C member without a name."""
-    d = t.get_canonical().get_declaration()
-    return t.get_canonical().kind == T.RECORD and bool(cindex.conf.lib.clang_Cursor_isAnonymousRecordDecl(d))
 
 
 def is_union(t) -> bool:
@@ -84,7 +75,7 @@ def stored(s: source.Struct) -> bool:
 
 
 def read_only_loan(c, why: str = "Blood lends it read-only") -> Unknown:
-    return Unknown(f"C takes {c.spelling}, not const, and {why}: C may write to it")
+    return Suspect(f"C takes {c.spelling}, not const, and {why}: C may write to it")
 
 
 def c_names(t) -> set[str]:
@@ -97,9 +88,7 @@ def c_names(t) -> set[str]:
 
 
 def places(leaves: list, prefixed: bool) -> dict[str, set]:
-    """Name -> the values that it leads to: `pos` and `pos_x` lead to `pos.x`. `leaves` has (path, inner names).
-
-    With `prefixed`, a prefix that all members share, as `pw_` in `struct passwd`, can also be left out."""
+    """Name -> the values of (path, inner names) that it leads to, also without a shared prefix if `prefixed`."""
     names: dict[tuple, set] = {}
     for path, _ in leaves:
         for depth, name in enumerate(path):
@@ -122,10 +111,7 @@ def places(leaves: list, prefixed: bool) -> dict[str, set]:
 
 
 def moved(ours: list, theirs: list) -> list[str]:
-    """Blood names that C has at another place.
-
-    A name may lead to fewer values than in C, which other names then hold, but not to others, nor to the start of
-    one stretch of them: a shorter array."""
+    """Blood names that C has elsewhere; a name may lead to fewer values, which other names then hold."""
     mine = places(ours, False)
     cs = places(theirs, True) | places(theirs, False)  # a name in full goes first
     found = []
@@ -144,8 +130,9 @@ def stated(notes: list) -> dict:
 
 
 class Checker:
-    def __init__(self, reader: Reader, structs: dict[str, source.Struct], chosen: dict[str, str], tokens: list[str]):
+    def __init__(self, reader: Reader, structs: dict, chosen: dict, tokens: list[str], strict: bool = False):
         self.reader, self.structs = reader, structs
+        self.strict = strict  # for a file that `generate` wrote
         self.tokens = "\0".join(["", *tokens, ""])
         self.functions, typedefs, tags = {}, {}, {}  # symbol -> cursor; C name -> type
         self.parameters: dict[str, list] = {}  # symbol -> names, from the last declaration that has them all
@@ -159,14 +146,16 @@ class Checker:
                 typedefs[c.spelling] = unqualified(c.underlying_typedef_type)
         self.scan_tags(reader.tu.cursor, tags)
         self.records = [*typedefs.items(), *tags.items()]
+        self.spelled = {t.spelling: t for _, t in self.records}
         self.chosen = {}
         for name, c in chosen.items():
             short = c.split()[-1]
             first, second = (tags, typedefs) if " " in c else (typedefs, tags)
-            found = first.get(short, second.get(short))
-            if name not in structs or found is None:
+            found = first.get(short, None if strict else second.get(short))
+            if name in structs and found is not None:
+                self.chosen[name] = found
+            elif not strict:  # `generate` may name a struct that C only declares inside a parameter list
                 raise Failure("unknown name in --struct", "pass --struct BloodStruct=CStruct", [f"{name}={c}"])
-            self.chosen[name] = found
         self.uses: dict[str, list] = {}  # Blood struct -> C records it stands for in signatures
         self.needed: list = []  # (Blood struct, C record) pairs that `settle` has to compare
         self.compared: dict = {}  # their results
@@ -183,7 +172,15 @@ class Checker:
                 self.scan_tags(c, tags)
 
     def named(self, name: str) -> list:
+        """The records that the name points to: any similar one by hand, and only the chosen one if `strict`."""
+        if self.strict:
+            return [self.chosen[name]] if name in self.chosen else []
         return [t for n, t in self.records if norm(n) == norm(name)]
+
+    def record(self, c):
+        """A record type; if `strict`, the structs of one name in parameter lists are one, as `generate` binds them."""
+        c = unqualified(c)
+        return self.spelled.setdefault(c.spelling, c) if self.strict and "(" not in c.spelling else c
 
     def declared(self, t: Type):
         """A type that the files do not declare can be anything."""
@@ -205,14 +202,14 @@ class Checker:
 
     def stands_for(self, name: str, c):
         """A handle or opaque struct says which C record it is only by its name and its uses."""
-        named, c = self.named(name), unqualified(c)
+        named, c = self.named(name), self.record(c)
         if named and c not in named:
-            raise Unknown(f"{name} is named like {named[0].spelling}, and C has {c.spelling} here")
+            raise Suspect(f"{name} is named like {named[0].spelling}, and C has {c.spelling} here")
         uses = self.uses.setdefault(name, [])
         if c not in uses:
             uses.append(c)
         if len(uses) > 1:
-            raise Unknown(f"{name} stands for {' and for '.join(sorted(u.spelling for u in uses))}")
+            raise Suspect(f"{name} stands for {' and for '.join(sorted(u.spelling for u in uses))}")
 
     # Values: scalars and pointers, as arguments, results and struct members
 
@@ -280,7 +277,7 @@ class Checker:
         if to_c and writable and not const and b.name in ("Ptr", "CStr"):
             raise read_only_loan(c, "a CStr may be static" if b.name == "CStr" else "a Ptr is read-only")
         if not to_c and const and b.name == "MutPtr":
-            raise Unknown(f"C has {c.spelling}, const, and Blood could write through a MutPtr")
+            raise Suspect(f"C has {c.spelling}, const, and Blood could write through a MutPtr")
 
     def element(self, b: Type, c, bytes_ok: bool = True, to_c: bool = False):
         """A value in memory, where Blood uses 16 bytes for a CStr or an Option."""
@@ -367,11 +364,11 @@ class Checker:
 
     def same_struct(self, name: str, c):
         """`name` stands for the C record `c`, because a signature says so."""
-        c = unqualified(c)
+        c = self.record(c)
         chosen = [self.chosen[name]] if name in self.chosen else []
         own = self.named(name) + chosen
         if own and c not in own:  # another record has this name, so this is not what the struct describes
-            raise Unknown(f"C takes {c.spelling} and Blood has {name}: a cast, which is not compared")
+            raise Suspect(f"C takes {c.spelling} and Blood has {name}: a cast, which is not compared")
         uses = self.uses.setdefault(name, [])
         if c not in uses:
             uses.append(c)
@@ -379,7 +376,7 @@ class Checker:
         for other in [*uses, *chosen]:
             if [f.spelling for f in other.get_fields()] != [f.spelling for f in c.get_fields()]:
                 both = " and ".join(sorted((other.spelling, c.spelling)))
-                raise Unknown(f"{name} stands for {both}, which have different fields")
+                raise Suspect(f"{name} stands for {both}, which have different fields")
 
     def settle(self):
         """Compare the structs in `needed` and those that they need, each once: they may point to each other."""
@@ -395,7 +392,7 @@ class Checker:
                     if differences := self.compare(name, c):
                         error = Wrong(f"struct {name} differs from {c.spelling}: {differences[0]}")
                 except (Unknown, ValueError, RecursionError) as e:
-                    error = Unknown(str(e))
+                    error = e if isinstance(e, Unknown) else Unknown(str(e))
                 self.compared[key] = error, list(set(self.notes)), self.needed
                 self.notes, self.needed = outer, []
             error, notes, more = self.compared[key]
@@ -432,13 +429,14 @@ class Checker:
             return 8, 8, [(0, Type("u64"), ())]
         if not s or s.problem or s.repr not in ("C", UNION) or t.name in seen:
             raise Unknown(f"layout of {text(t)}" + (f": {s.problem}" if s and s.problem else ""))
-        end, widest, leaves = 0, 1, []
-        for field, member in s.fields:
-            size, align, inner = self.layout_of(member, (*seen, t.name))
-            offset = 0 if s.repr == UNION else (end + align - 1) // align * align
-            leaves += [(offset + o, x, (field, *p)) for o, x, p in inner]
-            end, widest = max(end, offset + size), max(widest, align)
-        return (end + widest - 1) // widest * widest, widest, [(0, t, ())] if self.unit(t) else leaves
+        parts = [self.layout_of(member, (*seen, t.name)) for _, member in s.fields]
+        where, size, align = layout.offsets([(size, align) for size, align, _ in parts], s.repr == UNION)
+        leaves = [
+            (offset + o, x, (field, *p))
+            for offset, (field, _), (*_, inner) in zip(where, s.fields, parts, strict=True)
+            for o, x, p in inner
+        ]
+        return size, align, [(0, t, ())] if self.unit(t) else leaves
 
     def members(self, t, base: int = 0, array: bool = False, path: tuple = (), top: bool = True):
         """(offset, type, inside an array, path) of every scalar, pointer or unit in a C type."""
@@ -468,10 +466,8 @@ class Checker:
 
     def packs(self, c) -> bool:
         """Whether `generate` gives this C struct storage, so that it is compared as a whole."""
-        if any(f.is_bitfield() for f in c.get_fields()):
-            return True
-        s = self.generated(c)
-        return bool(s) and any(isinstance(t, Storage) for _, t in s.fields)
+        bits = any(f.is_bitfield() for f in c.get_fields())
+        return bits or bool((s := self.generated(c)) and any(isinstance(t, Storage) for _, t in s.fields))
 
     def blood_names(self, t: Type, seen: tuple = ()) -> set[str]:
         if t.name == "[]":
@@ -553,7 +549,7 @@ class Checker:
     def compare_union(self, s: source.Struct, c) -> list[str]:
         """Member by member, in order. The members of a nameless union inside join them, as in Blood."""
         try:
-            fields = [f for f, *_ in self.reader.members(c, True)]
+            fields = [f for f, *_ in layout.members(c, True)]
         except Skip as e:
             raise Unknown(str(e)) from e
         if len(fields) != len(s.fields):
@@ -594,6 +590,16 @@ class Checker:
         return []
 
     # Functions
+
+    def attempt(self, where: str, check, wrong: list, unknown: list):
+        self.needed = []
+        for step in (check, self.settle):
+            try:
+                step()
+            except Wrong as e:
+                wrong.append(f"{where}: {e}")
+            except (Unknown, ValueError) as e:  # ValueError: libclang cannot name a type
+                (wrong if self.strict and isinstance(e, Suspect) else unknown).append(f"{where}: {e}")
 
     def lend(self, name: str, mode: str, c, pointee, const: bool):
         """`s: S` is `const S *`, `mut s: S` is `S *`, `move s: S` is `S`."""
@@ -692,7 +698,12 @@ class Checker:
                 raise Unknown(f"Blood passes a pointer to {text(b)}, C takes {c.spelling}")
             self.value(inner, pointee)
         elif c.kind in ARRAY_TYPES:
-            raise Unknown(f"C array parameter {c.spelling}")
+            # Such as `int sizes[4]`: a pointer to the first element, but the header may promise more.
+            if not self.strict or inner.name not in ("Ptr", "MutPtr") or len(inner.args) != 1:
+                raise Unknown(f"C array parameter {c.spelling}")
+            self.target(inner.args[0], c.element_type)
+            if (inner.name == "MutPtr") == const:
+                raise Suspect(f"C takes {c.spelling}, and Blood has {text(b)}")
         elif c.kind in FUNCTION_TYPES:
             if inner.name != "CFn" or len(inner.args) != 1 or inner.args[0].name != "fn":
                 raise Wrong(f"Blood has {text(b)}, C has {c.spelling}")
@@ -721,30 +732,24 @@ class Checker:
             return [], [f"libclang cannot read a parameter: {e}"]
         wrong, unknown = [], []
 
-        def attempt(where: str, check):
-            self.needed = []
-            for step in (check, self.settle):
-                try:
-                    step()
-                except Wrong as e:
-                    wrong.append(f"{where}: {e}")
-                except (Unknown, ValueError) as e:  # ValueError: libclang cannot name a type
-                    unknown.append(f"{where}: {e}")
-
         theirs, at = [norm(n) for n in self.parameters.get(f.symbol, [])], 0
         for p in f.params:
             if at < len(args):
-                attempt(p.name, lambda p=p, rest=args[at:]: self.parameter(p, rest))
+                self.attempt(p.name, lambda p=p, rest=args[at:]: self.parameter(p, rest), wrong, unknown)
             name = norm(p.name)
             if at < len(theirs) and name != theirs[at] and theirs.count(name) == 1 and theirs.index(name) < len(args):
                 unknown.append(f"{p.name}: C gives this name to another parameter, are they swapped?")
-            at += width(p)  # from the declaration alone, so one error does not shift the ones after it
+            # A slice without @ptr is two C arguments, read from the declaration so that one error shifts no other.
+            t = option(p.type)
+            at += 2 if t.name == "[]" and t.extra is None and not p.flat else 1
         variadic = c.type.is_function_variadic()
         if at != len(args) and not (variadic and at > len(args)):
             wrong.append(f"Blood passes {at} arguments, C takes {len(args)}")
-        attempt("result", lambda: self.result(f.result, c.result_type.get_canonical()))
+        self.attempt("result", lambda: self.result(f.result, c.result_type.get_canonical()), wrong, unknown)
         if variadic:
             unknown.append("variadic function: Blood declares a fixed list of arguments")
+        if self.strict:  # a wrapper calls what no library has
+            return wrong, unknown
         if c.storage_class == cindex.StorageClass.STATIC:
             wrong.append("static in the header: no library has this symbol")
         elif c.get_definition():
@@ -793,6 +798,32 @@ class Checker:
                 return "unchecked", {**entry, "why": why}
             return "incorrect", {**entry, "differences": [str(e)]}
         return "correct", entry | stated(self.notes)
+
+
+def contradictions(reader: Reader, lib, text: str) -> list[str]:
+    """What the declarations of a generated file say that the header, read a second way, does not."""
+    functions, structs = source.read([text])
+    pairs = {blood: c if typedef else f"struct {c}" for (typedef, c), blood in reader.named.items()}
+    checker = Checker(reader, structs, pairs, source.Tokens(text).items, strict=True)
+    wrappers = {f.symbol: f for f in lib.functions if f.body}
+    declared = {c.spelling: c for c in reader.tu.cursor.get_children() if c.kind in (K.FUNCTION_DECL, K.VAR_DECL)}
+    wrong = []
+    for f in functions:
+        w = wrappers.get(f.symbol)
+        if w and w.variable:  # a getter or setter
+            t = declared[w.variable].type if f.params else declared[w.variable].type.get_canonical()
+            step, given = (checker.parameter, [f.params[0], [t]]) if f.params else (checker.result, [f.result, t])
+            checker.attempt(f.name, partial(step, *given), wrong, [])
+            continue
+        if w:
+            checker.functions[f.symbol] = declared[w.name]
+        wrong += [f"{f.name}: {why}" for why in checker.function(f)[0]]
+    for name, s in structs.items():
+        if name in checker.chosen:
+            kind, entry = checker.struct(s)
+            if kind == "incorrect":
+                wrong.append(f"struct {name}: {entry['differences'][0]}")
+    return wrong
 
 
 def check(header: str, files: list[str], include, define, before, pairs: list[str]) -> dict:

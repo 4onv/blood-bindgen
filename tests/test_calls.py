@@ -3,7 +3,7 @@
 import subprocess
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import blood_test, cli, needs_blood
 
 HEADER = """
 typedef struct { long a, b; } pair;
@@ -101,16 +101,7 @@ def test_calls(tmp_path):
     assert (code, out["skipped"]) == (0, {}), out
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
-    package = tmp_path / "out"
-    (package / "calls.h").write_text(HEADER)
-    (package / "calls.c").write_text(SOURCE)
-    manifest = package / "package.blood"
-    manifest.write_text(
-        manifest.read_text().replace("libs: []", 'c_sources: ["calls.c"]').replace("symbols: [", 'symbols: ["calls_*",')
-    )
-    (package / "src/calls_tests.blood").write_text(TESTS)
-    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
+    blood_test(tmp_path / "out", "calls", HEADER, SOURCE, TESTS)
 
 
 ABI_HEADER = """

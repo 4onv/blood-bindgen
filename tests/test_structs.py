@@ -1,7 +1,7 @@
 """Structs and bit-fields: documentation, big structs, and accessors that `verify` must reject."""
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import cli, edit, generated, needs_blood
 
 ANONYMOUS = """
 struct outer {
@@ -38,9 +38,7 @@ int f(struct s *a, struct flag *b);
 
 
 def generate(tmp_path, header):
-    (tmp_path / "case.h").write_text(header)
-    code, out, _ = cli("generate", "case.h", "--name", "case", "-o", "out", cwd=tmp_path)
-    assert code == 0, out
+    generated(header, tmp_path)
     return tmp_path / "out/src/bindings.blood"
 
 
@@ -83,8 +81,6 @@ def test_verify_rejects_a_wrong_accessor(tmp_path, right, wrong):
     source = generate(tmp_path, MEMBERS)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
-    text = source.read_text()
-    assert right in text
-    source.write_text(text.replace(right, wrong, 1))
+    edit(source, right, wrong, 1)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 1, out

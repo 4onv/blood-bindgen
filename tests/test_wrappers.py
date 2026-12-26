@@ -4,13 +4,11 @@ import json
 import platform
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import cli, generated, needs_blood
 
 
 def generate(tmp_path, header):
-    (tmp_path / "h.h").write_text(header)
-    code, out, _ = cli("generate", "h.h", "--name", "case", "--wrap", "-o", "out", cwd=tmp_path)
-    assert code == 0, out
+    generated(header, tmp_path, "--wrap")
     report = json.loads((tmp_path / "out/report.json").read_text())
     return {s["name"]: (s["kind"], s["why"]) for s in report["skipped"]}
 

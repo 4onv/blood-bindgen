@@ -1,9 +1,7 @@
-"""Commands. stdout is one JSON object, except for --help; stderr is for people.
-
-Exit codes: 0 success, 1 verification failed or wrong bindings, 2 usage error or invalid header.
-"""
+"""Commands: stdout is one JSON object, and the exit code 0 is success, 1 wrong bindings, 2 a bad call or header."""
 
 import argparse
+import importlib
 import json
 import pathlib
 import sys
@@ -21,28 +19,20 @@ class Parser(argparse.ArgumentParser):
 def arguments(argv):
     parser = Parser(prog="blood-bindgen", description="Generate Blood bindings from a C header and check them.")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
+    many = {"action": "append", "default": []}  # an option that can be repeated
+
+    def preprocessor(p):
+        p.add_argument("-I", dest="include", **many, metavar="DIR")
+        p.add_argument("-D", dest="define", **many, metavar="X")
+        p.add_argument("--include", dest="before", **many, metavar="HEADER", help="include it first (repeatable)")
+
     g = commands.add_parser("generate", help="write a Blood package for a C header")
     g.add_argument("header")
     g.add_argument("--name", required=True, help="Blood namespace of the package")
-    g.add_argument("--lib", action="append", default=[], help="library to link (repeatable)")
-    g.add_argument(
-        "--allow",
-        action="append",
-        default=[],
-        metavar="GLOB",
-        help="bind only the names that match, from any included header (repeatable)",
-    )
-    g.add_argument("-I", dest="include", action="append", default=[], metavar="DIR")
-    g.add_argument("-D", dest="define", action="append", default=[], metavar="X")
-    g.add_argument(
-        "--include",
-        dest="before",
-        action="append",
-        default=[],
-        metavar="HEADER",
-        help="header to include first (repeatable)",
-    )
-    fix = {"action": "append", "default": [], "metavar": "FUNCTION.PARAM"}
+    g.add_argument("--lib", **many, help="library to link (repeatable)")
+    g.add_argument("--allow", **many, metavar="GLOB", help="bind only matching names, from any header (repeatable)")
+    preprocessor(g)
+    fix = many | {"metavar": "FUNCTION.PARAM"}
     g.add_argument("--pointer", **fix, help="pass as C's own pointer (glob, repeatable)")
     g.add_argument("--array", **fix, help="lend as a slice (glob, repeatable)")
     g.add_argument("--wrap", action="store_true", help="add C wrappers for static inline functions, variables, ...")
@@ -52,27 +42,23 @@ def arguments(argv):
     c = commands.add_parser("check", help="compare hand-written Blood declarations with the C header")
     c.add_argument("header")
     c.add_argument("bindings", nargs="+", metavar="BINDINGS.blood")
-    c.add_argument("-I", dest="include", action="append", default=[], metavar="DIR")
-    c.add_argument("-D", dest="define", action="append", default=[], metavar="X")
-    c.add_argument("--include", dest="before", action="append", default=[], metavar="HEADER")
-    c.add_argument("--struct", action="append", default=[], metavar="BLOOD=C", help="pair two structs (repeatable)")
+    preprocessor(c)
+    c.add_argument("--struct", **many, metavar="BLOOD=C", help="pair two structs (repeatable)")
     return parser.parse_args(argv)
 
 
-def read(options: dict, docs: bool = True):
+def module(name: str):
+    """A module that needs libclang, imported late so that a broken one is reported as JSON."""
     try:
-        from .header import Reader  # here, so a broken libclang is reported as JSON
+        return importlib.import_module(f".{name}", __package__)
     except ImportError as e:
         raise Failure("libclang is not available", "pip install libclang", [str(e)]) from e
-    reader = Reader(
-        options["header"],
-        options["allow"],
-        options["include"],
-        options["define"],
-        options["before"],
-        options["name"] if options.get("wrap") else None,
-        *(options.get(k, []) for k in ("pointer", "array")),
-    )
+
+
+def read(options: dict, docs: bool = True):
+    given = [options[k] for k in ("header", "allow", "include", "define", "before")]
+    overrides = [options.get(k, []) for k in ("pointer", "array")]
+    reader = module("header").Reader(*given, options["name"] if options.get("wrap") else None, *overrides)
     return reader, reader.read(docs)
 
 
@@ -108,15 +94,11 @@ def verify(a) -> dict:
     if not pathlib.Path(options["header"]).is_file():
         raise Failure("header not found", "run verify from the folder where you ran generate", [options["header"]])
     reader, lib = read(options, docs=False)
-    return blood.verify(folder, options["name"], reader.header, reader.cflags, options["lib"], lib)
+    return module("verify").verify(folder, options["name"], reader, options["lib"], lib)
 
 
 def check(a) -> dict:
-    try:
-        from .check import check  # here, so a broken libclang is reported as JSON
-    except ImportError as e:
-        raise Failure("libclang is not available", "pip install libclang", [str(e)]) from e
-    return check(a.header, a.bindings, a.include, a.define, a.before, a.struct)
+    return module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct)
 
 
 def main(argv=None):

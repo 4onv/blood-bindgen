@@ -1,7 +1,4 @@
-"""The one place that names things in Blood, so that no two of a kind, nor the generated ones, collide.
-
-A C name that is free stays as it is. The others get `_` until they are free.
-"""
+"""All naming in Blood is here, so nothing collides: a free C name stays, and the others get `_`."""
 
 import re
 
@@ -19,8 +16,7 @@ GENERATED = re.compile(r"main|BindgenProbe|bindgen_(s|t|round|(get|set|call)_?\d
 
 
 def unique(wanted: list[str], used: set[str], avoid=frozenset()) -> list[str]:
-    """A name for each of `wanted`, added to `used`. Those that are free keep theirs before any other is made up,
-    and a made up one is none of `avoid` either."""
+    """A name for each of `wanted`, added to `used`: free ones keep theirs, and made up ones also miss `avoid`."""
     names = [None if n in used or used.add(n) else n for n in wanted]  # `add` returns None
     for i, name in enumerate(wanted):
         if names[i] is None:

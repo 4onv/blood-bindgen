@@ -1,10 +1,9 @@
 """Constants: C receives each one from Blood and compares it, and `verify` rejects a changed one."""
 
 import json
-import subprocess
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import blood_test, cli, edit, needs_blood
 
 HEADER = r"""
 typedef unsigned char byte;
@@ -56,18 +55,9 @@ def package(tmp_path):
 def test_c_receives_the_constants(package, tmp_path):
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
-    (package / "values.h").write_text(HEADER)
-    (package / "values.c").write_text(SOURCE)
-    manifest = package / "package.blood"
-    manifest.write_text(manifest.read_text().replace("libs: []", 'c_sources: ["values.c"]'))
-    bindings = package / "src/bindings.blood"
     # `const char *` is a CStr, which needs an arena. A list of bytes reaches C as the same pointer.
-    text = bindings.read_text()
-    assert "text: Option<std.ffi.CStr>" in text
-    bindings.write_text(text.replace("text: Option<std.ffi.CStr>", "@ptr text: Option<[u8]>"))
-    (package / "src/values_tests.blood").write_text(TESTS)
-    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
+    edit(package / "src/bindings.blood", "text: Option<std.ffi.CStr>", "@ptr text: Option<[u8]>")
+    blood_test(package, "values", HEADER, SOURCE, TESTS)
 
 
 @needs_blood
@@ -87,10 +77,7 @@ def test_c_receives_the_constants(package, tmp_path):
     ids=["double", "float", "nan", "dollar", "nul", "char", "type", "sign", "missing"],
 )
 def test_verify_rejects_a_wrong_constant(good, bad, package, tmp_path):
-    bindings = package / "src/bindings.blood"
-    text = bindings.read_text()
-    assert good in text
-    bindings.write_text(text.replace(good, bad))
+    edit(package / "src/bindings.blood", good, bad)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert (code, out["error"]) == (1, "constants differ from C"), out
 

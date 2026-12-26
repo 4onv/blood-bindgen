@@ -10,7 +10,6 @@ TOKEN = re.compile(
 )
 # Names that a namespace in front turns into the name of another type.
 BUILTIN = re.compile(r"[iu](8|16|32|64)|f32|f64|bool|C(Long|Size|Ssize|Off|ULong|Str|Fn)|(Mut)?Ptr|Option")
-OPEN, CLOSE = "([{<", ")]}>"
 
 
 class Unreadable(Exception):

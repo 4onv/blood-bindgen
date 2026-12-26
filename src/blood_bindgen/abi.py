@@ -85,8 +85,7 @@ def fits(a: str, b: str, need: int) -> bool:
 
 
 def same(ours, theirs, needs=((0, 0), [])) -> bool:
-    """`needs` is for the result and for each argument of the C function: the bytes of data in each eightbyte
-    of a struct passed by value, and zeros for anything else, which must be spelled the same."""
+    """`needs`: the bytes of data in each eightbyte of a by-value struct, for the result and each argument."""
     if ours is None or theirs is None:
         return False
     result, needed = needs

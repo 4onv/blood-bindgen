@@ -5,14 +5,11 @@ import re
 import subprocess
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import cli, generated, needs_blood
 
 
 def generate(tmp_path, header, *flags):
-    (tmp_path / "h.h").write_text(header)
-    code, out, _ = cli("generate", "h.h", "--name", "case", "-o", "out", *flags, cwd=tmp_path)
-    assert code == 0, out
-    return (tmp_path / "out/src/bindings.blood").read_text()
+    return generated(header, tmp_path, *flags)[0]
 
 
 def test_a_tag_is_not_the_typedef_of_another_struct(tmp_path):
@@ -181,3 +178,15 @@ def test_a_tag_yields_to_any_typedef_of_another_struct(tmp_path):
 def test_random_headers(seed, tmp_path):
     # Not every draw is valid C: take the first one of the seed that is.
     assert any(check_random(seed * 1000 + i, tmp_path) for i in range(50))
+
+
+@needs_blood
+def test_verify_pairs_structs_as_generate_named_them(tmp_path):
+    """A similar name is no evidence about our own bindings, and a tag of a parameter list is not a typedef."""
+    generate(
+        tmp_path,
+        """struct self { int a; }; typedef struct self i32; struct Option { int b; }; typedef struct Option Self;
+        void f(i32 *x, struct Self *y); void g(struct p *x); void h(struct p *x, struct i32 *y);""",
+    )
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out

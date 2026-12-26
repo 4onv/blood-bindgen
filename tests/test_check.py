@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import cli, generated, needs_blood
 
 HEADERS = pathlib.Path(__file__).parent / "headers"
 HEADER = HEADERS / "hand_written.h"
@@ -451,9 +451,7 @@ BITS = "struct s { unsigned a : 3; int b : 9; unsigned char c; };"
 
 
 def test_bit_fields_need_the_generated_accessors(tmp_path):
-    (tmp_path / "bits.h").write_text(BITS)
-    assert cli("generate", tmp_path / "bits.h", "--name", "bits", "-o", tmp_path)[0] == 0
-    good = (tmp_path / "src/bindings.blood").read_text()
+    good, _ = generated(BITS, tmp_path)
     assert judge(tmp_path, BITS, good)["s"][0] == "correct"
     for right, wrong in [("s.bits0_, 0, 3", "s.bits0_, 1, 3"), ("55).to_i64() >> 55", "54).to_i64() >> 54")]:
         assert right in good
@@ -495,9 +493,7 @@ def test_structs_that_point_to_each_other(tmp_path):
 
 def test_bit_field_structs_that_swap_places(tmp_path):
     c = BITS + " struct o { struct s p; struct s q; };"
-    (tmp_path / "bits.h").write_text(c)
-    assert cli("generate", tmp_path / "bits.h", "--name", "bits", "-o", tmp_path)[0] == 0
-    good = (tmp_path / "src/bindings.blood").read_text()
+    good, _ = generated(c, tmp_path)
     swapped = good.replace("p: s\n", "P\n").replace("q: s\n", "p: s\n").replace("P\n", "q: s\n")
     assert swapped != good
     assert judge(tmp_path, c, good)["o"][0] == "correct"

@@ -1,10 +1,8 @@
 """Pointers that real libraries showed to be easy to get wrong."""
 
-import subprocess
-
 import pytest
 from system import native
-from test_cli import cli, generated, needs_blood
+from test_cli import blood_test, cli, generated, needs_blood
 
 
 def raw(t, mut="Mut"):
@@ -154,13 +152,7 @@ def test_calls(tmp_path):
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
     package = tmp_path / "out"
-    (package / "meaning.h").write_text(HEADER)
-    (package / "meaning.c").write_text(SOURCE)
-    manifest = package / "package.blood"
-    manifest.write_text(manifest.read_text().replace("libs: []", 'c_sources: ["meaning.c"]'))
-    (package / "src/meaning_tests.blood").write_text(TESTS)
-    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
+    blood_test(package, "meaning", HEADER, SOURCE, TESTS)
 
     # Sabotage: a narrower count for the array, and a wrong result of a weak function.
     bindings = package / "src/bindings.blood"
@@ -173,7 +165,6 @@ def test_calls(tmp_path):
 
 
 def test_check_accepts_a_const_array(tmp_path):
-    (tmp_path / "c.h").write_text("struct s { int x; };\nint f(const int v[2], const struct s items[], int n);\n")
-    cli("generate", "c.h", "--name", "c", "-o", "out", cwd=tmp_path)
-    code, out, _ = cli("check", "c.h", "out/src/bindings.blood", cwd=tmp_path)
+    generated("struct s { int x; };\nint f(const int v[2], const struct s items[], int n);\n", tmp_path)
+    code, out, _ = cli("check", "case.h", "out/src/bindings.blood", cwd=tmp_path)
     assert (code, out["unchecked"]) == (0, []), out

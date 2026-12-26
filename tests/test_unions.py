@@ -1,9 +1,7 @@
 """Unions and nameless members: real calls, and bindings that `verify` must reject."""
 
-import subprocess
-
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import blood_test, cli, edit, needs_blood
 
 HEADER = """
 #include <stdbool.h>
@@ -110,18 +108,7 @@ def generate(tmp_path):
 
 @needs_blood
 def test_union_calls(tmp_path):
-    package = generate(tmp_path)
-    (package / "unions.h").write_text(HEADER)
-    (package / "unions.c").write_text(SOURCE)
-    manifest = package / "package.blood"
-    manifest.write_text(
-        manifest.read_text()
-        .replace("libs: []", 'c_sources: ["unions.c"]')
-        .replace("symbols: [", 'symbols: ["unions_*",')
-    )
-    (package / "src/unions_tests.blood").write_text(TESTS)
-    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
-    assert r.returncode == 0, r.stdout + r.stderr
+    blood_test(generate(tmp_path), "unions", HEADER, SOURCE, TESTS)
 
 
 @needs_blood
@@ -136,9 +123,6 @@ def test_union_calls(tmp_path):
     ],
 )
 def test_verify_rejects_a_wrong_union(tmp_path, right, wrong):
-    source = generate(tmp_path) / "src/bindings.blood"
-    text = source.read_text()
-    assert right in text
-    source.write_text(text.replace(right, wrong))
+    edit(generate(tmp_path) / "src/bindings.blood", right, wrong)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 1, out

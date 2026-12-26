@@ -34,6 +34,23 @@ def tree(folder):
     return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
 
 
+def edit(path, good, bad, count=-1):
+    text = path.read_text(encoding="utf-8")
+    assert good in text, text
+    path.write_text(text.replace(good, bad, count), encoding="utf-8")
+
+
+def blood_test(package, name, header, source, tests):
+    """Link the C `source` of `header` into the package and run the Blood `tests` against it."""
+    (package / f"{name}.h").write_text(header)
+    (package / f"{name}.c").write_text(source)
+    (package / f"src/{name}_tests.blood").write_text(tests)
+    edit(package / "package.blood", "libs: []", f'c_sources: ["{name}.c"]')
+    edit(package / "package.blood", "symbols: [", f'symbols: ["{name}_*",')
+    r = subprocess.run(["blood", "test", "--db", package / ".store"], cwd=package, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 @pytest.fixture
 def header(tmp_path):
     path = tmp_path / "geo.h"
@@ -48,11 +65,6 @@ def test_generate_reports_counts_and_writes_the_package(header, tmp_path):
     assert set(tree(tmp_path / "out")) == {"package.blood", "report.json", "src/bindings.blood"}
     report = json.loads((tmp_path / "out/report.json").read_text())
     assert report["skipped"] == [{"name": "log_all", "kind": "function", "why": "variadic"}]
-
-
-def test_relative_header_path(header, tmp_path):
-    code, _, _ = cli("generate", "geo.h", "--name", "geo", "-o", "out", cwd=tmp_path)
-    assert code == 0
 
 
 @pytest.mark.parametrize(
@@ -126,10 +138,7 @@ def test_verify_rejects_a_wrong_binding(good, bad, header, tmp_path):
     cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
     code, out, _ = cli("verify", tmp_path / "out")
     assert (code, out) == (0, {"ok": True, "structs_checked": 1, "functions_checked": 2})
-    bindings = tmp_path / "out/src/bindings.blood"
-    text = bindings.read_text()
-    assert good in text
-    bindings.write_text(text.replace(good, bad))
+    edit(tmp_path / "out/src/bindings.blood", good, bad)
     code, out, _ = cli("verify", tmp_path / "out")
     assert code == 1 and out["details"] and out["fix"]
 
@@ -154,10 +163,7 @@ int (*pick(void))(int);
     generated(source, tmp_path, "--wrap", "--name", "w")
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
-    path = tmp_path / "out" / file
-    text = path.read_text()
-    assert good in text
-    path.write_text(text.replace(good, bad))
+    edit(tmp_path / "out" / file, good, bad)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 1 and out["details"] and out["fix"]
 
@@ -253,14 +259,27 @@ def test_what_a_pointer_means(c, blood, tmp_path):
     assert f"fn f({blood})" in text
 
 
-def test_macro_does_not_hide_a_function(tmp_path):
-    text, skipped = generated("int next(int x);\n#define next(x) (x)\n", tmp_path)
-    assert "fn next(x: i32) -> i32" in text and not skipped
+@pytest.mark.parametrize(
+    "c, line",
+    [
+        ("int next(int x);\n#define next(x) (x)\n", "fn next(x: i32) -> i32"),
+        (
+            "void f(const int a[4], const char b[], int c[2]);\n",
+            "fn f(@ptr a: Option<[i32]>, b: Option<std.ffi.CStr>, @ptr mut c: [i32])",
+        ),
+    ],
+    ids=["a macro does not hide a function", "const arrays stay const"],
+)
+def test_declaration(c, line, tmp_path):
+    text, skipped = generated(c, tmp_path)
+    assert line in text and not skipped
 
 
-def test_nothing_to_bind_exits_2(header, tmp_path):
-    code, out, _ = cli("generate", header, "--name", "geo", "--allow", "nothing*", "-o", tmp_path / "out")
-    assert code == 2 and "--allow" in out["fix"]
+@pytest.mark.parametrize("source, args", [(HEADER, ["--allow", "nothing*"]), ("#define SQUARE(x) ((x) * (x))\n", [])])
+def test_nothing_to_bind_exits_2(source, args, tmp_path):
+    (tmp_path / "case.h").write_text(source)
+    code, out, _ = cli("generate", "case.h", "--name", "case", "-o", "out", *args, cwd=tmp_path)
+    assert (code, out["error"]) == (2, "nothing to bind") and "--allow" in out["fix"], out
 
 
 @needs_blood
@@ -333,17 +352,6 @@ def test_verify_rejects_a_broken_doc(good, bad, tmp_path):
     (tmp_path / "out/src/bindings.blood").write_text(text.replace(good, bad), encoding="utf-8")
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 1, out
-
-
-def test_const_array_parameters_stay_const(tmp_path):
-    text, _ = generated("void f(const int a[4], const char b[], int c[2]);\n", tmp_path)
-    assert "fn f(@ptr a: Option<[i32]>, b: Option<std.ffi.CStr>, @ptr mut c: [i32])" in text
-
-
-def test_only_macros_is_nothing_to_bind(tmp_path):
-    (tmp_path / "case.h").write_text("#define SQUARE(x) ((x) * (x))\n")
-    code, out, _ = cli("generate", "case.h", "--name", "case", "-o", "out", cwd=tmp_path)
-    assert (code, out["error"]) == (2, "nothing to bind"), out
 
 
 @pytest.mark.parametrize("args, warned", [([], True), (["--lib", "m"], False)], ids=["without", "with"])

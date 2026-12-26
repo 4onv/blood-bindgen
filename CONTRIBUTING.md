@@ -37,16 +37,22 @@ To add a library, add a line to `tests/libraries.txt`.
 
 | Module | Job |
 |---|---|
-| `header.py` | Reads the header with libclang |
-| `comments.py` | Finds the comment of each declaration |
+| `header.py` | Walks the header with libclang and fills the model |
+| `pointers.py` | The pointer rules of the README |
+| `layout.py` | Sizes, alignment, registers, unions and bit-fields |
+| `ctype.py` | Questions about C types that several modules ask |
 | `model.py` | What the header declares |
 | `names.py` | Names everything in Blood, without collisions |
+| `comments.py` | Finds the comment of each declaration |
 | `wrap.py` | The C wrappers of `--wrap` |
-| `blood.py` | Everything that depends on Blood's syntax or command line |
-| `probes.py` | The C side of the checks |
+| `blood.py` | Blood's syntax and command line |
+| `verify.py` | `verify`: runs the checks of a generated package |
+| `probes.py` | The C side of the checks, and how clang is run |
 | `abi.py` | Compares how Blood and clang pass arguments |
-| `source.py` | Reads Blood files written by hand |
-| `check.py` | Compares them with the header |
+| `source.py` | Reads Blood declarations |
+| `check.py` | Compares them with the header, for `check` and `verify` |
+| `cli.py` | The commands and their JSON |
+| `target.py` | What differs between platforms |
 
 ## Rules
 

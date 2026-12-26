@@ -90,8 +90,9 @@ class Function:
     symbol: str  # differs from the name if the header renames it with __asm__
     params: list[Param]
     result: object | None
-    prototype: str = ""  # these two only for a C wrapper, see wrap.py
+    prototype: str = ""  # these three only for a C wrapper, see wrap.py
     body: str = ""
+    variable: str = ""  # the global variable that a wrapper reads or writes
 
 
 @dataclass
@@ -106,14 +107,18 @@ class Struct:
     unnamed: frozenset[str] = frozenset()  # fields that hold a C anonymous member, so C paths skip them
 
 
+def holds(structs, t, wanted) -> bool:
+    """Whether `wanted` is true of a type that is in `t`, at any depth."""
+    if isinstance(t, Array):
+        return holds(structs, t.element, wanted)
+    if isinstance(t, Record):
+        return any(holds(structs, x, wanted) for _, x in structs[t.name].fields)
+    return wanted(t)
+
+
 def has_storage(structs, t) -> bool:
     """Such a struct is bound behind pointers only: C may pass it in other registers than Blood."""
-    if isinstance(t, Array):
-        return has_storage(structs, t.element)
-    if isinstance(t, Record):
-        fields = structs[t.name].fields
-        return any(isinstance(x, Storage) or has_storage(structs, x) for _, x in fields)
-    return False
+    return holds(structs, t, lambda x: isinstance(x, Storage))
 
 
 @dataclass

@@ -5,7 +5,7 @@ import os
 import subprocess
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import cli, generated, needs_blood
 
 from blood_bindgen import probes
 from blood_bindgen.model import Failure
@@ -102,26 +102,19 @@ def test_lib_is_escaped(tmp_path):
 
 
 @needs_blood
-def test_verify_does_not_pass_what_it_did_not_compare(tmp_path):
-    (tmp_path / "n.h").write_text("#define ONE 1\nint f(void);\n")
-    code, out, _ = cli("generate", "n.h", "--name", "n", "-o", "out", cwd=tmp_path)
-    assert code == 0, out
+@pytest.mark.parametrize(
+    "header, option, value",
+    [
+        ("#define ONE 1\nint f(void);\n", "allow", ["nothing*"]),
+        ("#ifndef HIDE\nstruct S { int a; long b; };\n#endif\ntypedef struct S S;\n", "define", ["HIDE"]),
+    ],
+    ids=["nothing to compare", "a struct that became opaque"],
+)
+def test_verify_does_not_pass_what_it_did_not_compare(header, option, value, tmp_path):
+    generated(header, tmp_path)
     report = tmp_path / "out/report.json"
     changed = json.loads(report.read_text())
-    changed["options"]["allow"] = ["nothing*"]
-    report.write_text(json.dumps(changed))
-    code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert (code, out["error"]) == (1, "the package is not what generate writes"), out
-
-
-@needs_blood
-def test_verify_does_not_pass_a_struct_that_became_opaque(tmp_path):
-    (tmp_path / "t.h").write_text("#ifndef HIDE\nstruct S { int a; long b; };\n#endif\ntypedef struct S S;\n")
-    code, out, _ = cli("generate", "t.h", "--name", "t", "-o", "out", cwd=tmp_path)
-    assert code == 0, out
-    report = tmp_path / "out/report.json"
-    changed = json.loads(report.read_text())
-    changed["options"]["define"] = ["HIDE"]
+    changed["options"][option] = value
     report.write_text(json.dumps(changed))
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert (code, out["error"]) == (1, "the package is not what generate writes"), out

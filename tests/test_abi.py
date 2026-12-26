@@ -1,9 +1,9 @@
 """What `verify` says about function signatures."""
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import cli, generated, needs_blood
 
-from blood_bindgen import abi, blood, probes, target, wrap
+from blood_bindgen import abi, probes, target, verify, wrap
 from blood_bindgen.model import Function, Library, Param, Record, Scalar, Struct
 
 
@@ -32,7 +32,7 @@ def test_arm64_accepts_no_other_width_for_a_struct(monkeypatch):
     f = Function("f", "f", [Param("x", "move", Record("p"))], None)
     for triple, need in (("x86_64-pc-linux-gnu", (4, 0)), ("aarch64-unknown-linux-gnu", (0, 0))):
         monkeypatch.setattr(target, "triple", lambda t=triple: t)
-        assert blood.needs(lib, f) == ((0, 0), [need])
+        assert verify.needs(lib, f) == ((0, 0), [need])
 
 
 def test_definitions_with_an_asm_name_on_apple(monkeypatch):
@@ -55,14 +55,8 @@ def test_platform(triple, symbol, flags, monkeypatch):
     assert (target.symbol("f") is None) == ("apple" in triple)
 
 
-def generate(tmp_path, header):
-    (tmp_path / "s.h").write_text(header)
-    code, out, _ = cli("generate", "s.h", "--name", "case", "-o", "out", cwd=tmp_path)
-    assert (code, out["skipped"]) == (0, {}), out
-
-
 @needs_blood
 def test_functions_named_like_those_of_the_runtime(tmp_path):
-    generate(tmp_path, "double free(double x);\ndouble memcmp(double x);\ndouble strtod(double x);\n")
+    _, skipped = generated("double free(double x);\ndouble memcmp(double x);\ndouble strtod(double x);\n", tmp_path)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 0, out
+    assert (code, skipped) == (0, {}), out

@@ -1,22 +1,34 @@
 """Read a C header with libclang into the model."""
 
 import contextlib
-import ctypes
 import fnmatch
 import os
 import re
 import subprocess
 from collections import Counter
 from ctypes import c_char_p
-from dataclasses import replace
 from itertools import count
 
 from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import comments, names, probes, target, wrap
+from . import comments, layout, names, pointers, probes, target, wrap
 from .comments import kind
+from .ctype import (
+    ARRAY_TYPES,
+    CHARS,
+    FIXED,
+    FUNCTION_TYPES,
+    INTS,
+    NAMED,
+    VA_LIST_STRUCTS,
+    Skip,
+    c_convention,
+    fixed,
+    is_va_list,
+    read_only,
+)
 from .model import (
     Address,
     Array,
@@ -26,49 +38,13 @@ from .model import (
     Failure,
     Function,
     Library,
-    Member,
-    Param,
     Pointer,
     Record,
     Scalar,
-    Storage,
     Struct,
     Void,
     has_storage,
 )
-
-INTS = {
-    T.SCHAR: "i8",
-    T.CHAR_S: "i8",
-    T.UCHAR: "u8",
-    T.CHAR_U: "u8",
-    T.SHORT: "i16",
-    T.USHORT: "u16",
-    T.INT: "i32",
-    T.UINT: "u32",
-    T.LONGLONG: "i64",
-    T.ULONGLONG: "u64",
-    T.LONG: "long",
-    T.ULONG: "ulong",
-    T.BOOL: "bool",
-    T.FLOAT: "f32",
-    T.DOUBLE: "f64",
-}
-FIXED = {"long": "i64", "ulong": "u64", "size_t": "u64", "ssize_t": "i64", "off_t": "i64"}
-NAMED = {t: t for t in ("size_t", "ssize_t", "off_t")} | {t: "off_t" for t in ("__off_t", "__off64_t", "off64_t")}
-CHARS = (T.CHAR_S, T.CHAR_U)  # plain `char`: signed, or unsigned as on arm64 Linux
-FUNCTION_TYPES = (T.FUNCTIONPROTO, T.FUNCTIONNOPROTO)
-ARRAY_TYPES = (T.CONSTANTARRAY, T.INCOMPLETEARRAY, T.VARIABLEARRAY)
-# The pointer rules of the README. An integer with one of these names counts the pointer next to it.
-COUNT = re.compile(
-    r"(?i:^(n|sz|argc|nmemb|nfds|nr|rank|cap|max|nelems?)$|(count|cnt|len|length|size|capacity|bytes?|num)_*$|(^|_)(n|nb|num)(_|$)|(^|_)avail(able)?(_|$)"
-    r"|^_*n_?[a-z]+s$|^max[a-z]*s$)|[a-z]Num$|^_*(n|num)[A-Z]"
-)
-PLURAL = re.compile(r"(?i:((?<![su])s|argv|envp|strv|iov|list|array)(_in|_out|_inout|_return)?_*$)")
-FREES = re.compile(r"(?i:free(?!type|ze)|(?<!f)unmap|release|realloc|dallocx)")  # it wants its own buffers back
-VA_LIST = re.compile(r"\b(__builtin_|__gnuc_)?va_list\b|\b__va_list_tag\b")
-VA_LIST_STRUCTS = ("__va_list_tag", "__va_list")  # x86-64, arm64 Linux. On macOS it is a `char *`.
-
 
 # A header may hold bytes that are not UTF-8, in a comment or a string, and reading such a token would raise.
 cindex.c_interop_string.value = property(
@@ -78,57 +54,6 @@ cindex.c_interop_string.value = property(
 for number in range(32, 40):
     with contextlib.suppress(ValueError):  # the bindings have it
         T(number)
-
-
-class Skip(Exception):
-    pass
-
-
-def same_file(a, b) -> bool:
-    return bool(a.location.file and b and b.location.file) and a.location.file.name == b.location.file.name
-
-
-def read_only(t) -> bool:
-    """Whether a pointer or array parameter is const. The canonical type of `const S items[]` loses it."""
-    c = t.get_canonical()
-    if c.kind not in ARRAY_TYPES:
-        return c.get_pointee().is_const_qualified()
-    while t.kind in (T.ELABORATED, T.TYPEDEF) and not t.is_const_qualified():
-        t = t.get_declaration().underlying_typedef_type
-    return t.is_const_qualified() or t.kind in ARRAY_TYPES and t.element_type.get_canonical().is_const_qualified()
-
-
-def c_convention(t) -> bool:
-    """Whether a function type is called as C calls by default, the only way Blood knows: not `ms_abi` and the like."""
-    convention = cindex.conf.lib.clang_getFunctionTypeCallingConv
-    convention.argtypes, convention.restype = [cindex.Type], ctypes.c_int
-    return convention(t) == 1  # CXCallingConv_C
-
-
-def is_va_list(t) -> bool:
-    """Also behind typedefs, pointers and arrays: on macOS only the spelling tells."""
-    while not VA_LIST.search(t.spelling):
-        d = t.get_declaration()
-        if d.kind == K.TYPEDEF_DECL:
-            t = d.underlying_typedef_type
-        elif t.kind == T.POINTER:
-            t = t.get_pointee()
-        elif t.kind in ARRAY_TYPES:
-            t = t.element_type
-        elif t.kind == T.FUNCTIONPROTO:  # a callback that gets one
-            return any(map(is_va_list, t.argument_types()))
-        else:
-            return False
-    return True
-
-
-def round_up(n: int, to: int) -> int:
-    return -(-n // to) * to
-
-
-def fixed(t):
-    """Blood refuses a typed pointer to CLong, CSize or COff, or to a struct that has one."""
-    return Scalar(FIXED[t.kind], t.size) if isinstance(t, Scalar) and t.kind in FIXED else t
 
 
 def body(macro) -> list[str]:
@@ -183,8 +108,7 @@ class Reader:
         self.overrides = [(x, how) for how, globs in (("array", arrays), ("pointer", pointers)) for x in globs]
         self.matched: set[str] = set()
         self.written: set[str] = set()  # USRs of structs that some function can write to
-        self.include = [os.path.abspath(p) for p in include]
-        self.cflags = [f"-I{p}" for p in self.include] + [f"-D{d}" for d in define]
+        self.cflags = [f"-I{os.path.abspath(p)}" for p in include] + [f"-D{d}" for d in define]
         for h in before:
             self.cflags += ["-include", h]
         self.lib = Library()
@@ -197,11 +121,9 @@ class Reader:
         self.fields: dict[int, tuple] = {}  # hash of a C field -> the doc key of where it ended up
         self.taken: set[str] = set()  # names that C declares, which a given name must avoid
         self.linked: set[str] = set()  # names and symbols of every function and variable
-        self.macros: set[str] = set()
         self.named: dict[tuple, str] = {}  # (is a typedef, C name) of a record -> its name in Blood
         self.records: dict[str, str] = {}  # record USR -> the same, for its comments
         self.aliases: set[str] = set()  # every typedef name
-        self.globals: dict[str, str] = {}  # wrapper symbol of a getter or setter -> variable
         self.scan()
 
     def parse(self):
@@ -259,7 +181,7 @@ class Reader:
             if c.kind in (K.FUNCTION_DECL, K.VAR_DECL):
                 self.linked.update((c.spelling, target.symbol(c.mangled_name) or c.spelling))
             elif c.kind == K.MACRO_DEFINITION:
-                self.macros.add(c.spelling)
+                self.lib.macros.add(c.spelling)
             if c.kind == K.TYPEDEF_DECL:
                 self.aliases.add(c.spelling)
                 t = c.underlying_typedef_type.get_canonical()
@@ -282,26 +204,14 @@ class Reader:
                             p = k.element_type if k.kind in ARRAY_TYPES else k.get_pointee()
                             self.written.add(p.get_declaration().get_usr())
                 # `S *new()` or `int open(S **out)`: S belongs to C, so a copy of it must never go back.
-                self.lend([c.result_type.get_canonical(), *(t.get_pointee() for t in args)], c, allowed)
+                pointers.lend(self.lent, [c.result_type.get_canonical(), *(t.get_pointee() for t in args)], c, allowed)
             elif c.kind == K.VAR_DECL and self.package and self.allowed(c):
                 t = c.type.get_canonical()
                 while t.kind == T.POINTER or t.kind in ARRAY_TYPES:
-                    self.lend([t], c, True)
+                    pointers.lend(self.lent, [t], c, True)
                     t = (t.get_pointee() if t.kind == T.POINTER else t.element_type).get_canonical()
         # A base type, like `spa_pod`: a copy would lose the rest of the longer struct.
         self.lent.update(usr for usr, n in heads.items() if n > 2)
-
-    def lend(self, types, by, allowed: bool):
-        for t in types:
-            p = t.get_pointee()
-            while p.kind == T.POINTER:  # also `const S **all(void)`, an array of C's own
-                p = p.get_pointee().get_canonical()
-            if t.kind == T.POINTER and p.kind == T.RECORD:
-                d = p.get_declaration()
-                # An unbound constructor counts if it is next to the struct, unlike `S *copy(const S *s)`.
-                taken = (a.type.get_canonical().get_pointee().get_declaration() for a in by.get_arguments())
-                if allowed or (same_file(by, d.get_definition()) and d.get_usr() not in (x.get_usr() for x in taken)):
-                    self.lent.add(d.get_usr())
 
     # Types
 
@@ -320,11 +230,7 @@ class Reader:
         return Scalar(INTS[c.kind], c.get_size()) if c.kind in INTS else None
 
     def record(self, t, path: tuple[str, str] | None = None, made: list[str] | None = None) -> str:
-        """Name of a struct or union; reads it the first time.
-
-        `path` is (parent, field) for the type of a field, which names a record that has no name.
-        Names given inside the record are added to `made`.
-        """
+        """Name of a struct or union; `path` (parent, field) names one without a name, and `made` collects those."""
         d = t.get_canonical().get_declaration()
         if d.spelling in VA_LIST_STRUCTS:
             raise Skip("va_list")
@@ -394,50 +300,10 @@ class Reader:
             used.add(wanted)
         return names.unique([wanted], used, self.taken)[0]
 
-    def members(self, t, union: bool, start: int = 0, end: int = 0):
-        """The members of a record as (cursor, offset in bits, whether it stays an unnamed member).
-
-        Blood has no anonymous members. Those of one in the same kind of record join its parent, as in C,
-        unless that would move them: a struct with tail padding, or one that is not where its fields would be.
-        `end` is where the previous field ends, in bytes.
-        """
-        out = []
-        for f in t.get_fields():
-            if f.is_bitfield():
-                if union:
-                    raise Skip(f"bit-field {f.spelling} in a union".replace("  ", " "))
-                offset = start + f.get_field_offsetof()
-                out.append((f, offset, False))
-                end = -(-(offset + f.get_bitfield_width()) // 8)
-                continue
-            record = f.type.get_canonical()
-            d, offset = record.get_declaration(), start + f.get_field_offsetof()
-            unnamed = record.kind == T.RECORD and bool(cindex.conf.lib.clang_Cursor_isAnonymousRecordDecl(d))
-            if unnamed and d.kind == (K.UNION_DECL if union else K.STRUCT_DECL):
-                inner = self.members(record, union, offset, end)
-                if union or self.joins(inner, end, offset // 8 + record.get_size()):
-                    out += inner
-                    end = 0 if union else offset // 8 + record.get_size()
-                    continue
-            out.append((f, offset, unnamed))
-            end = 0 if union else offset // 8 + f.type.get_size()
-        return out
-
-    def joins(self, members, end: int, stop: int) -> bool:
-        """Whether the members would stay in place if they followed `end` directly."""
-        for f, offset, _ in members:
-            if f.is_bitfield():
-                return False
-            end = round_up(end, f.type.get_align())
-            if offset != 8 * end:
-                return False
-            end += f.type.get_size()
-        return end == stop
-
     def layout(self, t, name: str, union: bool, made: list[str]):
         """The fields of the Blood struct, the C members that need accessors, and which fields have no name in C."""
         named, unnamed = [], set()
-        members = self.members(t, union)
+        members = layout.members(t, union)
         used = {f.spelling for f, _, anonymous in members if not anonymous}
         for f, offset, anonymous in members:
             field = f.spelling
@@ -445,133 +311,16 @@ class Reader:
                 field = next(x for n in count() if (x := f"anon{n}") not in used)
                 used.add(field)
                 unnamed.add(field)
-            value = None if f.is_bitfield() else self.value(f.type, True, (name, field), made)
+            if f.is_bitfield():  # one without a name is only padding
+                value = fixed(self.scalar(f.type)) if field else None
+            else:
+                value = self.value(f.type, True, (name, field), made)
             named.append((f, field, offset, value))
             self.fields[f.hash] = ("field", name, field)
         if union:
-            return self.union_fields(t, named), [], frozenset(unnamed)
-        fields, accessors = self.struct_fields(t, named)
+            return layout.union_fields(self.lib.structs, t, named), [], frozenset(unnamed)
+        fields, accessors = layout.struct_fields(self.lib.structs, t, named)
         return fields, accessors, frozenset(unnamed)
-
-    def union_fields(self, t, named):
-        fields = [(field, value) for _, field, _, value in named]
-        if not fields:
-            raise Skip("empty union")
-        size, widest = max(f.type.get_size() for f, *_ in named), max(self.alignment(x) for _, x in fields)
-        if (t.get_size(), t.get_align()) != (round_up(size, widest), widest):
-            raise Skip("packed or aligned union")
-        by_value = not any(has_storage(self.lib.structs, x) for _, x in fields)
-        if by_value and not target.arm() and t.get_size() <= 16 and self.drops_bytes([x for _, x in fields]):
-            raise Skip("clang loses bytes of this union when it is passed by value")
-        return fields
-
-    def struct_fields(self, t, named):
-        size, align = t.get_size(), t.get_align()
-        plain, others, end, widest = [], [], 0, 1  # plain and others: (offset in bytes or bits, ...)
-        bitfields = packed = shifted = False
-        for f, field, offset, value in named:
-            # What Blood aligns to, which `aligned` on a typedef can make differ from C.
-            natural = f.type.get_align() if f.is_bitfield() else self.alignment(value)
-            if f.is_bitfield():
-                bitfields = True
-                if not f.spelling:  # only padding, but on arm64 Linux its type aligns the struct
-                    widest = max(widest, min(natural, align))
-                    continue
-                scalar = self.scalar(f.type)
-                if not scalar:
-                    raise Skip(f"type {f.type.spelling}")
-                if f.type.get_canonical().is_const_qualified():
-                    raise Skip(f"const bit-field {f.spelling}")
-                others.append((f.spelling, fixed(scalar), offset, f.get_bitfield_width()))
-            else:
-                # clang passes a struct by value in memory if a field is off the alignment of its C type.
-                aligned = offset % (8 * max(natural, f.type.get_align())) == 0
-                packed |= not aligned
-                shifted |= offset != 8 * round_up(end, natural)
-                end = offset // 8 + f.type.get_size()
-                if aligned and natural <= align:
-                    plain.append((offset // 8, field, value, f.type.get_size(), natural))
-                else:
-                    others.append(self.unaligned(f, value, offset))
-            widest = max(widest, natural)
-        if not plain and not others:
-            raise Skip("empty struct")
-        # An aligned attribute stays out. A packed struct, or one with bit-fields, is laid out below.
-        packed |= align < widest
-        natural_layout = not shifted and (size, align) == (round_up(end, widest), widest)
-        if align > min(widest, 8) or not (bitfields or packed or natural_layout):
-            raise Skip("packed or aligned struct")
-        unit = 1
-        if align > max([1, *(x[4] for x in plain)]):
-            # Only a bit-field asks for this alignment, so the whole struct is one array of that unit.
-            whole = {x[1] for x in plain}
-            others += [self.unaligned(f, value, offset) for f, field, offset, value in named if field in whole]
-            plain, unit = [], align
-        fields, members, cursor = [], [], 0
-        used = {x[1] for x in plain}
-        getters = [n for n, *_ in others]
-        setters = dict(zip(getters, names.unique([f"set_{n}" for n in getters], set(getters)), strict=True))
-        for offset, field, value, width, natural in [*plain, (size, None, None, 0, align)]:
-            inside = [m for m in others if 8 * cursor <= m[2] < 8 * offset]
-            if inside or offset != round_up(cursor, natural):
-                storage = names.unique([f"bits{cursor}_"], used)[0]
-                fields.append((storage, Storage((offset - cursor) // unit, unit)))
-                members += [Member(n, v, storage, at - 8 * cursor, w, setters[n]) for n, v, at, w in inside]
-            if field is not None:
-                fields.append((field, value))
-            cursor = offset + width
-        return fields, members
-
-    def unaligned(self, f, value, offset: int):
-        """A member that gets accessors: (name, type, offset in bits, bits of one value)."""
-        element = value.element if isinstance(value, Array) else value
-        if not isinstance(element, (Scalar, Address)):
-            raise Skip(f"unaligned member {f.spelling}")
-        c = f.type.get_canonical()  # sees the const of a typedef, and of the elements of an array
-        if c.is_const_qualified():
-            raise Skip(f"const unaligned member {f.spelling}")
-        width = c.element_type.get_size() if isinstance(value, Array) else c.get_size()
-        return f.spelling, value, offset, 8 * width
-
-    def drops_bytes(self, members: list) -> bool:
-        """clang passes eight bytes of floats as one `float` if the member that it goes by has padding after it."""
-        used = [dict(self.data(t, 0)) for t in members]  # byte offset -> is a float
-        for start in (0, 8):
-            floats = all(u.get(i, True) for u in used for i in range(start, start + 8))
-            high = start + 4
-            holes = any(self.size(t) > high and high not in u for t, u in zip(members, used, strict=True))
-            if floats and holes and any(high in u for u in used):
-                return True
-        return False
-
-    def size(self, t) -> int:
-        if isinstance(t, Array):
-            return t.count * self.size(t.element)
-        return self.lib.structs[t.name].size if isinstance(t, Record) else t.size
-
-    def data(self, t, at: int):
-        """(offset, is a float) for every byte under 16 that holds a value, not padding."""
-        if at >= 16:
-            return
-        if isinstance(t, Array):
-            step = self.size(t.element)
-            for i in range(min(t.count, 16)):
-                yield from self.data(t.element, at + i * step)
-        elif isinstance(t, Record):
-            s, end = self.lib.structs[t.name], 0
-            for _, inner in s.fields:
-                align = self.alignment(inner)
-                offset = 0 if s.union else round_up(end, align)
-                end = offset + self.size(inner)
-                yield from self.data(inner, at + offset)
-        else:
-            for i in range(t.size):
-                yield at + i, getattr(t, "kind", "") in ("f32", "f64")
-
-    def alignment(self, t) -> int:
-        if isinstance(t, Array):
-            return self.alignment(t.element)
-        return self.lib.structs[t.name].align if isinstance(t, Record) else t.size
 
     def pointee(self, p):
         c = p.get_canonical()
@@ -640,122 +389,6 @@ class Reader:
         """A parameter or result of a callback, which may be a callback too."""
         p = t.get_canonical().get_pointee()
         return self.callback(p) if p.kind in FUNCTION_TYPES else self.value(t)
-
-    def params(self, function) -> list[Param]:
-        arguments = list(function.get_arguments())
-        given = names.parameters([a.spelling for a in arguments])
-        counts = [self.count(a) for a in arguments]
-        params = []
-        for i, a in enumerate(arguments):
-            key = f"{function.spelling}.{given[i]}"
-            t = a.type.get_canonical()
-            pointer = t.kind in (T.POINTER, *ARRAY_TYPES) and t.get_pointee().kind not in FUNCTION_TYPES
-            hits = [(x, how) for x, how in self.overrides if pointer and fnmatch.fnmatchcase(key, x)]
-            how, near = hits[-1][1] if hits else None, any(counts[max(i - 1, 0) : i] + counts[i + 1 : i + 2])
-            param = self.param(function, i, near, any(counts), how)
-            lends = "slice" in param.how or "bytes" in param.how
-            if hits and not (lends if how == "array" else param.how == "nullable"):
-                raise Failure("--pointer or --array cannot apply here", "fix the pattern", [key])
-            self.matched.update(x for x, _ in hits)
-            params.append(param)
-        return [replace(p, name=n) for p, n in zip(params, given, strict=True)]
-
-    def count(self, a) -> bool:
-        """Whether the parameter may be the length of an array, passed as it is or behind a pointer."""
-        t = a.type.get_canonical()
-        t = t.get_pointee().get_canonical() if t.kind == T.POINTER else t
-        return INTS.get(t.kind) not in (None, "bool", "f32", "f64") and bool(not a.spelling or COUNT.search(a.spelling))
-
-    def holds_pointer(self, t) -> bool:
-        t = t.get_canonical()
-        if t.kind in ARRAY_TYPES:
-            return self.holds_pointer(t.element_type)
-        return t.kind == T.POINTER or any(self.holds_pointer(f.type) for f in t.get_fields())
-
-    def keeps(self, function, i: int, element) -> bool:
-        """Whether C may use the address after the call, or wants its own back, as far as the header tells."""
-        arguments = list(function.get_arguments())
-        if element.kind == T.RECORD:  # see also `lendable`
-            return arguments[i].spelling.endswith("key")  # a key is known by its address
-        others = [a.type.get_canonical() for j, a in enumerate(arguments) if j != i]
-        others = [t.get_pointee().get_canonical() for t in others if t.kind == T.POINTER]
-        result = function.result_type.get_canonical()
-        made = result.get_pointee().kind in (T.RECORD, T.VOID) or result.kind == T.RECORD and self.holds_pointer(result)
-        calls = any(p.kind in FUNCTION_TYPES for p in others)
-        # A stream may store it in its state: a struct that C writes and that holds pointers.
-        state = any(p.kind == T.RECORD and not p.is_const_qualified() and self.holds_pointer(p) for p in others)
-        if element.kind == T.CHAR_S and read_only(arguments[i].type):  # text is copied more often than kept
-            return bool(FREES.search(function.spelling)) or calls and (made or state)
-        if FREES.search(function.spelling) or state or "set" in function.spelling.lower():  # or a setter may store it
-            return True
-        if element.kind == T.POINTER:
-            return False
-        # Or a new object holds it, C calls back with it, or a position inside it comes out through a `T **`.
-        return made or calls or any(p.get_pointee().kind in (T.RECORD, element.kind) for p in others)
-
-    def lendable(self, p, const: bool) -> bool:
-        """Whether Blood may pass the address of its own copy of this struct."""
-        usr = p.get_declaration().get_usr()
-        fields = [f.type.get_canonical() for f in p.get_fields()]
-        # One that ends in text, like `sockaddr`, starts a longer one.
-        longer = fields and fields[-1].kind == T.CONSTANTARRAY and fields[-1].element_type.kind == T.CHAR_S
-        # C remembers a table of functions, as `sqlite3_create_module` does.
-        if usr in self.lent or longer or const and any(f.get_pointee().kind in FUNCTION_TYPES for f in fields):
-            return False
-        # C may remember a struct that it writes and that holds pointers. Its readers get the same pointer.
-        return not ((not const or usr in self.written) and self.holds_pointer(p))
-
-    def param(self, function, i: int, near: bool, counted: bool, how: str | None) -> Param:
-        """`near`: a count is next to it. `counted`: the function has one. `how`: what the user wants."""
-        argument = list(function.get_arguments())[i]
-        name, t = argument.spelling, argument.type
-        c = t.get_canonical()
-        if is_va_list(t):
-            raise Skip("va_list")
-        if c.kind in FUNCTION_TYPES:  # `int f(int g(int))` is a pointer too
-            return Param(name, "value", self.callback(c))
-        if c.kind in ARRAY_TYPES:
-            p = c.element_type
-        elif c.kind == T.POINTER:
-            p = c.get_pointee()
-        else:
-            return Param(name, "move" if c.kind == T.RECORD else "value", self.value(t))
-        const = read_only(t)
-        p = p.get_canonical()
-        if c.kind in ARRAY_TYPES and p.kind not in (*INTS, T.RECORD, T.POINTER):
-            raise Skip("array parameter")
-        if p.kind in FUNCTION_TYPES:
-            return Param(name, "value", self.callback(p))
-        # Not the canonical pointee, which would turn size_t into unsigned long.
-        element = c.element_type if c.kind in ARRAY_TYPES else t.get_pointee() if t.kind == T.POINTER else p
-        raw = Param(name, "nullable", Pointer(const, fixed(self.pointee(element))))
-        if how == "pointer":
-            return raw
-        if p.kind == T.POINTER and p.get_pointee().kind in FUNCTION_TYPES:
-            if not self.package or const or counted or not name or PLURAL.search(name):
-                raise Skip("pointer to a function pointer")
-            return Param(name, "out_callback", self.callback(p.get_pointee()))
-        if not how and self.keeps(function, i, p):
-            return raw
-        if p.kind == T.POINTER:  # `T **` is one pointer that C writes, unless it looks like an array
-            array = near and p.get_pointee().get_canonical().kind != T.RECORD or PLURAL.search(name)
-            return raw if const or array or not name or c.kind in ARRAY_TYPES else Param(name, "out", self.pointer(p))
-        if p.kind == T.VOID:
-            return Param(name, "bytes" if const else "mut_bytes") if how or near or const else raw
-        if p.kind == T.RECORD:
-            target = self.pointee(element)
-            defined = isinstance(target, Record) and target.name in self.lib.structs
-            if not (defined and (how or self.lendable(p, const))):
-                return raw
-            # A slice also holds one struct, so it is the safe guess.
-            if how or counted or c.kind in ARRAY_TYPES or PLURAL.search(name):
-                return Param(name, "slice" if const else "mut_slice", target)
-            if self.holds_pointer(function.result_type):  # a result may point into the struct
-                return raw
-            return Param(name, "nullable" if const else "out", target)
-        if const and p.kind in CHARS:  # text, or bytes: `char tag[4]`, or what the user asked for
-            return Param(name, "bytes") if how or c.kind == T.CONSTANTARRAY else Param(name, "nullable", CString())
-        return Param(name, "slice" if const else "mut_slice", self.pointee(element))
 
     def result(self, t):
         c = t.get_canonical()
@@ -834,12 +467,10 @@ class Reader:
                 raise Skip("array variable")
             value = self.result(c.type)
             # Every C file has its own copy of a static one, and an address in it may be of that copy.
-            fixed_value = t.is_const_qualified() and (isinstance(value, CString) or not self.holds_pointer(t))
+            fixed_value = t.is_const_qualified() and (isinstance(value, CString) or not pointers.holds_pointer(t))
             if c.storage_class == cindex.StorageClass.STATIC and not fixed_value:
                 raise Skip("static variable")
-            getter = wrap.getter(self.package, c, value)
-            self.globals[getter.symbol] = c.spelling
-            self.lib.functions.append(getter)
+            self.lib.functions.append(wrap.getter(self.package, c, value))
         except Skip as e:
             self.skip(c.spelling, "variable", e)
             return
@@ -848,11 +479,9 @@ class Reader:
         name = f"set_{c.spelling}"
         try:
             # Any function or variable of C, so that `set_x` never means something else than in C.
-            if name in self.linked or name in self.macros:
+            if name in self.linked or name in self.lib.macros:
                 raise ValueError("the name is taken")
-            setter = wrap.setter(self.package, c, value, self.taken)
-            self.globals[setter.symbol] = c.spelling
-            self.lib.functions.append(setter)
+            self.lib.functions.append(wrap.setter(self.package, c, value, self.taken))
         except ValueError as e:
             self.skip(name, "variable", e)
 
@@ -866,7 +495,7 @@ class Reader:
             return
         taken = self.taken | self.linked
         self.drop([f for f in wrapped if f.symbol in taken], "the wrapper symbol is taken")
-        names = {f.symbol: self.globals.get(f.symbol, f.name) for f in self.lib.functions if f.body}
+        names = {f.symbol: f.variable or f.name for f in self.lib.functions if f.body}
         types = {f.symbol: self.aliases & set(re.findall(r"\w+", f.prototype)) for f in self.lib.functions if f.body}
         replaced = wrap.replaced(self.header, self.cflags, sorted({*names.values(), *set().union(*types.values())}))
         gone = [f for f in self.lib.functions if f.body and ({names[f.symbol]} | types[f.symbol]) & replaced]
@@ -876,7 +505,7 @@ class Reader:
     def drop(self, functions: list[Function], why: str):
         for f in functions:
             self.lib.functions.remove(f)
-            self.skip(f.name, "variable" if f.symbol in self.globals else "function", Skip(why))
+            self.skip(f.name, "variable" if f.variable else "function", Skip(why))
 
     def skip(self, name: str, kind: str, why: Exception):
         self.lib.skipped.append({"name": name, "kind": kind, "why": str(why)})
@@ -909,7 +538,7 @@ class Reader:
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
                     if self.symbols[name] is None:
                         raise Skip("symbol without the _ prefix")
-                    f = Function(name, self.symbols[name], self.params(d), self.result(c.result_type))
+                    f = Function(name, self.symbols[name], pointers.params(self, d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         wrap.function(self.package, d, f, self.taken)
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
@@ -918,18 +547,16 @@ class Reader:
                     self.lib.functions.append(f)
                 except Skip as e:
                     self.skip(name, "function", e)
-            elif c.kind in (K.STRUCT_DECL, K.UNION_DECL) and c.is_definition():
+            elif (c.kind in (K.STRUCT_DECL, K.UNION_DECL) and c.is_definition()) or (
+                c.kind == K.TYPEDEF_DECL
+                and c.underlying_typedef_type.get_canonical().kind == T.RECORD
+                and not is_va_list(c.underlying_typedef_type)  # a struct on arm64 Linux, an array on x86-64
+            ):
                 try:
                     self.record(c.type)
                 except Skip as e:
-                    self.skip(name, "union" if c.kind == K.UNION_DECL else "struct", e)
-            elif c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
-                if is_va_list(c.underlying_typedef_type):  # a struct on arm64 Linux, an array on x86-64
-                    continue
-                try:
-                    self.record(c.type)
-                except Skip as e:
-                    self.skip(name, "typedef", e)
+                    what = {K.STRUCT_DECL: "struct", K.UNION_DECL: "union"}.get(c.kind, "typedef")
+                    self.skip(name, what, e)
             elif c.kind == K.VAR_DECL:
                 seen.add(name)
                 if self.package:
@@ -949,7 +576,7 @@ class Reader:
         used = names.reserved(self.taken) | {*lib.structs, *lib.opaque}  # types come first
         for c, blood in zip(lib.constants, names.unique([c.name for c in lib.constants], used), strict=True):
             c.blood = blood
-        lib.macros, lib.probe = self.macros, names.probe_prefix(self.taken | self.linked)
+        lib.probe = names.probe_prefix(self.taken | self.linked)
         if docs:
             bound = {x.name for x in (*lib.functions, *lib.constants)} | lib.structs.keys() | lib.opaque.keys()
             lib.docs = comments.collect(self.tu, self.typedefs, self.fields, bound, self.records)
