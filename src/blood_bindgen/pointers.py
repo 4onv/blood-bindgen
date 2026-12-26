@@ -12,9 +12,9 @@ from .model import CString, Failure, Param, Pointer, Record
 
 # An integer with one of these names counts the pointer next to it.
 COUNT = re.compile(
-    r"(?i:^(n|sz|argc|nmemb|nfds|nr|rank|cap|max|nelems?)$|(count|cnt|len|length|size|capacity|bytes?|num)_*$"
+    r"(?i:^(n|sz|argc|nmemb|nfds|nr|rank|cap|max|nelems?)$|(count|cnt|len|length|size|capacity|bytes?|num)(_in|_out|_inout)?_*$"
     r"|(^|_)(n|nb|num)(_|$)|(^|_)avail(able)?(_|$)"
-    r"|^_*n_?[a-z]+s$|^max[a-z]*s$)|[a-z]Num$|^_*(n|num)[A-Z]"
+    r"|^_*n_?[a-z]+s$|^max_?[a-z]*s$)|[a-z]Num$|^_*(n|num)[A-Z]"
 )
 PLURAL = re.compile(r"(?i:((?<![su])s|argv|envp|strv|iov|list|array)(_in|_out|_inout|_return)?_*$)")
 FREES = re.compile(r"(?i:free(?!type|ze)|(?<!f)unmap|release|realloc|dallocx)")  # it wants its own buffers back
@@ -57,10 +57,17 @@ def params(reader, function) -> list[Param]:
     return [replace(p, name=n) for p, n in zip(params, given, strict=True)]
 
 
+def pointee(t):
+    """What a pointer parameter, or an array one, points to."""
+    c = t.get_canonical()
+    if c.kind in ARRAY_TYPES:
+        return c.element_type.get_canonical()
+    return c.get_pointee().get_canonical() if c.kind == T.POINTER else None
+
+
 def count(a) -> bool:
     """Whether the parameter may be the length of an array, passed as it is or behind a pointer."""
-    t = a.type.get_canonical()
-    t = t.get_pointee().get_canonical() if t.kind == T.POINTER else t
+    t = pointee(a.type) or a.type.get_canonical()
     return INTS.get(t.kind) not in (None, "bool", "f32", "f64") and bool(not a.spelling or COUNT.search(a.spelling))
 
 
@@ -71,18 +78,27 @@ def holds_pointer(t) -> bool:
     return t.kind == T.POINTER or any(holds_pointer(f.type) for f in t.get_fields())
 
 
+def holds_callback(t) -> bool:
+    t = t.get_canonical()
+    if t.kind in ARRAY_TYPES:
+        return holds_callback(t.element_type)
+    return t.get_pointee().kind in FUNCTION_TYPES or any(holds_callback(f.type) for f in t.get_fields())
+
+
 def keeps(function, i: int, element) -> bool:
     """Whether C may use the address after the call, or wants its own back, as far as the header tells."""
     arguments = list(function.get_arguments())
+    others = [(pointee(a.type), read_only(a.type)) for j, a in enumerate(arguments) if j != i]
+    # A stream may store it in its state: a struct that C writes and that holds pointers.
+    state = any(p and p.kind == T.RECORD and not const and holds_pointer(p) for p, const in others)
+    others = [p for p, _ in others if p]
     if element.kind == T.RECORD:  # see also `lendable`
-        return bool(KEY.search(arguments[i].spelling))  # a key is known by its address
-    others = [a.type.get_canonical() for j, a in enumerate(arguments) if j != i]
-    others = [t.get_pointee().get_canonical() for t in others if t.kind == T.POINTER]
+        # A key is known by its address.
+        stored = state and SETS.search(function.spelling)
+        return bool(KEY.search(arguments[i].spelling) or FREES.search(function.spelling) or stored)
     result = function.result_type.get_canonical()
     made = result.get_pointee().kind in (T.RECORD, T.VOID) or result.kind == T.RECORD and holds_pointer(result)
     calls = any(p.kind in FUNCTION_TYPES for p in others)
-    # A stream may store it in its state: a struct that C writes and that holds pointers.
-    state = any(p.kind == T.RECORD and not p.is_const_qualified() and holds_pointer(p) for p in others)
     if element.kind in CHARS and read_only(arguments[i].type):  # text is copied more often than kept
         return bool(FREES.search(function.spelling)) or calls and (made or state)
     if FREES.search(function.spelling) or state or SETS.search(function.spelling):  # or a setter may store it
@@ -97,10 +113,11 @@ def lendable(reader, p, const: bool) -> bool:
     """Whether Blood may pass the address of its own copy of this struct."""
     usr = p.get_declaration().get_usr()
     fields = [f.type.get_canonical() for f in p.get_fields()]
-    # One that ends in text, like `sockaddr`, starts a longer one.
-    longer = fields and fields[-1].kind == T.CONSTANTARRAY and fields[-1].element_type.kind in CHARS
+    # One that ends in text, like `sockaddr`, or in `T data[1]` starts a longer one.
+    last = fields[-1] if fields and fields[-1].kind == T.CONSTANTARRAY else None
+    longer = last and (last.element_type.kind in CHARS or last.element_count == 1)
     # C remembers a table of functions, as `sqlite3_create_module` does.
-    if usr in reader.lent or longer or const and any(f.get_pointee().kind in FUNCTION_TYPES for f in fields):
+    if usr in reader.lent or longer or const and holds_callback(p):
         return False
     # C may remember a struct that it writes and that holds pointers. Its readers get the same pointer.
     return not ((not const or usr in reader.written) and holds_pointer(p))
@@ -133,7 +150,7 @@ def parameter(reader, function, i: int, near: bool, counted: bool, how: str | No
     if how == "pointer":
         return raw
     if p.kind == T.POINTER and p.get_pointee().kind in FUNCTION_TYPES:
-        if not reader.package or const or counted or not name or PLURAL.search(name):
+        if not reader.package or const or counted or not name or c.kind in ARRAY_TYPES or PLURAL.search(name):
             raise Skip("pointer to a function pointer")
         return Param(name, "out_callback", reader.callback(p.get_pointee()))
     if not how and keeps(function, i, p):
@@ -148,11 +165,11 @@ def parameter(reader, function, i: int, near: bool, counted: bool, how: str | No
         defined = isinstance(target, Record) and target.name in reader.lib.structs
         if not (defined and (how or lendable(reader, p, const))):
             return raw
+        if not how and holds_pointer(function.result_type):  # a result may point into the struct
+            return raw
         # A slice also holds one struct, so it is the safe guess.
         if how or counted or c.kind in ARRAY_TYPES or PLURAL.search(name):
             return Param(name, "slice" if const else "mut_slice", target)
-        if holds_pointer(function.result_type):  # a result may point into the struct
-            return raw
         return Param(name, "nullable" if const else "out", target)
     if const and p.kind in CHARS:  # text, or bytes: `char tag[4]`, or what the user asked for
         return Param(name, "bytes") if how or c.kind == T.CONSTANTARRAY else Param(name, "nullable", CString())
