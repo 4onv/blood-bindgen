@@ -12,11 +12,14 @@ from .model import CString, Failure, Param, Pointer, Record
 
 # An integer with one of these names counts the pointer next to it.
 COUNT = re.compile(
-    r"(?i:^(n|sz|argc|nmemb|nfds|nr|rank|cap|max|nelems?)$|(count|cnt|len|length|size|capacity|bytes?|num)_*$|(^|_)(n|nb|num)(_|$)|(^|_)avail(able)?(_|$)"
+    r"(?i:^(n|sz|argc|nmemb|nfds|nr|rank|cap|max|nelems?)$|(count|cnt|len|length|size|capacity|bytes?|num)_*$"
+    r"|(^|_)(n|nb|num)(_|$)|(^|_)avail(able)?(_|$)"
     r"|^_*n_?[a-z]+s$|^max[a-z]*s$)|[a-z]Num$|^_*(n|num)[A-Z]"
 )
 PLURAL = re.compile(r"(?i:((?<![su])s|argv|envp|strv|iov|list|array)(_in|_out|_inout|_return)?_*$)")
 FREES = re.compile(r"(?i:free(?!type|ze)|(?<!f)unmap|release|realloc|dallocx)")  # it wants its own buffers back
+SETS = re.compile(r"(?i:(^|_)set)|Set(?![a-z])")  # not `reset`, `offset` or `memset`
+KEY = re.compile(r"(?i:(^|_)key$)")
 
 
 def lend(lent: set, types, by, allowed: bool):
@@ -72,7 +75,7 @@ def keeps(function, i: int, element) -> bool:
     """Whether C may use the address after the call, or wants its own back, as far as the header tells."""
     arguments = list(function.get_arguments())
     if element.kind == T.RECORD:  # see also `lendable`
-        return arguments[i].spelling.endswith("key")  # a key is known by its address
+        return bool(KEY.search(arguments[i].spelling))  # a key is known by its address
     others = [a.type.get_canonical() for j, a in enumerate(arguments) if j != i]
     others = [t.get_pointee().get_canonical() for t in others if t.kind == T.POINTER]
     result = function.result_type.get_canonical()
@@ -80,9 +83,9 @@ def keeps(function, i: int, element) -> bool:
     calls = any(p.kind in FUNCTION_TYPES for p in others)
     # A stream may store it in its state: a struct that C writes and that holds pointers.
     state = any(p.kind == T.RECORD and not p.is_const_qualified() and holds_pointer(p) for p in others)
-    if element.kind == T.CHAR_S and read_only(arguments[i].type):  # text is copied more often than kept
+    if element.kind in CHARS and read_only(arguments[i].type):  # text is copied more often than kept
         return bool(FREES.search(function.spelling)) or calls and (made or state)
-    if FREES.search(function.spelling) or state or "set" in function.spelling.lower():  # or a setter may store it
+    if FREES.search(function.spelling) or state or SETS.search(function.spelling):  # or a setter may store it
         return True
     if element.kind == T.POINTER:
         return False
@@ -95,7 +98,7 @@ def lendable(reader, p, const: bool) -> bool:
     usr = p.get_declaration().get_usr()
     fields = [f.type.get_canonical() for f in p.get_fields()]
     # One that ends in text, like `sockaddr`, starts a longer one.
-    longer = fields and fields[-1].kind == T.CONSTANTARRAY and fields[-1].element_type.kind == T.CHAR_S
+    longer = fields and fields[-1].kind == T.CONSTANTARRAY and fields[-1].element_type.kind in CHARS
     # C remembers a table of functions, as `sqlite3_create_module` does.
     if usr in reader.lent or longer or const and any(f.get_pointee().kind in FUNCTION_TYPES for f in fields):
         return False

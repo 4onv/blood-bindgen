@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -405,3 +406,23 @@ def test_verify_goes_on_with_an_untested_blood(header, tmp_path):
     code, out, r = cli("verify", tmp_path / "out", env=env)
     assert (code, out["ok"]) == (0, True), out
     assert len(r.stderr.splitlines()) == 1 and "Blood 9.9.9 is not tested" in r.stderr, r.stderr
+
+
+def test_out_is_a_file(header, tmp_path):
+    (tmp_path / "out").write_text("mine")
+    code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    assert (code, out["error"]) == (2, "-o is not a folder"), out
+
+
+@pytest.mark.parametrize("text", ["namespace x { int f(); }", "#include <string>"])
+def test_a_cpp_header_is_named(text, tmp_path):
+    (tmp_path / "x.h").write_text(text)
+    code, out, _ = cli("generate", tmp_path / "x.h", "--name", "x", "-o", tmp_path / "out")
+    assert code == 2 and "C++" in out["fix"], out
+
+
+def test_a_long_run_of_line_comments_is_fast(tmp_path):
+    (tmp_path / "x.h").write_text("// text\n" * 20000 + "int f(void);\n")
+    start = time.monotonic()
+    assert cli("generate", tmp_path / "x.h", "--name", "x", "-o", tmp_path / "out")[0] == 0
+    assert time.monotonic() - start < 20

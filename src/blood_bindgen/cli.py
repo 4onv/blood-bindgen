@@ -6,6 +6,7 @@ import json
 import pathlib
 import sys
 from collections import Counter
+from importlib.metadata import version
 
 from . import blood
 from .model import Failure
@@ -18,6 +19,7 @@ class Parser(argparse.ArgumentParser):
 
 def arguments(argv):
     parser = Parser(prog="blood-bindgen", description="Generate Blood bindings from a C header and check them.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('blood-bindgen')}")
     commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
     many = {"action": "append", "default": []}  # an option that can be repeated
 

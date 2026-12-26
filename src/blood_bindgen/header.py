@@ -150,15 +150,19 @@ class Reader:
         bad = [str(d) for d in tu.diagnostics if d.severity >= 3]
         if bad:
             text = "\n".join(bad)
-            if "file not found" in text:
+            if re.search(r"type name '(namespace|class|template|using)'|'(string|iostream|vector|cstdint)' file", text):
+                fix = "this is a C++ header: pass a C one"
+            elif "file not found" in text:
                 fix = "pass the missing folders with -I"
             elif "unknown type name" in text:
                 fix = "include the header that declares the type first, for example --include stdio.h"
             elif "included directly" in text:
                 fix = "bind a header that only has the #include that the message names, with --allow 'prefix*'"
             else:
-                fix = "define the macros that the header expects with -D"
-            raise Failure("clang could not parse the header", fix, bad[:5])
+                fix = "if the header is right, define the macros that it expects with -D"
+            raise Failure(
+                "clang could not parse the header", fix, [d.replace(main, "after the header") for d in bad[:5]]
+            )
         return tu
 
     def allowed(self, c) -> bool:
@@ -220,7 +224,7 @@ class Reader:
             d = t.get_declaration()
             if d.kind != K.TYPEDEF_DECL:
                 break
-            if d.spelling in NAMED:
+            if d.spelling in NAMED and t.get_canonical().get_size() == 8:  # a header may declare its own
                 return Scalar(NAMED[d.spelling], t.get_canonical().get_size())
             t = d.underlying_typedef_type
         c = t.get_canonical()

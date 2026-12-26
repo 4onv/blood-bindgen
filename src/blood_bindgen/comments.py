@@ -106,21 +106,22 @@ class Source:
 
     def above(self, line: int) -> list[str]:
         """The comment that touches the line from above: one block, or a run of `//` lines."""
-        found, i = [], line - 1
+        found, i, column = [], line - 1, -1
         while (c := self.last.get(i)) and self.alone(c) and not TRAILING_ONLY.match(c[2]):
             if self.continued(self.line(c[0])):
                 break
             if c[2].startswith("/*"):
                 return found or [c[2]]
             # A `//` line under the `//` of some code, in the same column, continues that one.
-            top = i - 1
-            while (p := self.last.get(top)) and p[2].startswith("//") and self.column(p[0]) == self.column(c[0]):
-                if not self.alone(p):
-                    return found
-                top -= 1
-            found.insert(0, c[2])
+            if self.column(c[0]) != column:  # else the line below already looked
+                top, column = i - 1, self.column(c[0])
+                while (p := self.last.get(top)) and p[2].startswith("//") and self.column(p[0]) == column:
+                    if not self.alone(p):
+                        return found[::-1]
+                    top -= 1
+            found.append(c[2])
             i -= 1
-        return found
+        return found[::-1]
 
     def continued(self, i: int) -> bool:
         """Line `i` is still part of the preprocessor line above."""

@@ -469,6 +469,8 @@ def write(folder: pathlib.Path, files: dict[str, str]):
 
 def publish(folder: pathlib.Path, files: dict[str, str]):
     """Write the package, but never over files that somebody else wrote."""
+    if folder.exists() and not folder.is_dir():
+        raise Failure("-o is not a folder", "pass a folder, new or not", [str(folder)])
     bindings = folder / "src/bindings.blood"
     ours = bindings.is_file() and bindings.read_text(encoding="utf-8", errors="replace").startswith(GENERATED)
     existing = [str(folder / name) for name in files if (folder / name).exists()]

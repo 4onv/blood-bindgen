@@ -43,6 +43,9 @@ CASES = [
     ("struct m { void (*go)(void); int n; int k; }; int f(const struct m *v);", f"v: {raw('m', '')}"),
     ("struct a { short family; char data[14]; }; int f(const struct a *v);", f"v: {raw('a', '')}"),
     ("int f(const struct s *key);", f"key: {raw('s', '')}"),
+    ("int f(const struct s *pkey);", "pkey: Option<s>"),
+    ("int thing_set(const int *v);", f"v: {raw('i32', '')}"),
+    ("int thing_reset(const int *v);", "@ptr v: Option<[i32]>"),
     ("struct z { char *next; }; int init(struct z a[1]); int f(const struct z *a);", f"f(a: {raw('z', '')})"),
     (
         "struct h { int n; }; struct a { struct h h; }; struct b { struct h h; }; struct c { struct h h; }; "

@@ -43,6 +43,11 @@ class Suspect(Unknown):
     """Cannot be judged in a file written by hand, but `generate` never writes it: `verify` rejects it."""
 
 
+def elements(count: int):
+    """The elements of an array to compare. The ends of a long one tell its length."""
+    return range(count) if count <= 1024 else (0, count - 1)
+
+
 def text(t: Type) -> str:
     if t.name == "[]":
         return f"[{text(t.args[0])}]" if t.extra is None else f"[{text(t.args[0])}; {t.extra}]"
@@ -415,7 +420,7 @@ class Checker:
             raise Unknown(f"the files declare their own {t.name}")
         if t.name == "[]" and t.extra is not None:
             size, align, leaves = self.layout_of(t.args[0], seen)
-            inside = [(i * size + o, x, (str(i), *p)) for i in range(t.extra) for o, x, p in leaves]
+            inside = [(i * size + o, x, (str(i), *p)) for i in elements(t.extra) for o, x, p in leaves]
             return size * t.extra, align, inside
         if t.name in SCALARS:
             return SCALARS[t.name][1], SCALARS[t.name][1], [(0, t, ())]
@@ -442,7 +447,7 @@ class Checker:
         """(offset, type, inside an array, path) of every scalar, pointer or unit in a C type."""
         t = t.get_canonical()
         if t.kind == T.CONSTANTARRAY:
-            for i in range(t.element_count):
+            for i in elements(t.element_count):
                 at = base + i * t.element_type.get_size()
                 yield from self.members(t.element_type, at, True, (*path, str(i)), False)
         elif t.kind == T.INCOMPLETEARRAY:
