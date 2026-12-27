@@ -224,7 +224,18 @@ def clean(lines: list[str]) -> str:
     if all(x.startswith(" ") for x in lines if x.strip()):
         lines = [x[1:] for x in lines]
     out: list[str] = []
+    # A Doxygen command after some text starts a line of its own, so the
+    # translations below see it as they see one at the start of a line.
+    # The command must follow whitespace, so an `@` or `\` inside a word,
+    # such as an email address, stays where it is.
+    split = []
     for line in lines:
+        indent = line[: len(line) - len(line.lstrip())]
+        parts = re.split(
+            rf"(?<=\S)\s+(?=[@\\](?:t?param|{'|'.join(TITLED)})\b)", line
+        )
+        split += [parts[0], *(indent + part for part in parts[1:])]
+    for line in split:
         # A control character or a Unicode line break must not end the `///` line.
         line = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]", " ", line).rstrip()
         if RULE.fullmatch(line.strip()):
