@@ -54,12 +54,7 @@ CASES = {
         extern num level;
         static inline num twice(num x) { return x; }
         #define num _Bool""",
-        {
-            "level": ("variable", MACRO),
-            "set_level": ("variable", MACRO),
-            "twice": ("function", MACRO),
-            "num": ("macro", "type"),
-        },
+        {"level": None, "set_level": None, "twice": ("function", MACRO), "num": ("macro", "type")},
     ),
     "a macro named like a setter": (
         "extern int level;\nvoid update(int v);\n#define set_level(v) update(v)",
