@@ -2,6 +2,11 @@
 
 The most useful contribution is a C header that blood-bindgen gets wrong.
 
+To write code, take a [good first issue](https://github.com/DiegoCraft26/blood-bindgen/labels/good%20first%20issue) or one
+with [help wanted](https://github.com/DiegoCraft26/blood-bindgen/labels/help%20wanted). Say in the issue that you are
+working on it. Each one has the smallest case, what should happen and where the code is. If something is not clear, ask
+there, or open a draft pull request.
+
 ## Set up
 
 Install git, clang and [Blood](README.md#install) 0.0.23. For all the tests but SDL3's, also install the
@@ -16,6 +21,9 @@ pytest -rs
 
 Tests that need Blood or a system library are skipped if it is missing. A skipped test is not a pass.
 
+`pytest tests/test_comments.py` needs only Python. On Windows, use WSL for the rest. If you cannot run them all, open the
+pull request anyway and say so: the CI runs them on Linux and macOS.
+
 ## Add a case
 
 A case is one file in `tests/headers`. Reduce the header to the few lines that show the problem, and list what must be
@@ -29,7 +37,8 @@ int f(struct p *x);
 
 `pytest tests/test_headers.py -k NAME` generates the bindings for `tests/headers/NAME.h` and verifies them against C.
 A `// flags: ...` line adds options to `generate`. The TEXT of a `// has: TEXT` line must be in the bindings. A
-`// skipped on x86-64:` or `// skipped on apple:` line counts only there. Fix the problem, or open the pull request with only the failing case.
+`// skipped on x86-64:` or `// skipped on apple:` line counts only there. Fix the problem, or open the pull request with
+only the failing case.
 
 To add a library, add a line to `tests/libraries.txt`.
 

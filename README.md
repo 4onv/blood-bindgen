@@ -221,6 +221,8 @@ SDL 3.2.0. The CI file installs all of them but SDL3 on Linux.
 A library that does not work is the best bug report.
 [Open an issue](https://github.com/DiegoCraft26/blood-bindgen/issues), or [add it to the tests](CONTRIBUTING.md).
 
+Want to help? Start with a [good first issue](https://github.com/DiegoCraft26/blood-bindgen/labels/good%20first%20issue).
+
 ## License
 
 [MIT](LICENSE)
