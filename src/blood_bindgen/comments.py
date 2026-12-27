@@ -22,7 +22,7 @@ CODE = re.compile(r"\s*(#\s*(define|undef|include|if|ifn?def|endif)\b.*|[\w *]+\
 # The one line that heads a list (`Painting functions`) or leans on the one before (`Also ...`).
 LIST = re.compile(
     r"(The following|These|This was added in|Also)\b.*|(Utility )?(Functions|Routines)\b.*"
-    r"|(\S+ ){0,6}(functions|routines)(\.| \(.*\)|, .*)?"
+    r"|(?!(?:Count|Number) of )(\S+ ){0,6}(functions|routines)(\.| \(.*\)|, .*)?"
 )
 # A first line about several: `Three color definitions`, `Data structures`.
 SEVERAL = re.compile(

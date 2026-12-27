@@ -76,6 +76,12 @@ CASES = {
     "letters": ("#define A 1 /* J M D */\n", {}),
     "open_bracket": ("#define A 1 /* ) Keep them */\n", {}),
     "commented_out": ("#define A 1\n/* #undef B */\n#define C 2\n\n// int old(void);\nint f(void);\n", {}),
+    "function_count": (
+        "/* Count of registered functions. */\nint count_functions(void);\n",
+        {"count_functions": "Count of registered functions."},
+    ),
+    "routine_number": ("/* Number of routines */\nint size(void);\n", {"size": "Number of routines"}),
+    "group_title": ("/* Long double versions of above functions. */\nvoid f(void);\n", {}),
     "list_heading": (
         "/* Painting functions */\nvoid paint(void);\n\n// The following were added in 7.2\n#define A 1\n",
         {},
