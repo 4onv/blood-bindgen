@@ -32,7 +32,10 @@ def function(package: str, c, f: Function, taken: set[str]):
 
 def getter(package: str, c, result) -> Function:
     s = f"{package}_wrap_{c.spelling}"
-    return Function(c.spelling, s, [], result, f"{typeof(c.type)} {s}(void)", f"return {c.spelling};", c.spelling)
+    # Refer to the variable itself so anonymous types remain valid in the wrapper.
+    return Function(
+        c.spelling, s, [], result, f"__typeof__({c.spelling}) {s}(void)", f"return {c.spelling};", c.spelling
+    )
 
 
 def setter(package: str, c, value, taken: set[str]) -> Function:
@@ -43,7 +46,8 @@ def setter(package: str, c, value, taken: set[str]) -> Function:
     name = f"set_{c.spelling}"
     s = f"{package}_wrap_{name}"
     [arg] = arguments(1, taken)
-    prototype = f"void {s}({typeof(c.type)} {arg})"
+    # `c.type.spelling` is not a valid C type for an anonymous enum/struct.
+    prototype = f"void {s}(__typeof__({c.spelling}) {arg})"
     return Function(name, s, [Param("value", how, value)], None, prototype, f"{c.spelling} = {arg};", c.spelling)
 
 
