@@ -10,6 +10,8 @@
 - `check` accepts an integer for a C struct that has only that integer, such as the cookies of xcb.
 - `check` leaves a callback `unchecked` if C has `void (*)(void)`, which often stands for any function.
 - `check` accepts a function that ignores the result, and says so in `not_stated`.
+- `check` leaves a `Ptr<CStr>`, or a pointer to a type that is not declared, `unchecked` where C has `void *`. By
+  @FuzzyLogic112.
 
 ## 0.2.1
 
