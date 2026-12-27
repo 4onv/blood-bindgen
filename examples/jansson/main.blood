@@ -1,0 +1,43 @@
+/// Reads JSON, and writes some with `json_pack`, a variadic function.
+/// Bindings: `blood-bindgen generate /usr/include/jansson.h --name jansson --lib jansson --wrap --variadic json_pack=str,str,str,i32 -o jansson`
+namespace app
+
+/// `char *` as bytes, which are the same on every system.
+extern service Json {
+    fn dump(json: Option<std.ffi.Ptr<jansson.json_t>>, @ptr mut buffer: [u8], size: std.ffi.CSize, flags: std.ffi.CSize) -> std.ffi.CSize = "json_dumpb"
+}
+
+struct JsonError { what: str }
+
+/// Most functions only read a value, and take a `const json_t *`.
+fn view_of(v: Option<std.ffi.MutPtr<jansson.json_t>>) -> Option<std.ffi.Ptr<jansson.json_t>> { v.map { move p => std.ffi.Ptr.as_const(p) } }
+
+fn print(v: Option<std.ffi.MutPtr<jansson.json_t>>) needs { Json, std.sys.Stdio } fails { JsonError, std.sys.IoError } {
+    let buffer = [0u8; 256]
+    let flags = std.ffi.CSize.from_u64((jansson.JSON_COMPACT | jansson.JSON_SORT_KEYS).to_u64())
+    let size = Json.dump(view_of(v), mut buffer, std.ffi.CSize.from_u64(256), flags).to_u64()
+    if size == 0 || size > 256 { fail JsonError { what: "does not fit" } }
+    std.sys.Stdio.write_out(buffer[0..size])?
+    std.sys.Stdio.write_out("\n")?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { JsonError, std.Malformed, std.sys.IoError } {
+    provide { jansson.C, Json } {
+        let none = std.ffi.CSize.from_u64(0)
+        let books = jansson.C.json_loads(.Some(c"[{\"title\": \"Pedro Páramo\", \"year\": 1955}, {\"title\": \"Rayuela\", \"year\": 1963}]"), none, .None)
+        if books is .None { fail JsonError { what: "invalid JSON" } }
+        // The document owns what is inside it: only `books` is released.
+        defer jansson.C.json_decref(books)
+        for i in 0..jansson.C.json_array_size(view_of(books)).to_u64() {
+            let book = view_of(jansson.C.json_array_get(view_of(books), std.ffi.CSize.from_u64(i)))
+            let title = jansson.C.json_string_value(view_of(jansson.C.json_object_get(book, .Some(c"title"))))
+            let year = jansson.C.json_integer_value(view_of(jansson.C.json_object_get(book, .Some(c"year"))))
+            let .Some(text) = title else { fail JsonError { what: "a book without a title" } }
+            std.sys.Stdio.write_out("${text.to_str()?}, $year\n")?
+        }
+        // In C: json_pack("{s:s, s:i}", "title", "2666", "year", 2004)
+        let book = jansson.C.json_pack_str_str_str_i32(.Some(c"{s:s, s:i}"), .Some(c"title"), .Some(c"2666"), .Some(c"year"), 2004)
+        defer jansson.C.json_decref(book)
+        print(book)?
+    }
+}

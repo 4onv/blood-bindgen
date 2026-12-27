@@ -1,0 +1,48 @@
+/// Hashes a message, signs it, and finds out that somebody changed it.
+/// Bindings: `blood-bindgen generate /usr/include/sodium.h --name sodium --lib sodium --allow 'sodium_*' --allow 'crypto_*' -o sodium`
+namespace app
+
+@derive(Copy)
+struct SodiumError { code: i32 }
+
+fn check(code: i32) fails { SodiumError } {
+    if code < 0 { fail SodiumError { code } }
+}
+
+fn hex(bytes: [u8]) -> str {
+    let digits: [u8] = "0123456789abcdef"
+    let out: Vec<u8> = []
+    for b in bytes {
+        out.push(digits[(b >> 4).to_u64()])
+        out.push(digits[(b & 15).to_u64()])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { SodiumError, std.sys.IoError } {
+    provide { sodium.C } {
+        check(sodium.C.sodium_init())?
+        let message: [u8] = "attack at dawn"
+        let size = message.len()
+
+        // A slice does not say its length to C, so each array has the size that the function writes.
+        let hash = [0u8; 32]
+        let none = std.ffi.CSize.from_u64(0)
+        check(sodium.C.crypto_generichash(mut hash, std.ffi.CSize.from_u64(32), .Some(message), size, .None, none))?
+        std.sys.Stdio.write_out("${hex(hash)}\n")?
+
+        // A fixed seed, so that this prints the same each time. For a real key, use `crypto_sign_keypair`.
+        let seed = [7u8; 32]
+        let (public, secret) = ([0u8; 32], [0u8; 64])
+        check(sodium.C.crypto_sign_seed_keypair(mut public, mut secret, .Some(seed)))?
+        let (signature, length) = ([0u8; 64], [0u64; 1])
+        check(sodium.C.crypto_sign_detached(mut signature, mut length, .Some(message), size, .Some(secret)))?
+        std.sys.Stdio.write_out("${length[0]} bytes: ${hex(signature[0..8])}...\n")?
+
+        for text in ["attack at dawn", "attack at dusk"] {
+            let bytes: [u8] = text
+            let good = sodium.C.crypto_sign_verify_detached(.Some(signature), .Some(bytes), bytes.len(), .Some(public)) == 0
+            std.sys.Stdio.write_out("$text: ${if good { "signed" } else { "not signed" }}\n")?
+        }
+    }
+}

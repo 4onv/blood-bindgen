@@ -27,7 +27,7 @@ from .model import (
 from .names import TAKEN
 
 # Releases that the whole test suite passes with. CI runs the first and the last.
-TESTED = ("0.0.21", "0.0.22", "0.0.23")
+TESTED = ("0.0.21", "0.0.22", "0.0.23", "0.0.24", "0.0.25")
 
 # `enum Keyword` in compiler/syntax/parse/token/kinds.blood
 KEYWORDS = frozenset(

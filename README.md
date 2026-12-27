@@ -59,7 +59,7 @@ It works on 33 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [12,
 
 ## Before you choose
 
-- It needs Linux (x86-64 or arm64) or macOS (arm64), Python 3.11 or newer, clang, and Blood 0.0.21 to 0.0.23.
+- It needs Linux (x86-64 or arm64) or macOS (arm64), Python 3.11 or newer, clang, and Blood 0.0.21 to 0.0.25.
   With another Blood version, `verify` still runs, and says so if it fails.
 - C++, Intel Macs and Windows are not supported. Only `check` reads C++, for its `extern "C"` functions.
 - The result is an ordinary Blood package. Its signatures follow C: you may need C memory, `calloc` and `std.Unsafe`.
@@ -75,8 +75,8 @@ From nothing, on Ubuntu 24.04:
 
 ```sh
 sudo apt-get install clang git curl python3-venv
-curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.23/tools/install/install.sh
-sh install.sh --version 0.0.23
+curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
+sh install.sh --version 0.0.25
 python3 -m venv ~/.venvs/blood-bindgen
 ~/.venvs/blood-bindgen/bin/pip install git+https://github.com/DiegoCraft26/blood-bindgen
 export PATH="$HOME/.venvs/blood-bindgen/bin:$HOME/.blood/bin:$PATH"

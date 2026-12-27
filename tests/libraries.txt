@@ -32,3 +32,32 @@ mariadb mariadb/mysql.h
 microhttpd microhttpd.h --include stdint.h --include stdarg.h --include sys/types.h --include sys/socket.h
 systemd systemd/sd-daemon.h
 xcb xcb/xcb.h --allow xcb_*
+archive archive.h
+cap sys/capability.h
+drm xf86drm.h -I /usr/include/libdrm
+event event2/event.h
+fftw3 fftw3.h
+flac FLAC/stream_decoder.h
+fuse fuse3/fuse_lowlevel.h -D FUSE_USE_VERSION=35
+gif gif_lib.h
+gmp gmp.h
+gnutls gnutls/gnutls.h
+hidapi hidapi/hidapi.h
+jansson jansson.h
+lmdb lmdb.h
+lua lua5.4/lua.h --allow lua* --allow LUA*
+mpg123 mpg123.h
+nghttp2 nghttp2/nghttp2.h
+ogg ogg/ogg.h
+openal AL/al.h
+pcap pcap/pcap.h
+seccomp seccomp.h
+sndfile sndfile.h
+tiff tiffio.h --allow TIFF*
+udev libudev.h
+usb libusb-1.0/libusb.h
+uuid uuid/uuid.h
+vorbis vorbis/codec.h
+webp webp/decode.h
+yaml yaml.h
+zip zip.h

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Works with Blood 0.0.24 and 0.0.25.
 - `check` compares constants with macros and enumerators.
 - `check` reads the `extern "C"` functions of C++ and Objective-C files, and no longer leaves the functions of a `.c`
   file `unchecked`.
