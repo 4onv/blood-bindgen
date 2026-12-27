@@ -5,6 +5,7 @@
 - `check` takes folders, and says the file and line of each declaration.
 - `generate` says which `--allow` patterns match nothing.
 - `verify` checks structs with thousands of values in nested arrays. It rejected them.
+- `generate` keeps comments such as `Count of registered functions.` By @ZZ-ux16.
 
 ## 0.3.0
 
