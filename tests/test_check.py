@@ -412,6 +412,14 @@ def judge(tmp_path, c, blood, *args):
             "s",
             "incorrect",
         ),
+        (  # defaults, with and without commas
+            "struct v { float x, y; }; struct s { struct v at; unsigned char a, b; int n; };",
+            struct("v", "x: f32 = 0.0\n y: f32 = -1.5")
+            + struct("s", "at: v = v { x: 1.0, y: f(2, 3) }, a: u8 = 255\n pub b: u8 = 1 + 2\n n: i32 = 7"),
+            "s",
+            "correct",
+        ),
+        ("struct s { int a; float b; };", struct("s", "a: i32 = 1\n b: i32 = 2"), "s", "incorrect"),
         (  # these names look like padding, but they are values
             "struct s { int padding_left, padding_right; };",
             struct("s", "padding_right: i32, padding_left: i32"),
@@ -441,6 +449,16 @@ def test_verdict(c, blood, name, kind, tmp_path):
 
 
 FUNCTIONS = [
+    (  # the length is missing, and the closure does not hide it
+        "void f(const float *v, size_t n, int rate, void (*cb)(int, void *), void *ctx);",
+        "fn f(@ptr v: [f32], rate: i32, cb: (i32, std.ffi.Ctx) -> (), ctx: std.ffi.Ctx)",
+        "incorrect",
+    ),
+    (
+        "void f(const float *v, size_t n, int rate, void (*cb)(int, void *), void *ctx);",
+        "fn f(v: [f32], rate: i32, cb: (i32, std.ffi.Ctx) -> (), ctx: std.ffi.Ctx)",
+        "unchecked",
+    ),
     ("void f(int x);", "fn f(x: std.ffi.CStr)", "incorrect"),
     ("void f(int x);", "fn f(x: std.ffi.Ptr<i32>)", "incorrect"),
     ("void f(int x);", "fn f(x: std.ffi.CFn<fn()>)", "incorrect"),
