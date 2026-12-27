@@ -305,11 +305,16 @@ class Checker:
     def target(self, b: Type, c):
         """What a raw pointer points to."""
         c = c.get_canonical()
-        if b.name == "CStr" and c.kind != T.VOID:
+        if c.kind == T.VOID:
+            self.declared(b)
+            if b.name == "CStr":
+                raise Unknown(f"C's {c.spelling} does not describe the {self.layout_of(b)[0]}-byte {text(b)} pointee")
+            return
+        if b.name == "CStr":
             self.element(b, c)
         if b == Type("()") or (b in UNTYPED and c.kind not in BYTES):
-            if c.kind != T.VOID:  # an untyped pointer: Blood cannot read it without std.Unsafe
-                self.notes.append(f"{text(b)} does not say that the pointer is to {c.spelling}")
+            # an untyped pointer: Blood cannot read it without std.Unsafe
+            self.notes.append(f"{text(b)} does not say that the pointer is to {c.spelling}")
         elif c.kind == T.RECORD:
             self.declared(b)
             if b.name not in self.structs:
@@ -317,7 +322,7 @@ class Checker:
             (self.stands_for if self.placeholder(b.name) else self.same_struct)(b.name, c)
         elif c.kind in FUNCTION_TYPES:
             raise Unknown("pointer to a function")
-        elif c.kind != T.VOID:
+        else:
             self.element(b, c)
 
     def function_pointer(self, b: Type, c):
