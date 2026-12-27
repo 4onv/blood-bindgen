@@ -41,6 +41,7 @@ class Function:
     problem: str = ""
     by_attribute: bool = False  # the symbol is from `@c_symbol`: with `= "..."` Blood calls it
     fails: bool = False
+    fixed: int | None = None  # how many parameters come before `...`
 
 
 @dataclass
@@ -155,6 +156,9 @@ def function(t: Tokens, service: str, symbol: str) -> Function:
             flat = False
             while t.peek().startswith("@"):
                 flat |= t.take() == "@ptr"
+            if t.accept("."):
+                t.take("."), t.take(".")
+                f.fixed = len(f.params)
             mode = t.take() if t.peek() in ("mut", "move") else ""
             parameter = t.take().removeprefix("r#")
             t.take(":")
@@ -199,6 +203,8 @@ def service(t: Tokens, name: str) -> list[Function]:
             problem = INDIRECT
         elif token.startswith("@") and t.accept("("):
             inside = t.block()
+            if token.startswith("@objc"):
+                problem = "Objective-C, which is not compared"
             if token == "@c_symbol":
                 symbol = quoted(inside[0]) if len(inside) == 1 else None
                 if symbol is None:

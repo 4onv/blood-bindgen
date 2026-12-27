@@ -217,13 +217,23 @@ class Checker:
 
     # Values: scalars and pointers, as arguments, results and struct members
 
+    def only_member(self, b: Type, c):
+        """C passes a struct with one integer, such as the cookies of xcb, like the integer."""
+        fields = list(c.get_fields()) if c.kind == T.RECORD and b.name in SCALARS and not self.strict else []
+        member = fields[0].type.get_canonical() if len(fields) == 1 and not fields[0].is_bitfield() else c
+        whole = member != c and member.get_size() == c.get_size()
+        if not whole or INTS.get(member.kind) not in ("i32", "u32", "i64", "u64", "long", "ulong"):
+            return c
+        self.notes.append(f"{c.spelling} is passed as its only member")
+        return member
+
     def value(self, b: Type, c, bytes_ok: bool = False, to_c: bool = False):
         """`to_c`: Blood hands the value to C, and does not get it from C."""
         if b.name == "Option" and len(b.args) == 1:
             b = b.args[0]
             if b.name not in (*POINTERS, "CStr") and not self.handle(b.name):
                 raise Unknown(f"Option<{text(b)}> has no C equivalent")
-        c = c.get_canonical()
+        c = self.only_member(b, c.get_canonical())
         pointer = c.kind == T.POINTER
         pointee = c.get_pointee().get_canonical() if pointer else None
         const = pointer and c.get_pointee().is_const_qualified()
@@ -329,6 +339,8 @@ class Checker:
         args = list(c.argument_types())
         if odd := [a for _, a in b.args if a.name in ("[]", "closure", "Ctx")]:
             raise Unknown(f"a callback with a {text(odd[0])} parameter")
+        if b.args and not args and c.get_result().kind == T.VOID and not c.is_function_variadic():
+            raise Unknown(f"C has {c.spelling}, which often stands for any function")
         if c.is_function_variadic() or len(args) != len(b.args):
             raise Wrong(f"the callback takes {len(b.args)} arguments in Blood, {len(args)} in C")
         for (mode, a), t in zip(b.args, args, strict=True):
@@ -358,6 +370,7 @@ class Checker:
 
     def result(self, b: Type | None, c, to_c: bool = False):
         nothing = b in (None, Type("()"))
+        c = c if nothing else self.only_member(b, c)
         if c.kind == T.VOID or nothing:
             if (c.kind == T.VOID) != nothing:
                 raise Wrong(f"Blood returns {text(b) if b else 'nothing'}, C returns {c.spelling}")
@@ -750,8 +763,11 @@ class Checker:
         if closures := [p.name for p in f.params if p.type.name in ("closure", "Ctx")]:
             unknown.append(f"{', '.join(closures)}: a Blood closure or its context, which is not compared")
 
-        theirs, at = [norm(n) for n in self.parameters.get(f.symbol, [])], 0
-        for p in f.params:
+        theirs, at, fixed = [norm(n) for n in self.parameters.get(f.symbol, [])], 0, None
+        floats = False
+        for i, p in enumerate(f.params):
+            fixed = at if i == f.fixed else fixed
+            floats = floats or at >= len(args) and p.type.name in ("f32", "f64")
             if at < len(args) and p.name not in closures:
                 self.attempt(p.name, lambda p=p, rest=args[at:]: self.parameter(p, rest), wrong, unknown)
             name = norm(p.name)
@@ -761,11 +777,28 @@ class Checker:
             t = option(p.type)
             at += 2 if t.name == "[]" and t.extra is None and not p.flat else 1
         variadic = c.type.is_function_variadic()
-        if at != len(args) and not (variadic and at > len(args)):
+        if fixed is not None and not variadic:
+            wrong.append("Blood has `...`, C does not")
+        elif fixed not in (None, len(args)):
+            wrong.append(f"Blood has `...` after {fixed} arguments, C after {len(args)}")
+        elif at != len(args) and not (variadic and at > len(args)):
             wrong.append(f"Blood passes {at} arguments, C takes {len(args)}")
-        self.attempt("result", lambda: self.result(f.result, c.result_type.get_canonical()), wrong, unknown)
-        if variadic:
-            unknown.append("variadic function: Blood declares a fixed list of arguments")
+        kept = c.result_type.get_canonical()
+        # A struct may come through a pointer that Blood would not pass, and a `long double` stays on the stack of the
+        # x87. Any other result is in a register: no harm.
+        matters = kept.kind in (T.VOID, T.RECORD, T.LONGDOUBLE, T.COMPLEX)
+        ignored = f.result in (None, Type("()")) and not self.strict and not matters
+        if ignored:
+            self.notes.append(f"the result, {c.result_type.spelling}, is ignored")
+        else:
+            self.attempt("result", lambda: self.result(f.result, kept), wrong, unknown)
+        if variadic and at > len(args):
+            if fixed is None:  # C looks on the stack there, and everywhere it must be told that there are floats
+                missing = f"write `...` before argument {len(args) + 1}: C may get a wrong value "
+                missing += "for a float" if floats else "on arm64 macOS"
+                (wrong if floats or target.apple() and target.arm() else unknown).append(missing)
+            else:
+                self.notes.append("C does not say what follows `...`")
         if f.fails:
             unknown.append("fails: the header does not say that a negative result sets errno")
         if self.strict:  # a wrapper calls what no library has

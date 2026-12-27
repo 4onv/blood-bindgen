@@ -174,7 +174,7 @@ def judge(tmp_path, c, blood, *args):
         ("typedef struct { uint64_t v; } t; void f(t x);", HANDLE + one("fn f(x: H)"), "S.f", "unchecked"),
         ("enum e : uint64_t { A }; void f(enum e x);", HANDLE + one("fn f(x: H)"), "S.f", "correct"),
         (
-            "typedef struct { int x; } s; void f(s (*cb)(void));",
+            "typedef struct { int x, y; } s; void f(s (*cb)(void));",
             one(f"fn f(cb: {CFN.format('')[:-1]} -> i32>)"),
             "S.f",
             "incorrect",
@@ -449,6 +449,20 @@ def test_verdict(c, blood, name, kind, tmp_path):
 
 
 FUNCTIONS = [
+    ("struct one { unsigned n; }; struct one f(struct one x);", "fn f(x: u32) -> u32", "correct"),
+    ("struct one1 { float n; }; void f(struct one1 x);", "fn f(x: i32)", "incorrect"),
+    ("struct one2 { unsigned n; }; void f(struct one2 x);", "fn f(x: u64)", "incorrect"),
+    ("long double f(void);", "fn f()", "incorrect"),
+    ("typedef void (*any)(void); void f(any cb);", "fn f(cb: std.ffi.CFn<fn(i32) -> i32>)", "unchecked"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32, ...mode: u32) -> i32", "correct"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32, ... a: i64, b: f64) -> i32", "correct"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32) -> i32", "correct"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, ...n: i32) -> i32", "incorrect"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i64, ...mode: u32) -> i32", "incorrect"),
+    ("int f(const char *p, int n);", "fn f(p: std.ffi.CStr, ...n: i32) -> i32", "incorrect"),
+    ("void f(int x);", '@objc("openURL:") fn f(o: u64, url: u64) -> bool', "unchecked"),  # not the C function `f`
+    ("int f(void);", "fn f()", "correct"),  # it ignores the result
+    ("struct big { long v[4]; }; struct big f(void);", "fn f()", "incorrect"),  # C writes this one through a pointer
     (  # the length is missing, and the closure does not hide it
         "void f(const float *v, size_t n, int rate, void (*cb)(int, void *), void *ctx);",
         "fn f(@ptr v: [f32], rate: i32, cb: (i32, std.ffi.Ctx) -> (), ctx: std.ffi.Ctx)",
@@ -486,11 +500,12 @@ FUNCTIONS = [
     ("void f(int v[]);", "fn f(v: std.ffi.MutPtr<i32>)", "unchecked"),
     ("void f(const int *p, size_t n);", "fn f(p: Option<[i32]>)", "unchecked"),
     ("void f(const int *p, int n);", "fn f(p: [i32])", "incorrect"),
-    ("int f(void);", "fn f()", "incorrect"),
     ("void f(void);", "fn f() -> i32", "incorrect"),
     ("void f(void);", "fn f(x: (i32, i32))", "unchecked"),
     ("void f();", "fn f()", "unchecked"),
-    ("void f(int x, ...);", "fn f(x: i32)", "unchecked"),
+    ("void f(int x, ...);", "fn f(x: i32)", "correct"),
+    ("void f(int x, ...);", "fn f(x: i32, y: i32)", "incorrect" if sys.platform == "darwin" else "unchecked"),
+    ("void f(int x, ...);", "fn f(x: i32, y: f64)", "incorrect"),
     ("static inline void f(void) {}", "fn f()", "incorrect"),
     ("int f(void) { return 1; }", "fn f() -> i32", "unchecked"),
 ]

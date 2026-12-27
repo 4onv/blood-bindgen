@@ -15,8 +15,9 @@ packages in [.github/workflows/ci.yml](.github/workflows/ci.yml). Then:
 ```sh
 git clone https://github.com/DiegoCraft26/blood-bindgen && cd blood-bindgen
 python3 -m venv .venv && . .venv/bin/activate
-pip install -e '.[test]'
+pip install -e '.[test]' ruff
 pytest -rs
+ruff check . && ruff format --check .  # the CI runs it too
 ```
 
 Tests that need Blood or a system library are skipped if it is missing. A skipped test is not a pass.

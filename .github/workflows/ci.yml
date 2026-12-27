@@ -56,9 +56,9 @@ jobs:
           cd "$RUNNER_TEMP"
           release="https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION"
           archive="blood-$BLOOD_VERSION-${{ matrix.archive }}.tar.gz"
-          curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
-          curl -fsSLO "$release/SHA256SUMS.txt"
-          curl -fsSLO "$release/$archive"
+          curl -fsSLO --retry 5 "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD_VERSION/tools/install/install.sh"
+          curl -fsSLO --retry 5 "$release/SHA256SUMS.txt"
+          curl -fsSLO --retry 5 "$release/$archive"
           shasum -a 256 -c --ignore-missing SHA256SUMS.txt
           sh install.sh --version "$BLOOD_VERSION" --archive "$archive" --checksums SHA256SUMS.txt
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
@@ -83,7 +83,7 @@ jobs:
       - name: Install latest Blood (the installer checks SHA256SUMS)
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
+          curl -fsSLO --retry 5 https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh
           sh install.sh --version latest
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood --version
