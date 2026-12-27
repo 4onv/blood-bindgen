@@ -1,5 +1,6 @@
 """Compare Blood declarations with a C header: what cannot be compared is `unchecked`, never `correct`."""
 
+import difflib
 import pathlib
 import re
 import struct
@@ -757,6 +758,8 @@ class Checker:
         why = f.problem
         if not why and c is None:
             why = f"the header declares no function with the symbol {f.symbol}"
+            if matches := difflib.get_close_matches(f.symbol, self.functions, n=1, cutoff=0.75):
+                why += f"; did you mean {matches[0]}?"
         elif not why and c.type.kind != T.FUNCTIONPROTO:
             why = "C declares it without a prototype"
         elif not why and (convention := CONVENTIONS.search(c.type.get_canonical().spelling)):
