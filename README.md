@@ -1,6 +1,59 @@
 # blood-bindgen
 
-Generate [Blood](https://github.com/anomalyco/blood) bindings from a C header, and check them against C.
+[![ci](https://github.com/DiegoCraft26/blood-bindgen/actions/workflows/ci.yml/badge.svg)](https://github.com/DiegoCraft26/blood-bindgen/actions/workflows/ci.yml)
+
+Call C libraries from [Blood](https://github.com/anomalyco/blood) without writing the bindings by hand, and find the
+mistakes in those that you did write.
+
+From a C header:
+
+```c
+/* Smallest and largest value. */
+typedef struct { double low, high; } range;
+range stats_range(const double *values, size_t n);
+```
+
+`blood-bindgen generate stats.h --name stats --lib stats -o stats` writes a Blood package:
+
+```blood
+/// Smallest and largest value.
+@repr(C) @derive(Copy)
+pub struct range {
+    pub low: f64
+    pub high: f64
+}
+
+pub extern service C {
+    fn stats_range(@ptr values: Option<[f64]>, n: std.ffi.CSize) -> range = "stats_range"
+}
+```
+
+`blood-bindgen verify stats` then compares it with what clang does: struct layouts, how arguments are passed, and
+constants.
+
+`blood-bindgen check stats.h mine.blood` does it for bindings that you wrote. This one compiles, and gives wrong numbers:
+
+```blood
+@repr(C)
+struct Range { low: f32, high: f32 }
+
+extern service Stats {
+    fn range(values: [f64]) -> Range = "stats_range"
+}
+```
+
+```json
+{
+  "function": "Stats.range",
+  "symbol": "stats_range",
+  "differences": ["result: struct Range differs from range: size 8 align 4 in Blood, size 16 align 8 in C"]
+}
+```
+
+In published bindings, `check` found [a missing argument](https://github.com/sankity/sherpa-onnx-blood/pull/1) that
+crashed the program.
+
+It works on 33 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [12,410 functions](#tested).
 
 ## Before you choose
 
@@ -13,7 +66,9 @@ Generate [Blood](https://github.com/anomalyco/blood) bindings from a C header, a
 
 ## Install
 
-On Ubuntu 24.04:
+If you have Blood and clang: `pip install git+https://github.com/DiegoCraft26/blood-bindgen`.
+
+From nothing, on Ubuntu 24.04:
 
 ```sh
 sudo apt-get install clang git curl python3-venv
@@ -70,7 +125,7 @@ blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MAC
   For a library from Homebrew, add `-I /opt/homebrew/include`, and put
   `macos: Link { ld_flags: ["-L/opt/homebrew/lib"] }` in the `ffi` of your own package.
 - `generate` binds what `HEADER` itself declares. For declarations in included headers, use `--allow`: SDL2 needs
-  `--allow 'SDL_*'`. It then picks everything by name, constants too.
+  `--allow 'SDL_*'`. It then picks everything by name, constants too: Lua needs `--allow 'lua*' --allow 'LUA*'`.
 - If the header needs another one before it, add `--include stdio.h`.
 - Run `verify` from the same folder as `generate`.
 - `--wrap` also binds `static inline` functions, functions that return a function pointer or take a pointer to one,

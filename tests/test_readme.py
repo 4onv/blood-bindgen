@@ -42,6 +42,17 @@ def blood(folder, *args) -> str:
     return r.stdout
 
 
+def test_the_example_at_the_top(tmp_path):
+    header, (bindings, mine), found = blocks(README, "c")[0], blocks(README, "blood")[:2], blocks(README, "json")[0]
+    (tmp_path / "stats.h").write_text("#include <stddef.h>\n" + header)
+    run("blood-bindgen generate stats.h --name stats --lib stats -o stats", tmp_path)
+    text = (tmp_path / "stats/src/bindings.blood").read_text()
+    assert all(part.strip() in text for part in bindings.split("\n\n"))
+    (tmp_path / "mine.blood").write_text(mine)
+    code, out, _ = cli("check", "stats.h", "mine.blood", cwd=tmp_path)
+    assert code == 1 and json.loads(found) in out["incorrect"]
+
+
 @needs_blood
 @needs["zstd.h"]
 def test_first_example(tmp_path):
