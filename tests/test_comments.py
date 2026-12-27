@@ -100,6 +100,30 @@ CASES = {
     "invalid_row": ("#define A 1 /* (INVALID)     warn data */\n", {}),
     "divider": ("/* The ones above are old. Those below are new.\n */\nvoid f(void);\n", {}),
     "plural_structs": ("/* Data structures for drawing. */\nstruct s { int x; };\n", {}),
+    "midline_deprecated": (
+        "/** Divides. \\deprecated use div2 */\nint f(int a);\n",
+        {"f": "Divides.\nDeprecated: use div2"},
+    ),
+    "midline_param_and_return": (
+        "/** Adds. \\param a the number \\return the sum */\nint g(int a);\n",
+        {"g": "Adds.\n`a`: the number\nReturns: the sum"},
+    ),
+    "midline_since": (
+        "/* Reads it. @since 0.9.15 */\nint f(void);\n",
+        {"f": "Reads it.\nSince: 0.9.15"},
+    ),
+    "return_inside_a_sentence": (
+        "/** Checks it. if @return == 0, it is not conformant. */\nint f(void);\n",
+        {"f": "Checks it. if @return == 0, it is not conformant."},
+    ),
+    "param_after_a_bullet": (
+        "/* * @param s parser context. */\nint f(int s);\n",
+        {"f": "`s`: parser context."},
+    ),
+    "at_inside_a_word": (
+        "/* Write to a@note.example for help. */\nint f(void);\n",
+        {"f": "Write to a@note.example for help."},
+    ),
     "markers": (
         "".join(f"int f{i}(void); // generated\n" for i in range(3)) + "int g(void); // slow\n",
         {"g": "slow"},
