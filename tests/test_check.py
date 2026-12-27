@@ -984,3 +984,11 @@ def test_the_macros_of_a_source_file_are_its_own(tmp_path):
     (tmp_path / "x.blood").write_text(one("fn f() -> i32") + "const ROOM: i32 = 128\nconst SIDE: i32 = 3\n")
     code, out, _ = cli("check", "x.c", "x.blood", cwd=tmp_path)
     assert (code, [e["constant"] for e in out["unchecked"]]) == (0, ["ROOM", "SIDE"]), out
+
+
+def test_unknown_symbol_suggests_close_match(tmp_path):
+    (tmp_path / "x.h").write_text("int window_open(int a);\n")
+    (tmp_path / "x.blood").write_text('extern service L { fn open(a: i32) -> i32 = "windw_open" }\n')
+    _, out, _ = cli("check", "x.h", "x.blood", cwd=tmp_path)
+    reasons = [e["why"] for e in out["unchecked"]]
+    assert any("windw_open" in r and "did you mean window_open?" in r for r in reasons), out
