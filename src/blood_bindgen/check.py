@@ -961,7 +961,7 @@ def constants(reader: Reader, ours: list[source.Constant]):
             # A name such as `BUFSIZ` may come from any header that this one includes, and `MAX` in a source file is
             # its own business.
             near = file == reader.header or folder.name != "include" and pathlib.Path(file).parent == folder
-            if near and pathlib.Path(file).suffix.lower() not in SOURCES and not close(c, theirs_is):
+            if near and pathlib.Path(reader.header).suffix.lower() not in SOURCES and not close(c, theirs_is):
                 yield c, "incorrect", {"differences": [differ]}
             else:
                 other = "almost the same" if close(c, theirs_is) else f"in {file}: it may be another constant"
