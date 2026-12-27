@@ -474,6 +474,11 @@ FUNCTIONS = [
     ("void f(const struct s *p);", "fn f(@ptr p: [std.ffi.CStr])", "incorrect"),
     ("void f(void *p);", "fn f(p: mine)", "unchecked"),
     ("void f(const void *p);", "fn f(@ptr p: [f32])", "unchecked"),
+    ("void f(const void *p);", "fn f(p: std.ffi.Ptr<std.ffi.CStr>)", "unchecked"),
+    ("void f(const void *p);", "fn f(p: std.ffi.Ptr<Missing>)", "unchecked"),
+    ("void f(const void *p);", "fn f(p: std.ffi.Ptr<()>)", "correct"),
+    ("void f(const void *p);", "fn f(p: std.ffi.Ptr<u8>)", "correct"),
+    ("void f(const void *p);", "fn f(p: std.ffi.Ptr<mine>)", "correct"),
     ("void f(void (*p)(void));", "fn f(p: std.ffi.Ptr<i32>)", "unchecked"),
     ("void f(int *cb);", "fn f(cb: std.ffi.CFn<fn()>)", "incorrect"),
     ("void f(void (*cb)(int));", "fn f(cb: std.ffi.CFn<fn(i32, i32)>)", "incorrect"),
@@ -501,6 +506,16 @@ def test_what_a_function_gets_wrong(tmp_path):
     report = judge(tmp_path, "struct s { int x; }; struct opaque; enum e { A };\n" + c, head + one(blood))
     for i, (*case, kind) in enumerate(FUNCTIONS):
         assert report[f"S.f{i}"][0] == kind, (case, report[f"S.f{i}"])
+
+
+@pytest.mark.parametrize(
+    "pointee, reason",
+    [("std.ffi.CStr", "CStr"), ("Missing", "not declared in the files given")],
+)
+def test_unchecked_void_pointer_reports_a_reason(tmp_path, pointee, reason):
+    report = judge(tmp_path, "void f(const void *p);", one(f"fn f(p: std.ffi.Ptr<{pointee}>)"))
+    kind, why = report["S.f"]
+    assert kind == "unchecked" and reason in why, report
 
 
 def test_tags_and_typedefs_are_apart(tmp_path):
@@ -701,7 +716,7 @@ extern service S {
         kind: {e.get("function", e.get("struct")) for e in out[kind]} for kind in ("correct", "incorrect", "unchecked")
     }
     assert names == {
-        "correct": {"S.keep", "S.keep_mine", "S.salt", "S.text"},
+        "correct": {"S.keep", "S.keep_mine", "S.salt"},
         "incorrect": {"info", "S.on_event", "S.list"},
         "unchecked": {
             "either",
@@ -712,6 +727,7 @@ extern service S {
             "S.nope",
             "S.keep_plain",
             "S.keep_text",
+            "S.text",
         },
     }
 
