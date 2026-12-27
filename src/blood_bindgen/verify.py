@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import os
 import pathlib
 import re
 import sys
@@ -57,6 +58,32 @@ def verify(folder: pathlib.Path, name: str, reader, libs: list[str], lib: Librar
     return done
 
 
+MISSING = re.compile(
+    r"undefined (?:reference to|symbol:) [`']?([\w.$]+)|^\s*\"_([\w.$]+)\", referenced from", re.M
+)  # GNU ld and gold, lld, Apple's
+
+
+def link(header: str, cflags: list[str], libs: list[str], folders: list[str], lib: Library) -> int:
+    """Link a program that uses the address of every function, as Blood would only do for those that are called."""
+    names = list(dict.fromkeys(f.symbol if f.body else f.variadic or f.name for f in lib.functions))
+    undefine = "".join(f"#undef {n}\n" for n in names)
+    table = ", ".join(f"(void *){n}" for n in names)
+    program = f"{wrap.definitions(header, lib.functions)}{undefine}void *bindgen_table[] = {{{table}}};\n"
+    program += "#undef main\nint main(void) { return !bindgen_table[0]; }\n"
+    with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
+        given = [*(f"-L{pathlib.Path(p).absolute()}" for p in folders), *(f"-l{x}" for x in libs)]
+        arguments = [*cflags, "-x", "c", "-", "-x", "none", "-o", f"{tmp}/linked", *given]
+        r = probes.clang(*arguments, source=program, env={**os.environ, "LC_ALL": "C"})
+    if not r.returncode:
+        return len(names)
+    if absent := sorted({a or b for a, b in MISSING.findall(r.stderr)}):
+        more = [f"and {len(absent) - 20} more"] if len(absent) > 20 else []
+        fix = "pass the header of the installed version, or generate again with the right --lib"
+        raise Failure("the library does not have some functions", fix, absent[:20] + more, code=1)
+    fix = "install the library, pass its folder with -L, or generate again with the right --lib"
+    raise Failure("the library could not be linked", fix, r.stderr.strip().splitlines()[-10:], code=1)
+
+
 def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib: Library):
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
         layouts, signatures = pathlib.Path(tmp, "layouts"), pathlib.Path(tmp, "signatures")
@@ -87,10 +114,11 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
                 },
             )
             checks.append(("constants differ from C", (values, "test", "--json")))
+        symbols = list(dict.fromkeys(ABI + f.symbol for f in lib.functions))  # calls of one function may share it
         blood.write(
             signatures,
             {
-                "package.blood": blood.manifest(name, [ABI + f.symbol for f in lib.functions], "libs: []"),
+                "package.blood": blood.manifest(name, symbols, "libs: []"),
                 # Under its own name, a symbol like `free` would mix with the runtime's declaration of it.
                 "src/bindings.blood": re.sub(r'(?m)^( *fn .*= )"', rf'\1"{ABI}', text),
                 "src/calls.blood": blood.calls(head, lib),
@@ -115,7 +143,7 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
             ours = "\n".join(before + after for before, after in found)
             symbols = [f.symbol for f in lib.functions]
             # Blood calls a wrapper, so C declares the wrapper: its types are those of the header.
-            names = [f.symbol if f.body else f.name for f in lib.functions]
+            names = [f.symbol if f.body else f.variadic or f.name for f in lib.functions]
             prototypes = "".join(f"{f.prototype};\n" for f in lib.functions if f.body)
             theirs = probes.declarations_ir(header, cflags, names, prototypes)
             wrong = abi.differences(symbols, ours, theirs, {f.symbol: needs(lib, f) for f in lib.functions})

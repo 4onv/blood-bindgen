@@ -4,6 +4,7 @@ import argparse
 import importlib
 import json
 import pathlib
+import shlex
 import subprocess
 import sys
 from collections import Counter
@@ -28,6 +29,7 @@ def arguments(argv):
         p.add_argument("-I", dest="include", **many, metavar="DIR")
         p.add_argument("-D", dest="define", **many, metavar="X")
         p.add_argument("--include", dest="before", **many, metavar="HEADER", help="include it first (repeatable)")
+        p.add_argument("--pkg-config", **many, metavar="NAME", help="take the flags of pkg-config (repeatable)")
 
     g = commands.add_parser("generate", help="write a Blood package for a C header")
     g.add_argument("header")
@@ -38,10 +40,14 @@ def arguments(argv):
     fix = many | {"metavar": "FUNCTION.PARAM"}
     g.add_argument("--pointer", **fix, help="pass as C's own pointer (glob, repeatable)")
     g.add_argument("--array", **fix, help="lend as a slice (glob, repeatable)")
+    calls = many | {"metavar": "FUNCTION=TYPE,..."}
+    g.add_argument("--variadic", **calls, help="bind a variadic function for these arguments (repeatable)")
     g.add_argument("--wrap", action="store_true", help="add C wrappers for static inline functions, variables, ...")
     g.add_argument("-o", dest="out", required=True, metavar="DIR")
     v = commands.add_parser("verify", help="check a generated package against the C header")
     v.add_argument("dir")
+    v.add_argument("--link", action="store_true", help="also check that the installed library has the functions")
+    v.add_argument("-L", dest="folders", **many, metavar="DIR", help="where --link looks for the library")
     c = commands.add_parser("check", help="compare hand-written Blood declarations with the C header")
     c.add_argument("header")
     c.add_argument("bindings", nargs="+", metavar="BINDINGS", help="a Blood file, or a folder with them")
@@ -61,8 +67,37 @@ def module(name: str):
 def read(options: dict, docs: bool = True):
     given = [options[k] for k in ("header", "allow", "include", "define", "before")]
     overrides = [options.get(k, []) for k in ("pointer", "array")]
-    reader = module("header").Reader(*given, options["name"] if options.get("wrap") else None, *overrides)
+    package = options["name"] if options.get("wrap") else None
+    reader = module("header").Reader(*given, package, *overrides, options.get("variadic", []))
     return reader, reader.read(docs)
+
+
+def pkg_config(a):
+    """Add what pkg-config says to -I, -D and --lib, so that `verify` does not need it."""
+    names, ignored = a.pkg_config, []
+    del a.pkg_config
+    if not names:
+        return
+    try:
+        r = subprocess.run(["pkg-config", "--cflags", "--libs", *names], capture_output=True, text=True, timeout=60)
+    except OSError as e:
+        raise Failure("pkg-config is not available", "install it, or pass -I, -D and --lib", [str(e)]) from e
+    if r.returncode:
+        fix = "check the name with `pkg-config --list-all`, or add its folder to PKG_CONFIG_PATH"
+        raise Failure("pkg-config failed", fix, r.stderr.strip().splitlines())
+    lists = {"-I": "include", "-D": "define", "-l": "lib"}
+    flags = iter(shlex.split(r.stdout))
+    for flag in flags:
+        kind, value = flag[:2], flag[2:]
+        if flag == "-isystem":
+            kind, value = "-I", next(flags, "")
+        given = getattr(a, lists.get(kind, ""), None)
+        if kind not in lists:
+            ignored.append(flag)
+        elif given is not None and value not in given:  # `check` links nothing
+            setattr(a, lists[kind], [*given, value])
+    if ignored and hasattr(a, "lib"):
+        print("blood-bindgen: ignored from pkg-config:", *ignored, file=sys.stderr)
 
 
 def generate(a) -> dict:
@@ -70,6 +105,7 @@ def generate(a) -> dict:
         raise Failure(
             "invalid --name", "use letters, digits and _, not starting with a digit, and no Blood keyword", [a.name]
         )
+    pkg_config(a)
     options = {k: v for k, v in vars(a).items() if k not in ("command", "out")}
     reader, lib = read(options)
     if not (
@@ -103,10 +139,14 @@ def verify(a) -> dict:
     if not header.is_file():
         raise Failure("header not found", "run verify from the folder where you ran generate", [options["header"]])
     reader, lib = read(options, docs=False)
-    return module("verify").verify(folder, options["name"], reader, options["lib"], lib)
+    done = module("verify").verify(folder, options["name"], reader, options["lib"], lib)
+    if a.link:
+        done["linked"] = module("verify").link(reader.header, reader.cflags, options["lib"], a.folders, lib)
+    return done
 
 
 def check(a) -> dict:
+    pkg_config(a)
     return module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct)
 
 

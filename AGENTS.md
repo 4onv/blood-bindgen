@@ -13,7 +13,8 @@ Do not edit `bindings.blood` or `package.blood`: change the command and generate
 If C needs memory of its own (`calloc`, `strdup`), declare it in your own package and list it in that package's `ffi`
 symbols, as the programs in [examples](examples) do.
 
-`generate` and `verify` do not check `--lib`. A wrong name fails only when Blood links, in `blood test` or `blood run`.
+A wrong `--lib` fails only when Blood links, in `blood test` or `blood run`. `verify --link` finds it before, and says
+which functions the installed library lacks. If `pkg-config` knows the library, pass `--pkg-config NAME` for its flags.
 
 If `verify` fails on a folder that an older blood-bindgen wrote, run `generate` again.
 
@@ -24,7 +25,8 @@ If a function is missing, look for its name in `report.json`:
 
 | `why` | What to do |
 |---|---|
-| `variadic`, `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `returns a function pointer`, `pointer to a function pointer`, `no prototype`, `calling convention` | Write a C function with a plain signature that calls it (below) |
+| `variadic` | Add `--variadic 'FUNCTION=TYPE,...'` for each call that you need, with `i32`, `u32`, `i64`, `u64`, `f64`, `str` or `ptr`. The function is `FUNCTION_TYPE_...` |
+| `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `returns a function pointer`, `pointer to a function pointer`, `no prototype`, `calling convention` | Write a C function with a plain signature that calls it (below) |
 | `packed or aligned struct`, `packed or aligned union`, `anonymous struct`, `bit-field NAME in a union`, `const bit-field NAME`, `unaligned member NAME`, `const unaligned member NAME`, `empty struct`, `empty union`, `over 256 KiB` | Write C functions that read and write the value |
 | `by-value struct with bit-fields or packed members` | Write a C function that takes a pointer to it |
 | `callback without a fixed prototype`, `type NAME`, `by-value field of unsupported type NAME`, `zero-length array`, `clang loses bytes of this union when it is passed by value` | Write a C function that takes a pointer or plain values |
@@ -37,7 +39,7 @@ If a function is missing, look for its name in `report.json`:
 | `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
 | `name that is not ASCII` | Write the value in your code, under another name; for a struct, write C functions that read and write it |
 | `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
-| `array variable`, `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
+| `array of arrays`, `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
 | `a macro replaces the name`, `the wrapper symbol is taken` | With `--wrap`: write a C function with another name |
 | `the header defines NAME, which wrappers.c would define again` | Move the definition to a C file of the library, or write the C functions yourself |
 | `the pointer would outlive the call`, `the name is taken` | With `--wrap`: there is no `set_NAME`; write it in C |

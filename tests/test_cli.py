@@ -364,6 +364,77 @@ def test_a_missing_lib_is_mentioned(args, warned, header, tmp_path):
     assert code == 0 and ("no --lib" in r.stderr) == warned
 
 
+@pytest.mark.parametrize(
+    "shape, error",
+    [
+        ("move_point=i32", "--variadic cannot apply here"),
+        ("log=i32", "no variadic function for --variadic"),
+        ("log_all=i8", "invalid --variadic"),
+        ("log_all", "invalid --variadic"),
+    ],
+)
+def test_variadic_must_name_a_function_and_its_types(shape, error, header, tmp_path):
+    code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out", "--variadic", shape)
+    assert (code, out["error"]) == (2, error), out
+
+
+def test_a_shape_has_the_comment_of_the_function(tmp_path):
+    (tmp_path / "say.h").write_text("/** Prints it. */\nint say(const char *format, ...);\n")
+    code, _, _ = cli("generate", "say.h", "--name", "say", "-o", "out", "--variadic", "say=i32", cwd=tmp_path)
+    assert code == 0 and "    /// Prints it.\n    fn say_i32(" in (tmp_path / "out/src/bindings.blood").read_text()
+
+
+needs_pkg_config = pytest.mark.skipif(shutil.which("pkg-config") is None, reason="pkg-config is not on PATH")
+PC = """Name: demo
+Description: for a test
+Version: 1
+Cflags: -I{0}/inc "-DSIZE=(1 + 2)" -DWITH -pthread
+Libs: -L{0}/lib -ldemo -lm
+"""
+
+
+@needs_pkg_config
+def test_the_flags_of_pkg_config(tmp_path):
+    (tmp_path / "inc").mkdir()
+    (tmp_path / "inc/part.h").write_text("#ifdef WITH\ntypedef struct { char c[SIZE]; } part;\n#endif\n")
+    (tmp_path / "demo.h").write_text("#include <part.h>\nint use(part *p);\n")
+    (tmp_path / "demo.pc").write_text(PC.format(tmp_path))
+    (tmp_path / "demo.blood").write_text('extern service D { fn wrong(a: i32) -> i32 = "use" }\n')
+    env = {"PKG_CONFIG_PATH": str(tmp_path)}
+    code, _, r = cli(
+        "generate", "demo.h", "--name", "demo", "--pkg-config", "demo", "--lib", "m", "-o", "out", cwd=tmp_path, env=env
+    )
+    options = json.loads((tmp_path / "out/report.json").read_text())["options"]
+    assert (code, options["include"], options["lib"]) == (0, [f"{tmp_path}/inc"], ["m", "demo"]), options
+    assert options["define"] == ["SIZE=(1 + 2)", "WITH"] and "pkg_config" not in options
+    assert "ignored from pkg-config:" in r.stderr and "-pthread" in r.stderr
+    code, out, r = cli("check", "demo.h", "demo.blood", "--pkg-config", "demo", cwd=tmp_path, env=env)
+    assert (code, len(out["incorrect"]), r.stderr) == (1, 1, ""), out
+    code, out, _ = cli("check", "demo.h", "demo.blood", "--pkg-config", "nothing", cwd=tmp_path, env=env)
+    assert (code, out["error"]) == (2, "pkg-config failed")
+
+
+@needs_blood
+def test_link_finds_what_the_library_lacks(tmp_path):
+    (tmp_path / "demo.h").write_text(
+        "int there(int a);\nint gone(int a);\nextern int level;\n"
+        "static inline int twice(int a) { return 2 * there(a); }\n"
+    )
+    (tmp_path / "demo.c").write_text("int level;\nint there(int a) { return a; }\n")
+    library = tmp_path / f"lib/libdemo.{'dylib' if sys.platform == 'darwin' else 'so'}"
+    library.parent.mkdir()
+    subprocess.run(["clang", "-shared", "-fPIC", "-o", library, tmp_path / "demo.c"], check=True)
+    generate = ("generate", "demo.h", "--name", "demo", "--lib", "demo", "--wrap", "-o", "out")
+    assert cli(*generate, cwd=tmp_path)[0] == 0
+    code, out, _ = cli("verify", "out", "--link", cwd=tmp_path)
+    assert (code, out["error"]) == (1, "the library could not be linked"), out
+    code, out, _ = cli("verify", "out", "--link", "-L", "lib", cwd=tmp_path)
+    assert (code, out["error"], out["details"]) == (1, "the library does not have some functions", ["gone"]), out
+    assert cli(*generate, "--allow", "there", "--allow", "twice", "--allow", "level", cwd=tmp_path)[0] == 0
+    code, out, _ = cli("verify", "out", "--link", "-L", "lib", cwd=tmp_path)
+    assert (code, out["linked"]) == (0, 4), out
+
+
 def test_an_allow_pattern_that_matches_nothing_is_mentioned(header, tmp_path):
     allow = [x for p in ("move_*", "move_point", "RED", "ANSWER", "orign") for x in ("--allow", p)]
     code, out, r = cli("generate", header, "--name", "geo", "--lib", "m", "-o", tmp_path / "out", *allow)

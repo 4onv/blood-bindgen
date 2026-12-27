@@ -170,8 +170,9 @@ def test_read_only_static_data_and_unnamed_prototypes(tmp_path):
         typedef void (*logger)(const char *, ...);
         int load(void (*plugin)(logger log));""",
     )
-    assert skipped == {"text": ("variable", "array variable")}, skipped
+    assert skipped == {}, skipped
     out = bindings(tmp_path)
+    assert "fn text() -> std.ffi.Ptr<" in out, out
     assert "fn sum(@ptr items: Option<[pair]>, count: i32)" in out, out
     assert "fn load(plugin: Option<std.ffi.CFn<fn(Option<std.ffi.MutPtr<()>>)>>)" in out, out
 

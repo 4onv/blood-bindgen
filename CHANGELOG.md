@@ -4,6 +4,10 @@
 
 - `check` takes folders, and says the file and line of each declaration.
 - `generate` says which `--allow` patterns match nothing.
+- `generate --variadic 'printf=str,f64'` binds variadic functions, for the arguments that you name.
+- `generate --wrap` binds global arrays, as a pointer to the first element.
+- `verify --link` says which functions the installed library lacks.
+- `--pkg-config NAME` takes the flags of a library from `pkg-config`, in `generate` and `check`.
 - `verify` checks structs with thousands of values in nested arrays. It rejected them.
 - `generate` keeps comments such as `Count of registered functions.` By @ZZ-ux16.
 

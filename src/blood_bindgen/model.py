@@ -61,6 +61,11 @@ class Pointer:
 
 
 @dataclass(frozen=True)
+class First(Pointer):
+    """The first element of a global array, so never NULL."""
+
+
+@dataclass(frozen=True)
 class Address:
     """A pointer stored inside a struct."""
 
@@ -94,6 +99,8 @@ class Function:
     prototype: str = ""  # these three only for a C wrapper, see wrap.py
     body: str = ""
     variable: str = ""  # the global variable that a wrapper reads or writes
+    variadic: str = ""  # the C name of a variadic function, of which this is one shape
+    fixed: int | None = None  # then, how many parameters come before `...`
 
 
 @dataclass

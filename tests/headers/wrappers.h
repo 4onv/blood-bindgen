@@ -1,5 +1,5 @@
 // flags: --wrap
-// skipped: history: array variable
+// has: fn history() -> std.ffi.MutPtr<i32> =
 // skipped: private_count: static variable
 // skipped: set_name: the pointer would outlive the call
 // skipped: set_level: the name is taken
