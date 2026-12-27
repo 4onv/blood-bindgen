@@ -980,5 +980,5 @@ def test_unknown_symbol_suggests_close_match(tmp_path):
     (tmp_path / "x.h").write_text("int window_open(int a);\n")
     (tmp_path / "x.blood").write_text('extern service L { fn open(a: i32) -> i32 = "windw_open" }\n')
     _, out, _ = cli("check", "x.h", "x.blood", cwd=tmp_path)
-    reasons = [e["reason"] for e in out["unchecked"]]
+    reasons = [e["why"] for e in out["unchecked"]]
     assert any("windw_open" in r and "did you mean window_open?" in r for r in reasons), out
