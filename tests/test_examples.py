@@ -14,9 +14,32 @@ from test_cli import cli, needs_blood
 
 EXAMPLES = pathlib.Path(__file__).parent.parent / "examples"
 # header under /usr/include that must be installed -> what the program prints
+FACE = """\
+..........####..........
+.....##############.....
+...##################...
+..####################..
+.#####....####....#####.
+.######################.
+.######################.
+.######..........######.
+..####################..
+...##################...
+.....##############.....
+..........####..........
+"""
+SIGNED = """\
+6dd61c1551af377e7eed840ba87d40da8c947a0f927885202edddc2bae98a166
+64 bytes: 1ff6c0b9d65046b7...
+attack at dawn: signed
+attack at dusk: not signed
+"""
 EXPECTED = {
+    "cairo": ("cairo/cairo.h", FACE),
     "curl": ("curl/curl.h", "hello from the server\n"),
+    "jansson": ("jansson.h", 'Pedro Páramo, 1955\nRayuela, 1963\n{"title":"2666","year":2004}\n'),
     "libuv": ("uv.h", "the timer fired 3 times\n"),
+    "sodium": ("sodium.h", SIGNED),
     "sqlite": ("sqlite3.h", "Rayuela, 1963\nPedro Páramo, 1955\n3 rows, 24 bytes of titles\n"),
     "zlib": ("zlib.h", "18890 -> 4495 -> 18890 bytes\nbad input: -3\n"),
 }

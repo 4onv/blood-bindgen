@@ -1,0 +1,6 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    ffi: Ffi { symbols: ["json_dumpb"] }
+    deps: [Dep { name: "jansson", source: .Path { path: "../jansson" }, allow_ffi: true }]
+}

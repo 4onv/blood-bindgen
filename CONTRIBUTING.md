@@ -9,8 +9,11 @@ there, or open a draft pull request.
 
 ## Set up
 
-Install git, clang and [Blood](README.md#install) 0.0.23. For all the tests but SDL3's, also install the
-packages in [.github/workflows/ci.yml](.github/workflows/ci.yml). Then:
+The quickest way, also on Windows, is the dev container: open the repository in GitHub Codespaces, or in VS Code with
+Docker. It has all that the tests need. The processor must be arm64, or x86-64 of 2013 or later (AVX2).
+
+Without it, install git, clang and [Blood](README.md#install) 0.0.25. On Ubuntu 24.04,
+[tests/install-libraries.sh](tests/install-libraries.sh) installs the libraries of all the tests but SDL3's. Then:
 
 ```sh
 git clone https://github.com/DiegoCraft26/blood-bindgen && cd blood-bindgen
@@ -22,7 +25,7 @@ ruff check . && ruff format --check .  # the CI runs it too
 
 Tests that need Blood or a system library are skipped if it is missing. A skipped test is not a pass.
 
-`pytest tests/test_comments.py` needs only Python. On Windows, use WSL for the rest. If you cannot run them all, open the
+`pytest tests/test_comments.py` needs only Python. If you cannot run them all, open the
 pull request anyway and say so: the CI runs them on Linux. macOS is tested once a day and before each release.
 
 ## Add a case
@@ -41,7 +44,7 @@ A `// flags: ...` line adds options to `generate`. The TEXT of a `// has: TEXT` 
 `// skipped on x86-64:` or `// skipped on apple:` line counts only there. Fix the problem, or open the pull request with
 only the failing case.
 
-To add a library, add a line to `tests/libraries.txt`.
+To add a library, add a line to `tests/libraries.txt` and its package to `tests/install-libraries.sh`.
 
 ## Where things are
 

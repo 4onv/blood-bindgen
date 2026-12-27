@@ -1,0 +1,5 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    deps: [Dep { name: "sodium", source: .Path { path: "../sodium" }, allow_ffi: true }]
+}

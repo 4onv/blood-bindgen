@@ -1,0 +1,47 @@
+/// Draws a face in memory and prints its pixels.
+/// Bindings: `blood-bindgen generate /usr/include/cairo/cairo.h --name cairo --lib cairo -o cairo`
+namespace app
+
+@derive(Copy)
+struct CairoError { status: u32 }
+
+const WIDTH: i32 = 24
+const HEIGHT: i32 = 12
+
+fn circle(cr: Option<std.ffi.MutPtr<cairo.cairo_t>>, x: f64, y: f64, radius: f64, ink: f64) needs { cairo.C } {
+    cairo.C.cairo_set_source_rgb(cr, ink, ink, ink)
+    cairo.C.cairo_arc(cr, x, y, radius, 0.0, 6.283185307179586)
+    cairo.C.cairo_fill(cr)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { CairoError, std.sys.IoError } {
+    provide { cairo.C, std.Unsafe } {
+        let surface = cairo.C.cairo_image_surface_create(cairo.CAIRO_FORMAT_RGB24, WIDTH, HEIGHT)
+        defer cairo.C.cairo_surface_destroy(surface)
+        let cr = cairo.C.cairo_create(surface)
+        defer cairo.C.cairo_destroy(cr)
+
+        // A letter is twice as tall as it is wide.
+        cairo.C.cairo_scale(cr, 1.0, 0.5)
+        cairo.C.cairo_set_antialias(cr, cairo.CAIRO_ANTIALIAS_NONE)
+        circle(cr, 12.0, 12.0, 11.3, 1.0)
+        circle(cr, 8.0, 8.6, 1.7, 0.0)
+        circle(cr, 16.0, 8.6, 1.7, 0.0)
+        cairo.C.cairo_rectangle(cr, 7.0, 15.0, 10.0, 2.0)
+        cairo.C.cairo_fill(cr)
+        let status = cairo.C.cairo_status(cr)
+        if status != cairo.CAIRO_STATUS_SUCCESS { fail CairoError { status } }
+
+        // cairo may keep part of the drawing to itself until this call.
+        cairo.C.cairo_surface_flush(surface)
+        let .Some(pixels) = cairo.C.cairo_image_surface_get_data(surface) else { fail CairoError { status } }
+        let stride = cairo.C.cairo_image_surface_get_stride(surface).to_u64()
+        for y in 0..HEIGHT.to_u64() {
+            let line: Vec<u8> = []
+            // Four bytes for each pixel, and the first is the blue one.
+            for x in 0..WIDTH.to_u64() { line.push(if pixels.read_at(y * stride + 4 * x) > 127 { 35u8 } else { 46u8 }) }
+            line.push(10u8)
+            std.sys.Stdio.write_out(line)?
+        }
+    }
+}
