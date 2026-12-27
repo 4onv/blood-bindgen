@@ -2,6 +2,8 @@
 
 ## 0.3.0
 
+- Keep comments such as `Count of registered functions.` in the generated documentation.
+
 - `--wrap` binds a global variable whose type is an anonymous enum, or a type that a macro renames later. By
   @dmulizhihui.
 - `check` no longer takes an Objective-C method for the C function of the same name.
