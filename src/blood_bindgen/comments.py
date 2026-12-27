@@ -231,9 +231,24 @@ def clean(lines: list[str]) -> str:
     split = []
     for line in lines:
         indent = line[: len(line) - len(line.lstrip())]
-        parts = re.split(
-            rf"(?<=\S)\s+(?=[@\\](?:t?param|{'|'.join(TITLED)})\b)", line
-        )
+        parts, start = [], 0
+        for m in re.finditer(rf"\s+(?=[@\\](t?param|{'|'.join(TITLED)})\b)", line):
+            before = line[: m.start()]
+            if not re.search(r"[A-Za-z0-9]", before):
+                # A bullet alone before the command, as in `* @param s ...`:
+                # no split, and the bullet goes so the command still translates.
+                if before.strip() in ("*", "-"):
+                    start = m.end()
+                continue
+            if m[1] in ("return", "returns") and not (
+                before.rstrip()[-1:] in ".!?;"
+                or re.search(r"[@\\]t?param\b", before)
+            ):
+                # `if @return == 0` talks about the value, not a Returns line.
+                continue
+            parts.append(line[start : m.start()])
+            start = m.end()
+        parts.append(line[start:])
         split += [parts[0], *(indent + part for part in parts[1:])]
     for line in split:
         # A control character or a Unicode line break must not end the `///` line.

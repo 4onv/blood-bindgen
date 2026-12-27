@@ -106,6 +106,14 @@ CASES = {
         "/* Reads it. @since 0.9.15 */\nint f(void);\n",
         {"f": "Reads it.\nSince: 0.9.15"},
     ),
+    "return_inside_a_sentence": (
+        "/** Checks it. if @return == 0, it is not conformant. */\nint f(void);\n",
+        {"f": "Checks it. if @return == 0, it is not conformant."},
+    ),
+    "param_after_a_bullet": (
+        "/* * @param s parser context. */\nint f(int s);\n",
+        {"f": "`s`: parser context."},
+    ),
     "at_inside_a_word": (
         "/* Write to a@note.example for help. */\nint f(void);\n",
         {"f": "Write to a@note.example for help."},
