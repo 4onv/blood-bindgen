@@ -202,6 +202,16 @@ def case_count(structs, t) -> int:
     return 1
 
 
+def reads(structs, t) -> int:
+    """How many values a type holds, as `leaves` counts them when it checks all of a short array."""
+    if isinstance(t, Array):
+        return min(t.count, 8) * reads(structs, t.element)
+    if isinstance(t, Record):
+        s = structs[t.name]
+        return len(s.members) + sum(reads(structs, x) for _, x in s.fields)
+    return 1
+
+
 def cases(structs, struct):
     """(path, C path, type, value) of each checked member, per case: a union has one member in each.
 
@@ -211,12 +221,14 @@ def cases(structs, struct):
 
 def leaves(structs, struct, case: int):
     out, k = [], 0
+    # Blood cannot compile a test with some 32,000 reads, which short arrays inside others soon make.
+    short = 8 if reads(structs, Record(struct.name)) <= 4096 else 3
 
     def walk(path, c_path, t, n, width=0):
         nonlocal k
         if isinstance(t, Array):
             # All of a short array or of bools, as Blood traps on one that is not 0 or 1; else the ends and the middle.
-            whole = t.count <= 8 or holds(structs, t.element, lambda x: getattr(x, "kind", "") == "bool")
+            whole = t.count <= short or holds(structs, t.element, lambda x: getattr(x, "kind", "") == "bool")
             for i in range(t.count) if whole else (0, t.count // 2, t.count - 1):
                 walk([*path, i], [*c_path, i], t.element, n, width)
         elif isinstance(t, Record):

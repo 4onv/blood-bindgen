@@ -1,8 +1,9 @@
 """Read the `extern service` and `struct` declarations of Blood files that we did not generate."""
 
+import bisect
 import itertools
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 TOKEN = re.compile(
     r"""(//[^\n]*)"""
@@ -14,7 +15,7 @@ BUILTIN = re.compile(r"[iu](8|16|32|64)|f32|f64|bool|C(Long|Size|Ssize|Off|ULong
 
 
 class Unreadable(Exception):
-    pass
+    at = (0, 0)  # (index of the file, line)
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,7 @@ class Function:
     by_attribute: bool = False  # the symbol is from `@c_symbol`: with `= "..."` Blood calls it
     fails: bool = False
     fixed: int | None = None  # how many parameters come before `...`
+    at: tuple = ()  # (index of the file, line)
 
 
 @dataclass
@@ -50,13 +52,22 @@ class Struct:
     repr: str  # "C", "transparent" or ""
     fields: list
     problem: str = ""
+    at: tuple = field(default=(), compare=False)  # the same struct in two files is still the same
 
 
 class Tokens:
-    def __init__(self, text: str, namespaces: set = frozenset()):
+    def __init__(self, text: str, namespaces: set = frozenset(), file: int = 0):
         self.namespaces = namespaces  # of the files read together
-        self.items = [m[2] or m[4] for m in TOKEN.finditer(text) if not m[1]]
+        found = [m for m in TOKEN.finditer(text) if not m[1]]
+        self.items = [m[2] or m[4] for m in found]
+        self.offsets = [m.start() for m in found]
+        self.lines = [m.start() for m in re.finditer("\n", text)]
+        self.file = file
         self.at = 0
+
+    def place(self) -> tuple[int, int]:
+        """The file and the line of the token just taken."""
+        return self.file, bisect.bisect_left(self.lines, self.offsets[self.at - 1]) + 1
 
     def peek(self) -> str:
         return self.items[self.at] if self.at < len(self.items) else ""
@@ -195,7 +206,9 @@ def service(t: Tokens, name: str) -> list[Function]:
     while not t.accept("}"):
         token = t.take()
         if token == "fn":
+            at = t.place()
             f = function(t, name, symbol)
+            f.at = at
             f.problem = problem or f.problem
             found += [] if off else [f]
             symbol, off, problem = "", False, ""
@@ -242,37 +255,47 @@ def struct(t: Tokens, name: str, layout: str) -> Struct:
 
 def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct]]:
     functions, structs = [], {}
-    layout, seen = "", set()  # the attributes of the declaration that follows them
     spaces = {b for x in texts for a, b in itertools.pairwise(Tokens(x).items) if a == "namespace"}
-    for text in texts:
-        t = Tokens(text, spaces)
-        while t.peek():
-            token = t.take()
-            if token.startswith("@"):
-                inside = t.block() if t.accept("(") else []
-                if token == "@repr":  # "C , align ( 16 )" is not plain C
-                    layout = " ".join(inside).removesuffix(" , nopad")
-                else:
-                    seen.add("off" if token == "@target" and off_linux(inside) else token)
-                continue
-            if token in ("pub", "priv", "linear", "shareable"):
-                if t.accept("("):
-                    t.block()
-                continue
-            if token == "extern" and t.accept("service"):
-                name = t.take()
-                t.take("{")
-                found = service(t, name)
-                for f in found:
-                    f.problem = INDIRECT if "@indirect" in seen else f.problem
-                functions += [] if "off" in seen else found
-            elif token == "struct" and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
-                s = struct(t, unqualified(t.take()), layout)
-                if "@align" in seen:
-                    s.problem = "@align changes its layout"
-                if "off" not in seen:
-                    if structs.get(s.name, s) != s:
-                        s.problem = "declared more than once, with differences"
-                    structs[s.name] = s
-            layout, seen = "", set()
+    for i, text in enumerate(texts):
+        t = Tokens(text, spaces, i)
+        try:
+            declarations(t, functions, structs)
+        except Unreadable as e:
+            e.at = t.place()
+            raise
     return functions, structs
+
+
+def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct]):
+    layout, seen = "", set()  # the attributes of the declaration that follows them
+    while t.peek():
+        token = t.take()
+        if token.startswith("@"):
+            inside = t.block() if t.accept("(") else []
+            if token == "@repr":  # "C , align ( 16 )" is not plain C
+                layout = " ".join(inside).removesuffix(" , nopad")
+            else:
+                seen.add("off" if token == "@target" and off_linux(inside) else token)
+            continue
+        if token in ("pub", "priv", "linear", "shareable"):
+            if t.accept("("):
+                t.block()
+            continue
+        if token == "extern" and t.accept("service"):
+            name = t.take()
+            t.take("{")
+            found = service(t, name)
+            for f in found:
+                f.problem = INDIRECT if "@indirect" in seen else f.problem
+            functions += [] if "off" in seen else found
+        elif token == "struct" and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
+            at = t.place()
+            s = struct(t, unqualified(t.take()), layout)
+            s.at = at
+            if "@align" in seen:
+                s.problem = "@align changes its layout"
+            if "off" not in seen:
+                if structs.get(s.name, s) != s:
+                    s.problem = "declared more than once, with differences"
+                structs[s.name] = s
+        layout, seen = "", set()
