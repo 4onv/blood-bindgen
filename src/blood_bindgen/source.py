@@ -81,6 +81,12 @@ class Tokens:
             depth += (token in ("(", "[", "{")) - (token in (")", "]", "}"))
         return self.items[start : self.at - 1]
 
+    def value(self):
+        """Skip the default of a field, up to a comma, the end or the next field, which may only be on a new line."""
+        while self.peek() not in (",", "}", "pub", "priv") and self.items[self.at + 1 : self.at + 2] != [":"]:
+            if self.take() in ("(", "[", "{"):
+                self.block()
+
     def arguments(self) -> list[tuple[str, Type]]:
         """(mode, type) of each, up to the closing parenthesis."""
         args = []
@@ -220,6 +226,8 @@ def struct(t: Tokens, name: str, layout: str) -> Struct:
             field = body.take().removeprefix("r#")
             body.take(":")
             s.fields.append((field, body.type()))
+            if body.accept("="):
+                body.value()
             body.accept(",")
     except Unreadable as e:
         s.problem = f"could not read the fields: {e}"

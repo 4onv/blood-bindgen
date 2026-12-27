@@ -735,8 +735,6 @@ class Checker:
             why = "C declares it without a prototype"
         elif not why and (convention := CONVENTIONS.search(c.type.get_canonical().spelling)):
             why = f"C uses the {convention[1]} calling convention, and Blood does not"
-        elif not why and (closures := [p.name for p in f.params if p.type.name in ("closure", "Ctx")]):
-            why = f"{', '.join(closures)}: a Blood closure or its context, which is not compared"
         if why:
             return [], [why]
         try:
@@ -744,10 +742,12 @@ class Checker:
         except ValueError as e:  # a type that this libclang does not know, as in `_Float16`
             return [], [f"libclang cannot read a parameter: {e}"]
         wrong, unknown = [], []
+        if closures := [p.name for p in f.params if p.type.name in ("closure", "Ctx")]:
+            unknown.append(f"{', '.join(closures)}: a Blood closure or its context, which is not compared")
 
         theirs, at = [norm(n) for n in self.parameters.get(f.symbol, [])], 0
         for p in f.params:
-            if at < len(args):
+            if at < len(args) and p.name not in closures:
                 self.attempt(p.name, lambda p=p, rest=args[at:]: self.parameter(p, rest), wrong, unknown)
             name = norm(p.name)
             if at < len(theirs) and name != theirs[at] and theirs.count(name) == 1 and theirs.index(name) < len(args):
