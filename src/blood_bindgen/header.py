@@ -184,7 +184,24 @@ class Reader:
             ],
             options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
         )
-        errors = [d for d in tu.diagnostics if d.severity >= 3]
+        errors = [
+            d
+            for d in tu.diagnostics
+            if d.severity >= 3
+            and not (
+                d.severity == 3
+                and d.option
+                and d.option.startswith("-W")
+                and d.option
+                not in (
+                    "-Wimplicit-function-declaration",
+                    "-Wimplicit-int",
+                    "-Wint-conversion",
+                    "-Wincompatible-function-pointer-types",
+                    "-Wreturn-type",
+                )
+            )
+        ]
         if "++" in self.language:  # an older libclang may not read the bodies of a newer standard library
             system = cindex.conf.lib.clang_Location_isInSystemHeader
             errors = [d for d in errors if d.severity > 3 or not system(d.location)]
