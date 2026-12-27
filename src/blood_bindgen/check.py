@@ -779,8 +779,10 @@ class Checker:
         elif at != len(args) and not (variadic and at > len(args)):
             wrong.append(f"Blood passes {at} arguments, C takes {len(args)}")
         kept = c.result_type.get_canonical()
-        # A struct may come through a pointer that Blood would not pass. Any other result is in a register: no harm.
-        ignored = f.result in (None, Type("()")) and not self.strict and kept.kind not in (T.VOID, T.RECORD)
+        # A struct may come through a pointer that Blood would not pass, and a `long double` stays on the stack of the
+        # x87. Any other result is in a register: no harm.
+        matters = kept.kind in (T.VOID, T.RECORD, T.LONGDOUBLE, T.COMPLEX)
+        ignored = f.result in (None, Type("()")) and not self.strict and not matters
         if ignored:
             self.notes.append(f"the result, {c.result_type.spelling}, is ignored")
         else:

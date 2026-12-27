@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - `--wrap` binds a global variable whose type is an anonymous enum, or a type that a macro renames later. By
   @dmulizhihui.

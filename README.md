@@ -62,7 +62,7 @@ It works on 33 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [12,
 - C++, Intel Macs and Windows are not supported.
 - The result is an ordinary Blood package. Its signatures follow C: you may need C memory, `calloc` and `std.Unsafe`.
 - `verify` checks layouts and calls. It does not check who frees a pointer, or how long C keeps it.
-- It leaves out variadic functions, `static inline` ones without `--wrap`, and more. `report.json` says why.
+- `generate` leaves out variadic functions, `static inline` ones without `--wrap`, and more. `report.json` says why.
 
 ## Install
 
