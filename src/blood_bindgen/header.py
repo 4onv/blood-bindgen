@@ -176,6 +176,10 @@ class Reader:
                 "-x",
                 self.language,
                 "-ferror-limit=0",
+                # Ignore warnings even when a pragma in the header makes them errors. The diagnostics
+                # that are errors in their own right, such as -Wimplicit-function-declaration and
+                # -Wint-conversion, are still reported, so no list of flags to keep has to be maintained.
+                "-w",
                 *flags,
                 *intrinsics,
                 "-isystem",
@@ -184,24 +188,7 @@ class Reader:
             ],
             options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
         )
-        errors = [
-            d
-            for d in tu.diagnostics
-            if d.severity >= 3
-            and not (
-                d.severity == 3
-                and d.option
-                and d.option.startswith("-W")
-                and d.option
-                not in (
-                    "-Wimplicit-function-declaration",
-                    "-Wimplicit-int",
-                    "-Wint-conversion",
-                    "-Wincompatible-function-pointer-types",
-                    "-Wreturn-type",
-                )
-            )
-        ]
+        errors = [d for d in tu.diagnostics if d.severity >= 3]
         if "++" in self.language:  # an older libclang may not read the bodies of a newer standard library
             system = cindex.conf.lib.clang_Location_isInSystemHeader
             errors = [d for d in errors if d.severity > 3 or not system(d.location)]

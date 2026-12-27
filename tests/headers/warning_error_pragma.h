@@ -1,3 +1,4 @@
+// skipped: f: static inline
 #pragma clang diagnostic error "-Wunused-variable"
 
 static inline int f(void) {
