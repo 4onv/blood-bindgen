@@ -103,6 +103,7 @@ class Reader:
         if bad := [p for p in (self.header, *before) if re.search(r'["\r\n]', p)]:
             raise Failure("unusable header path", "rename it: no quotes or line breaks", [repr(p) for p in bad])
         self.allow = allow
+        self.used: set[str] = set()  # the patterns of `allow` that match something
         self.package = package  # set by --wrap
         # `function.parameter` globs, from --pointer and --array.
         self.overrides = [(x, how) for how, globs in (("array", arrays), ("pointer", pointers)) for x in globs]
@@ -176,7 +177,9 @@ class Reader:
     def allowed(self, c) -> bool:
         """Without --allow: only what the header itself declares, not what it includes."""
         if self.allow:
-            return any(fnmatch.fnmatchcase(c.spelling, p) for p in self.allow)
+            found = [p for p in self.allow if fnmatch.fnmatchcase(c.spelling, p)]
+            self.used.update(found)
+            return bool(found)
         return c.location.file is not None and c.location.file.name == self.header
 
     def declared(self, cursor):

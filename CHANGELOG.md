@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `check` takes folders, and says the file and line of each declaration.
+- `generate` says which `--allow` patterns match nothing.
+- `verify` checks structs with thousands of values in nested arrays. It rejected them.
+
 ## 0.3.0
 
 - `--wrap` binds a global variable whose type is an anonymous enum, or a type that a macro renames later. By

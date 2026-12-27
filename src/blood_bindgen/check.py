@@ -879,8 +879,20 @@ def contradictions(reader: Reader, lib, text: str) -> list[str]:
     return wrong
 
 
+def blood_files(paths: list[str]) -> list[str]:
+    """A folder stands for every Blood file in it."""
+    found = {}
+    for path in map(pathlib.Path, paths):
+        inside = sorted(p for p in path.rglob("*.blood") if p.is_file()) if path.is_dir() else [path]
+        if not inside:
+            raise Failure("no Blood files in the folder", "pass a folder that has .blood files", [str(path)])
+        for p in inside:
+            found.setdefault(p.resolve(), str(p))
+    return list(found.values())
+
+
 def check(header: str, files: list[str], include, define, before, pairs: list[str]) -> dict:
-    texts = []
+    texts, files = [], blood_files(files)
     for name in files:
         try:
             texts.append(pathlib.Path(name).read_text())
@@ -894,10 +906,16 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
     try:
         functions, structs = source.read(texts)
     except source.Unreadable as e:
-        raise Failure("could not read the Blood file", "check it with `blood check`", [str(e)]) from e
+        raise Failure(
+            "could not read the Blood file", "check it with `blood check`", [f"{files[e.at[0]]}:{e.at[1]}: {e}"]
+        ) from e
     reader = Reader(header, [], include, define, before)
     checker = Checker(reader, structs, chosen, [t for x in texts for t in source.Tokens(x).items])
     report = {"ok": True, "correct": [], "incorrect": [], "unchecked": []}
+
+    def place(at: tuple) -> dict:
+        return {"file": files[at[0]], "line": at[1]}
+
     # `fn name() -> CFn<...>` with the symbol of a `@c_fn` gives C one of our own functions.
     defined = {m for text in texts for m in re.findall(r'@c_fn\("(\w+)"\)', re.sub(r"//.*", "", text))}
     for f in functions:  # first, everything that each Blood struct stands for, so that order does not matter
@@ -913,7 +931,7 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
             kind, more = "incorrect", {"differences": wrong}
         elif unknown:
             kind, more = "unchecked", {"why": "; ".join(unknown)}
-        report[kind].append({"function": f.name, "symbol": f.symbol, **more})
+        report[kind].append({"function": f.name, "symbol": f.symbol, **place(f.at), **more})
     holders: dict[str, set] = {}
     for s in structs.values():
         for _, t in s.fields:
@@ -943,7 +961,9 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
 
     for name, (kind, entry) in results.items():
         if kind != "unchecked" or name in checker.uses or name in chosen or not covered(name):
-            report[kind].append(entry)  # else: compared as part of the structs that hold it
+            report[kind].append(
+                {"struct": name, **place(structs[name].at), **entry}
+            )  # else: compared as part of the structs that hold it
     if not any(report[k] for k in ("correct", "incorrect", "unchecked")):
         raise Failure("nothing to check", "pass files with an `extern service` or a @repr(C) struct", files)
     report["ok"] = not report["incorrect"]

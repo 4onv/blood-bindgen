@@ -46,6 +46,8 @@ extern service Stats {
 {
   "function": "Stats.range",
   "symbol": "stats_range",
+  "file": "mine.blood",
+  "line": 5,
   "differences": ["result: struct Range differs from range: size 8 align 4 in Blood, size 16 align 8 in C"]
 }
 ```
@@ -118,7 +120,7 @@ blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
                        [--include HEADER] [-I DIR] [-D MACRO] [--wrap]
                        [--pointer FUNCTION.PARAM] [--array FUNCTION.PARAM]
 blood-bindgen verify DIR
-blood-bindgen check HEADER BINDINGS.blood... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
+blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
 ```
 
 - `--lib` is the linker name, as in `-lz`. `generate` and `verify` do not check it: a wrong name fails when you link.
@@ -163,10 +165,10 @@ C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Ma
 ## Check bindings written by hand
 
 `check` compares the `extern service` declarations and `@repr(C)` structs of any Blood files with a C header. Pass
-every file that declares a type the services use, as [below](#your-own-types).
-The JSON has three lists: `correct`, `incorrect` and `unchecked`, with reasons. The exit code is 1 only if something is
-incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a pointer or how long a buffer
-lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
+every file that declares a type the services use, as [below](#your-own-types), or a folder with all of them.
+The JSON has three lists: `correct`, `incorrect` and `unchecked`, with reasons, files and lines. The exit code is 1 only
+if something is incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a pointer or
+how long a buffer lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
 
 ## Your own types
 

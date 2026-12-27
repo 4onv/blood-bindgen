@@ -44,7 +44,7 @@ def arguments(argv):
     v.add_argument("dir")
     c = commands.add_parser("check", help="compare hand-written Blood declarations with the C header")
     c.add_argument("header")
-    c.add_argument("bindings", nargs="+", metavar="BINDINGS.blood")
+    c.add_argument("bindings", nargs="+", metavar="BINDINGS", help="a Blood file, or a folder with them")
     preprocessor(c)
     c.add_argument("--struct", **many, metavar="BLOOD=C", help="pair two structs (repeatable)")
     return parser.parse_args(argv)
@@ -80,6 +80,9 @@ def generate(a) -> dict:
             "the declarations may be in an included header: name them with --allow 'prefix*'",
             [reader.header],
         )
+    for pattern in dict.fromkeys(a.allow):
+        if pattern not in reader.used:
+            print(f"blood-bindgen: --allow {pattern!r} matches nothing", file=sys.stderr)
     if not a.lib and lib.functions:
         print("blood-bindgen: no --lib, so the package links no library (only libc is there)", file=sys.stderr)
     files, report = blood.package(a.name, reader.header, reader.cflags, a.lib, lib)

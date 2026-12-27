@@ -364,6 +364,13 @@ def test_a_missing_lib_is_mentioned(args, warned, header, tmp_path):
     assert code == 0 and ("no --lib" in r.stderr) == warned
 
 
+def test_an_allow_pattern_that_matches_nothing_is_mentioned(header, tmp_path):
+    allow = [x for p in ("move_*", "move_point", "RED", "ANSWER", "orign") for x in ("--allow", p)]
+    code, out, r = cli("generate", header, "--name", "geo", "--lib", "m", "-o", tmp_path / "out", *allow)
+    assert (code, out["functions"]) == (0, 1)
+    assert r.stderr == "blood-bindgen: --allow 'orign' matches nothing\n"
+
+
 @needs_blood
 def test_zero_fills_every_member(tmp_path):
     generated("struct in { char c[3]; };\nstruct s { long n; struct in i[2]; void *p; int b : 3; };\n", tmp_path)

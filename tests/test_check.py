@@ -795,3 +795,39 @@ def test_bit_fields_of_a_struct_with_a_keyword_name(tmp_path):
     generated("struct match { int low : 3; };\nint f(struct match *m);\n", tmp_path)
     code, out, _ = cli("check", "case.h", "out/src/bindings.blood", cwd=tmp_path)
     assert (code, names(out["correct"]), out["unchecked"]) == (0, ["C.f", "match"], []), out
+
+
+def test_a_folder_stands_for_its_files(tmp_path):
+    (tmp_path / "x.h").write_text("struct s { int a; };\nint f(struct s *p);\nint g(int a);\n")
+    (tmp_path / "src/deep").mkdir(parents=True)
+    (tmp_path / "src/types.blood").write_text("namespace x\n\n@repr(C)\npub struct s { a: i64 }\n")
+    (tmp_path / "src/deep/calls.blood").write_text(
+        "namespace x\n// a comment\nextern service L {\n"
+        "    fn f(mut p: s) -> i32\n    @unsafe\n    fn g(a: i32) -> i32\n}\n"
+    )
+    (tmp_path / "src/notes.txt").write_text("not Blood")
+    code, out, _ = cli("check", "x.h", "src", "src/types.blood", cwd=tmp_path)
+    where = {names([e])[0]: (kind, e["file"], e["line"]) for kind in ("correct", "incorrect") for e in out[kind]}
+    calls = "src/deep/calls.blood"
+    assert (code, out["unchecked"]) == (1, [])
+    assert where == {
+        "L.f": ("incorrect", calls, 4),
+        "L.g": ("correct", calls, 6),
+        "s": ("incorrect", "src/types.blood", 4),
+    }
+
+
+def test_a_folder_without_blood_files(tmp_path):
+    (tmp_path / "x.h").write_text("int f(void);\n")
+    (tmp_path / "src").mkdir()
+    code, out, _ = cli("check", "x.h", "src", cwd=tmp_path)
+    assert (code, out["error"], out["details"]) == (2, "no Blood files in the folder", ["src"])
+
+
+def test_the_file_that_cannot_be_read_is_named(tmp_path):
+    (tmp_path / "x.h").write_text("int f(void);\n")
+    (tmp_path / "a.blood").write_text("extern service L {\n    fn f() -> i32\n}\n")
+    (tmp_path / "b.blood").write_text("namespace b\nextern service {\n}\n")
+    code, out, _ = cli("check", "x.h", "a.blood", "b.blood", cwd=tmp_path)
+    assert (code, out["error"]) == (2, "could not read the Blood file")
+    assert out["details"][0].startswith("b.blood:2: "), out
