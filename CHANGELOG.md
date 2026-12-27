@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- `check` reads structs whose fields have a default value, such as `a: u8 = 255`. It left them unchecked.
+- `check` compares the other arguments of a function that takes a Blood closure.
+
 ## 0.2.0
 
 ### May break your code
