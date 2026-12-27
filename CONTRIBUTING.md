@@ -23,7 +23,7 @@ ruff check . && ruff format --check .  # the CI runs it too
 Tests that need Blood or a system library are skipped if it is missing. A skipped test is not a pass.
 
 `pytest tests/test_comments.py` needs only Python. On Windows, use WSL for the rest. If you cannot run them all, open the
-pull request anyway and say so: the CI runs them on Linux and macOS.
+pull request anyway and say so: the CI runs them on Linux. macOS is tested once a day and before each release.
 
 ## Add a case
 
