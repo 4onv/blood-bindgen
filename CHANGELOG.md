@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+
+- `--wrap` binds a global variable whose type is an anonymous enum, or a type that a macro renames later.
 ## 0.2.1
 
 - `check` reads structs whose fields have a default value, such as `a: u8 = 255`. It left them unchecked.
