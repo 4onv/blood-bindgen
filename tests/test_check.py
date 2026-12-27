@@ -936,6 +936,45 @@ def test_functions_of_a_cpp_file(blood, kind, tmp_path):
     assert found == kind, out
 
 
+@pytest.mark.parametrize("suffix", ["cpp", "mm"])
+def test_enumerators_of_a_cpp_file(suffix, tmp_path):
+    (tmp_path / "included.h").write_text("enum { INCLUDED = 5 };\n")
+    (tmp_path / f"x.{suffix}").write_text(
+        '#include "included.h"\n'
+        "enum { LIMIT = 5, NEGATIVE = -7, EXPRESSION = LIMIT + 2, SHADOWED = 5 };\n"
+        "#define SHADOWED 9\n"
+        "enum Wide : unsigned long long { HUGE = 0xFFFFFFFFFFFFFFFFULL };\n"
+        "enum class Scoped { SCOPED = 5 };\n"
+        "struct Owner { enum { MEMBER = 5 }; };\n"
+        "namespace other { enum { NAMESPACED = 5 }; }\n"
+        "#define MACRO 5\n"
+        'extern "C" int g(int a);\n'
+    )
+    (tmp_path / "x.blood").write_text(
+        "const LIMIT: i32 = 6\nconst NEGATIVE: i32 = -7\n"
+        "const EXPRESSION: i32 = 3 + 4\nconst HUGE: u64 = 18446744073709551615\n"
+        "const SCOPED: i32 = 6\nconst MEMBER: i32 = 6\n"
+        "const NAMESPACED: i32 = 6\nconst MACRO: i32 = 6\n"
+        "const SHADOWED: i32 = 9\nconst INCLUDED: i32 = 6\n" + one("fn g(a: i32) -> i32")
+    )
+    code, out, _ = cli("check", f"x.{suffix}", "x.blood", cwd=tmp_path)
+    assert code == 1, out
+    assert [e["constant"] for e in out["incorrect"]] == ["LIMIT"], out
+    assert out["incorrect"][0]["differences"] == ["Blood has 6, C has 5"], out
+    assert [e["constant"] for e in out["correct"] if "constant" in e] == ["NEGATIVE", "HUGE"], out
+    assert [e["constant"] for e in out["unchecked"]] == ["EXPRESSION"], out
+    assert any(e.get("function") == "S.g" for e in out["correct"]), out
+
+
+def test_enumerators_of_an_objective_c_file(tmp_path):
+    (tmp_path / "x.m").write_text("enum { LIMIT = 5, MATCH = 7 };\nint g(int a);\n")
+    (tmp_path / "x.blood").write_text("const LIMIT: i32 = 6\nconst MATCH: i32 = 7\n" + one("fn g(a: i32) -> i32"))
+    code, out, _ = cli("check", "x.m", "x.blood", cwd=tmp_path)
+    assert code == 1, out
+    assert [e["constant"] for e in out["incorrect"]] == ["LIMIT"], out
+    assert [e["constant"] for e in out["correct"] if "constant" in e] == ["MATCH"], out
+
+
 def test_a_c_file_defines_what_it_declares(tmp_path):
     (tmp_path / "x.c").write_text("int f(int a) { return a; }\nstatic int g(int a) { return a; }\nint h(int);\n")
     out = judge_file(tmp_path, "x.c", "fn f(a: i32) -> i32\n fn g(a: i32) -> i32\n fn h(a: i32) -> i32")
