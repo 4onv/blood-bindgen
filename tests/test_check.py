@@ -174,7 +174,7 @@ def judge(tmp_path, c, blood, *args):
         ("typedef struct { uint64_t v; } t; void f(t x);", HANDLE + one("fn f(x: H)"), "S.f", "unchecked"),
         ("enum e : uint64_t { A }; void f(enum e x);", HANDLE + one("fn f(x: H)"), "S.f", "correct"),
         (
-            "typedef struct { int x; } s; void f(s (*cb)(void));",
+            "typedef struct { int x, y; } s; void f(s (*cb)(void));",
             one(f"fn f(cb: {CFN.format('')[:-1]} -> i32>)"),
             "S.f",
             "incorrect",
@@ -449,6 +449,10 @@ def test_verdict(c, blood, name, kind, tmp_path):
 
 
 FUNCTIONS = [
+    ("struct one { unsigned n; }; struct one f(struct one x);", "fn f(x: u32) -> u32", "correct"),
+    ("struct one1 { float n; }; void f(struct one1 x);", "fn f(x: i32)", "incorrect"),
+    ("struct one2 { unsigned n; }; void f(struct one2 x);", "fn f(x: u64)", "incorrect"),
+    ("typedef void (*any)(void); void f(any cb);", "fn f(cb: std.ffi.CFn<fn(i32) -> i32>)", "unchecked"),
     ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32, ...mode: u32) -> i32", "correct"),
     ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32, ... a: i64, b: f64) -> i32", "correct"),
     ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32) -> i32", "correct"),

@@ -7,6 +7,8 @@
 - `check` no longer takes an Objective-C method for the C function of the same name.
 - `check` compares variadic functions, declared with `...` as in `fn open(path: CStr, flags: i32, ...mode: u32)`. If the
   `...` is missing, it says so: on arm64 macOS, C may get wrong values.
+- `check` accepts an integer for a C struct that has only that integer, such as the cookies of xcb.
+- `check` leaves a callback `unchecked` if C has `void (*)(void)`, which often stands for any function.
 - `check` accepts a function that ignores the result, and says so in `not_stated`.
 
 ## 0.2.1
