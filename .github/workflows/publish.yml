@@ -1,0 +1,24 @@
+name: publish
+# By hand, from the tag of a release: gh workflow run publish --ref v0.4.0
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write  # PyPI trusts this workflow: there is no token to keep
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install build && python -m build
+      - run: test "$GITHUB_REF_NAME" = "v$(ls dist/*.whl | cut -d- -f2)"
+      - uses: pypa/gh-action-pypi-publish@release/v1

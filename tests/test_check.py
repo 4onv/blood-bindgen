@@ -866,6 +866,8 @@ int f(void);
         ("RATIO: f32 = 1.25", "incorrect"),
         ("PI: f64 = 3.25", "correct"),
         ("PI: f64 = 32.5e-1", "correct"),
+        ("PI: f64 = 3.2500001", "unchecked"),
+        ("PI: f64 = 3.2501", "incorrect"),
         ('NAME: str = "a // b"  // it', "correct"),
         (r'NAME: str = "a \x2f\u{2f} b"', "correct"),
         ('NAME: str = "a"', "incorrect"),
@@ -974,6 +976,14 @@ const E: i32 = 2
     )
     _, out, _ = cli("check", "x.h", "x.blood", cwd=tmp_path)
     assert [e["constant"] for e in out["incorrect"]] == ["B", "D"], out
+
+
+def test_the_macros_of_a_source_file_are_its_own(tmp_path):
+    (tmp_path / "x.h").write_text("#define SIDE 2\n")
+    (tmp_path / "x.c").write_text('#include "x.h"\n#define ROOM 64\nint f(void) { return ROOM; }\n')
+    (tmp_path / "x.blood").write_text(one("fn f() -> i32") + "const ROOM: i32 = 128\nconst SIDE: i32 = 3\n")
+    code, out, _ = cli("check", "x.c", "x.blood", cwd=tmp_path)
+    assert (code, [e["constant"] for e in out["unchecked"]]) == (0, ["ROOM", "SIDE"]), out
 
 
 def test_unknown_symbol_suggests_close_match(tmp_path):
