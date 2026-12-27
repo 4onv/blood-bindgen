@@ -14,6 +14,7 @@ from .model import (
     Callback,
     CString,
     Failure,
+    First,
     Library,
     Member,
     Pointer,
@@ -125,7 +126,8 @@ def type_text(t) -> str:
 
 
 def result_text(t) -> str:
-    return f"Option<{type_text(t)}>" if isinstance(t, (Pointer, CString)) else type_text(t)
+    nullable = isinstance(t, (Pointer, CString)) and not isinstance(t, First)
+    return f"Option<{type_text(t)}>" if nullable else type_text(t)
 
 
 def signature(function):
@@ -200,7 +202,10 @@ def constants(lib: Library):
 
 def declaration(function) -> str:
     params, result = signature(function)
-    text = ", ".join(f"{'@ptr ' if flat else ''}{mode}{n}: {t}" for flat, mode, n, t in params)
+    parts = [f"{'@ptr ' if flat else ''}{mode}{n}: {t}" for flat, mode, n, t in params]
+    if function.fixed is not None:
+        parts[function.fixed] = f"...{parts[function.fixed]}"
+    text = ", ".join(parts)
     return f'    fn {ident(function.name)}({text}){result} = "{function.symbol}"'
 
 
@@ -444,7 +449,7 @@ def package(name: str, header: str, cflags: list[str], libs: list[str], lib: Lib
     if wrapped:
         link = f'c_sources: ["{wrap.SOURCE}"], {link}'
     files = {
-        "package.blood": manifest(name, [f.symbol for f in lib.functions], link),
+        "package.blood": manifest(name, list(dict.fromkeys(f.symbol for f in lib.functions)), link),
         "src/bindings.blood": bindings(heading(name, header), lib, constant_lines),
     }
     if wrapped:

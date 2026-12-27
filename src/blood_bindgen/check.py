@@ -325,6 +325,12 @@ class Checker:
         else:
             self.element(b, c)
 
+    def first(self, b: Type, c):
+        """The first element of a global array."""
+        if b.name != ("Ptr" if read_only(c) else "MutPtr") or len(b.args) != 1:
+            raise Wrong(f"Blood has {text(b)}, C has {c.spelling}")
+        self.target(b.args[0], c.get_canonical().element_type)
+
     def function_pointer(self, b: Type, c):
         c = c.get_canonical()
         if c.kind in (T.VOID, T.FUNCTIONNOPROTO):
@@ -865,6 +871,9 @@ def contradictions(reader: Reader, lib, text: str) -> list[str]:
         w = wrappers.get(f.symbol)
         if w and w.variable:  # a getter or setter
             t = declared[w.variable].type if f.params else declared[w.variable].type.get_canonical()
+            if t.kind in ARRAY_TYPES and not f.params:
+                checker.attempt(f.name, partial(checker.first, f.result, declared[w.variable].type), wrong, [])
+                continue
             step, given = (checker.parameter, [f.params[0], [t]]) if f.params else (checker.result, [f.result, t])
             checker.attempt(f.name, partial(step, *given), wrong, [])
             continue

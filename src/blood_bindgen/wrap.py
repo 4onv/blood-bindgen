@@ -4,7 +4,7 @@ import os
 import re
 
 from . import names, probes, target
-from .model import CString, Failure, Function, Param, Pointer, Record
+from .model import CString, Failure, First, Function, Param, Pointer, Record
 
 SOURCE = "native/wrappers.c"
 
@@ -32,10 +32,9 @@ def function(package: str, c, f: Function, taken: set[str]):
 
 def getter(package: str, c, result) -> Function:
     s = f"{package}_wrap_{c.spelling}"
-    # Refer to the variable itself so anonymous types remain valid in the wrapper.
-    return Function(
-        c.spelling, s, [], result, f"__typeof__({c.spelling}) {s}(void)", f"return {c.spelling};", c.spelling
-    )
+    # Refer to the variable itself so anonymous types remain valid in the wrapper. C cannot return an array.
+    t = f"&{c.spelling}[0]" if isinstance(result, First) else c.spelling
+    return Function(c.spelling, s, [], result, f"__typeof__({t}) {s}(void)", f"return {c.spelling};", c.spelling)
 
 
 def setter(package: str, c, value, taken: set[str]) -> Function:

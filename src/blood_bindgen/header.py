@@ -36,8 +36,10 @@ from .model import (
     Constant,
     CString,
     Failure,
+    First,
     Function,
     Library,
+    Param,
     Pointer,
     Record,
     Scalar,
@@ -81,6 +83,23 @@ def balanced(name: str, definitions: dict, known: dict) -> bool:
     return not known[name]
 
 
+# What `--variadic` takes, as (Param.how, type). C promotes the narrower types, so no function gets one there.
+VARIADIC = {k: ("value", Scalar(k, int(k[1:]) // 8)) for k in ("i32", "u32", "i64", "u64", "f64")}
+VARIADIC |= {"str": ("nullable", CString()), "ptr": ("nullable", Pointer(False, Void()))}
+
+
+def shapes(variadic: list[str]) -> dict[str, list[tuple]]:
+    """{function: the types after `...` of each call} from `FUNCTION=TYPE,TYPE`."""
+    found: dict[str, list[tuple]] = {}
+    for x in dict.fromkeys(variadic):
+        name, _, types = x.partition("=")
+        shape = tuple(types.split(","))
+        if not name or not all(t in VARIADIC for t in shape):
+            raise Failure("invalid --variadic", f"write FUNCTION=TYPE,TYPE with {', '.join(VARIADIC)}", [x])
+        found.setdefault(name, []).append(shape)
+    return found
+
+
 class Reader:
     def __init__(
         self,
@@ -92,6 +111,7 @@ class Reader:
         package: str | None = None,
         pointers: list[str] = (),
         arrays: list[str] = (),
+        variadic: list[str] = (),
     ):
         if not os.path.isfile(header):
             raise Failure(
@@ -107,6 +127,7 @@ class Reader:
         self.package = package  # set by --wrap
         # `function.parameter` globs, from --pointer and --array.
         self.overrides = [(x, how) for how, globs in (("array", arrays), ("pointer", pointers)) for x in globs]
+        self.shapes = shapes(variadic)
         self.matched: set[str] = set()
         self.written: set[str] = set()  # USRs of structs that some function can write to
         self.cflags = [f"-I{os.path.abspath(p)}" for p in include] + [f"-D{d}" for d in define]
@@ -483,20 +504,22 @@ class Reader:
         """A function that reads a global variable, and one that writes it unless it is const."""
         t = c.type.get_canonical()
         try:
-            if t.kind in ARRAY_TYPES:
-                raise Skip("array variable")
+            element = t.element_type if t.kind in ARRAY_TYPES else None
+            if element and element.get_canonical().kind in ARRAY_TYPES:
+                raise Skip("array of arrays")
             if not re.fullmatch(r"\w+", c.spelling, re.ASCII):
                 raise Skip("symbol that Blood cannot write")
-            value = self.result(c.type)
+            const = read_only(c.type) if element else t.is_const_qualified()
+            value = First(const, fixed(self.pointee(element))) if element else self.result(c.type)
             # Every C file has its own copy of a static one, and an address in it may be of that copy.
-            fixed_value = t.is_const_qualified() and (isinstance(value, CString) or not pointers.holds_pointer(t))
+            fixed_value = const and (isinstance(value, CString) or not pointers.holds_pointer(t))
             if c.storage_class == cindex.StorageClass.STATIC and not fixed_value:
                 raise Skip("static variable")
             self.lib.functions.append(wrap.getter(self.package, c, value))
         except Skip as e:
             self.skip(c.spelling, "variable", e)
             return
-        if t.is_const_qualified():
+        if const or element:
             return
         name = f"set_{c.spelling}"
         try:
@@ -524,6 +547,20 @@ class Reader:
         self.drop(gone, "a macro replaces the name")
         self.drop(wrap.rejected(self.header, self.cflags, self.lib.functions), "C cannot compile the wrapper")
 
+    def variants(self, f: Function) -> list[Function]:
+        """One function for each shape of the call that the user wants: Blood declares the arguments after `...`."""
+        found = []
+        for shape in self.shapes[f.name]:
+            name = "_".join([f.name, *shape])
+            if name in self.taken:
+                self.skip(name, "function", Skip("the name is taken"))
+                continue
+            used = {p.name for p in f.params}
+            more = names.unique([f"arg{i}" for i in range(len(shape))], used)
+            extra = [Param(n, *VARIADIC[t]) for n, t in zip(more, shape, strict=True)]
+            found.append(Function(name, f.symbol, [*f.params, *extra], f.result, variadic=f.name, fixed=len(f.params)))
+        return found
+
     def drop(self, functions: list[Function], why: str):
         for f in functions:
             self.lib.functions.remove(f)
@@ -548,7 +585,11 @@ class Reader:
                     if c.type.kind != T.FUNCTIONPROTO:
                         raise Skip("no prototype")
                     if c.type.is_function_variadic():
-                        raise Skip("variadic")
+                        self.matched.add(name)
+                        if static or name not in self.shapes:
+                            raise Skip("variadic")
+                    elif name in self.shapes:
+                        raise Failure("--variadic cannot apply here", "the function has no `...`", [name])
                     if c.get_definition() and not static:
                         raise Skip("inline")
                     # The library does not export a hidden one.
@@ -569,7 +610,7 @@ class Reader:
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
                     if not re.fullmatch(r"\w+ [A-Za-z_][\w.]*", f"{name} {f.symbol}", re.ASCII):
                         raise Skip("symbol that Blood cannot write")
-                    self.lib.functions.append(f)
+                    self.lib.functions += self.variants(f) if name in self.shapes else [f]
                 except Skip as e:
                     self.skip(name, "function", e)
             elif (c.kind in (K.STRUCT_DECL, K.UNION_DECL) and c.is_definition()) or (
@@ -592,6 +633,8 @@ class Reader:
                 macros[name] = c  # the last definition counts
         for c in variables:
             self.variable(c)
+        if unused := [x for x in self.shapes if x not in self.matched]:
+            raise Failure("no variadic function for --variadic", "write its name as in the header", unused)
         if unused := [x for x, _ in self.overrides if x not in self.matched]:
             fix = "write function.parameter as in bindings.blood, without r#; * matches any text"
             raise Failure("no parameter matches --pointer or --array", fix, unused)
@@ -604,5 +647,8 @@ class Reader:
         lib.probe = names.probe_prefix(self.taken | self.linked)
         if docs:
             bound = {x.name for x in (*lib.functions, *lib.constants)} | lib.structs.keys() | lib.opaque.keys()
-            lib.docs = comments.collect(self.tu, self.typedefs, self.fields, bound, self.records)
+            lib.docs = comments.collect(self.tu, self.typedefs, self.fields, bound | self.shapes.keys(), self.records)
+            for f in lib.functions:
+                if f.variadic and (doc := lib.docs.get(("function", f.variadic))):
+                    lib.docs["function", f.name] = doc
         return self.lib

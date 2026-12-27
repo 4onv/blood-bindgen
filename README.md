@@ -64,7 +64,7 @@ It works on 33 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [12,
 - C++, Intel Macs and Windows are not supported.
 - The result is an ordinary Blood package. Its signatures follow C: you may need C memory, `calloc` and `std.Unsafe`.
 - `verify` checks layouts and calls. It does not check who frees a pointer, or how long C keeps it.
-- `generate` leaves out variadic functions, `static inline` ones without `--wrap`, and more. `report.json` says why.
+- `generate` leaves out variadic functions without `--variadic`, `static inline` ones without `--wrap`, and more. `report.json` says why.
 
 ## Install
 
@@ -119,20 +119,26 @@ The counts depend on the version of the library. The programs in [examples](exam
 blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
                        [--include HEADER] [-I DIR] [-D MACRO] [--wrap]
                        [--pointer FUNCTION.PARAM] [--array FUNCTION.PARAM]
-blood-bindgen verify DIR
+                       [--variadic FUNCTION=TYPE,...] [--pkg-config NAME]
+blood-bindgen verify DIR [--link] [-L DIR]
 blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
+                    [--pkg-config NAME]
 ```
 
-- `--lib` is the linker name, as in `-lz`. `generate` and `verify` do not check it: a wrong name fails when you link.
+- `--lib` is the linker name, as in `-lz`. Only `verify --link` checks it: it links a small C program, and says which
+  functions the installed library lacks. `-L` is the folder of the library, if the linker does not find it.
+- `--pkg-config gobject-2.0` adds the `-I`, `-D` and `--lib` that `pkg-config` gives.
   For a library from Homebrew, add `-I /opt/homebrew/include`, and put
   `macos: Link { ld_flags: ["-L/opt/homebrew/lib"] }` in the `ffi` of your own package.
 - `generate` binds what `HEADER` itself declares. For declarations in included headers, use `--allow`: SDL2 needs
   `--allow 'SDL_*'`. It then picks everything by name, constants too: Lua needs `--allow 'lua*' --allow 'LUA*'`.
+- `--variadic 'printf=str,f64'` binds a variadic function for these arguments after the fixed ones, as
+  `printf_str_f64`. Repeat it for other calls. The types are `i32`, `u32`, `i64`, `u64`, `f64`, `str` and `ptr`.
 - If the header needs another one before it, add `--include stdio.h`.
 - Run `verify` from the same folder as `generate`.
 - `--wrap` also binds `static inline` functions, functions that return a function pointer or take a pointer to one,
   and global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with
-  `C.set_counter(x)`. Generate on the system that builds the package. Blood can pass a function pointer
+  `C.set_counter(x)`. An array gives a pointer to its first element. Generate on the system that builds the package. Blood can pass a function pointer
   back to C, but cannot call it.
 
 `DIR` gets `package.blood`, `src/bindings.blood`, `report.json` and, with `--wrap`, `native/wrappers.c`. `generate`
@@ -263,7 +269,7 @@ $ blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib \
   `SQLITE_STATIC` does, use C memory or `defer` a use of it.
 - A slice that C writes cannot be NULL, and C does not know its length: pass at least what the function writes. A C
   array type, such as `uuid_t`, is a slice too, and its length is not checked.
-- Variadic and inline functions, packed unions and bit-fields directly in a union are left out. A struct or union that
+- Inline functions, packed unions and bit-fields directly in a union are left out. A struct or union that
   cannot be translated still works behind a pointer.
 - Plain `char` is `u8` on Linux arm64 and `i8` elsewhere, and `uint64_t` is `CULong` on Linux and `u64` on macOS, as in
   C. Generate the bindings again on each platform.
