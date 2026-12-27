@@ -179,6 +179,21 @@ need. The JSON has three lists: `correct`, `incorrect` and `unchecked`, with rea
 1 only if something is incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a
 pointer or how long a buffer lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
 
+### In a pull request
+
+In GitHub Actions, this checks the bindings on each push, and marks what is wrong on its line:
+
+```yaml
+- uses: actions/checkout@v7
+- uses: DiegoCraft26/blood-bindgen@v0.4.0
+  with:
+    header: native/shim.h  # or the .c or .cpp file
+    bindings: src
+    args: -I native
+```
+
+It needs no Blood: only clang, which the Ubuntu and macOS machines of GitHub have.
+
 ## Your own types
 
 C says `void *` or `char *` where you know more. Declare the function again with your type, list its symbol in `ffi`,
@@ -288,6 +303,9 @@ A library that does not work is the best bug report.
 [Open an issue](https://github.com/DiegoCraft26/blood-bindgen/issues), or [add it to the tests](CONTRIBUTING.md).
 
 Want to help? Start with a [good first issue](https://github.com/DiegoCraft26/blood-bindgen/labels/good%20first%20issue).
+
+Thanks to those who already did: @dmulizhihui, [@FuzzyLogic112](https://github.com/FuzzyLogic112) and
+[@ZZ-ux16](https://github.com/ZZ-ux16).
 
 ## License
 

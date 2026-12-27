@@ -1,0 +1,25 @@
+name: Check Blood bindings
+description: Compare Blood bindings written by hand with the C header, and mark what is wrong in the pull request
+branding: {icon: check-circle, color: red}
+inputs:
+  header:
+    description: The C header, or the .c, .cpp or .mm file of a shim
+    required: true
+  bindings:
+    description: Blood files or folders, separated by spaces
+    required: true
+  args:
+    description: More options of `blood-bindgen check`, such as `-I include -D NAME`
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        HEADER: ${{ inputs.header }}
+        BINDINGS: ${{ inputs.bindings }}
+        ARGS: ${{ inputs.args }}
+      run: |
+        python3 -m venv "$RUNNER_TEMP/blood-bindgen"
+        "$RUNNER_TEMP/blood-bindgen/bin/pip" install --quiet "$GITHUB_ACTION_PATH"
+        "$RUNNER_TEMP/blood-bindgen/bin/python" "$GITHUB_ACTION_PATH/.github/action/annotate.py"

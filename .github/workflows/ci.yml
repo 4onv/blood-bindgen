@@ -44,6 +44,17 @@ jobs:
       - run: pytest -rs
       - run: pip install ruff && ruff check . && ruff format --check .
 
+  action:
+    runs-on: ubuntu-24.04
+    steps:
+      - *checkout
+      - run: |
+          mkdir demo && cd demo
+          echo 'int f(int a);' > x.h
+          printf 'extern service L {\n    fn f(a: i32) -> i32\n}\n' > x.blood
+      - uses: ./
+        with: {header: demo/x.h, bindings: demo}
+
   macos:
     # GitHub often has no free macOS machine, and then the run is red for no reason. So it does not run on a push or a
     # pull request. Before a release: gh workflow run ci --ref BRANCH
