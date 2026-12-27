@@ -199,6 +199,8 @@ def service(t: Tokens, name: str) -> list[Function]:
             problem = INDIRECT
         elif token.startswith("@") and t.accept("("):
             inside = t.block()
+            if token.startswith("@objc"):
+                problem = "Objective-C, which is not compared"
             if token == "@c_symbol":
                 symbol = quoted(inside[0]) if len(inside) == 1 else None
                 if symbol is None:

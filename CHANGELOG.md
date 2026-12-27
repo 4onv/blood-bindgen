@@ -4,6 +4,8 @@
 
 - `--wrap` binds a global variable whose type is an anonymous enum, or a type that a macro renames later. By
   @dmulizhihui.
+- `check` no longer takes an Objective-C method for the C function of the same name.
+- `check` accepts a function that ignores the result, and says so in `not_stated`.
 
 ## 0.2.1
 

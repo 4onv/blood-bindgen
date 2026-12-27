@@ -449,6 +449,9 @@ def test_verdict(c, blood, name, kind, tmp_path):
 
 
 FUNCTIONS = [
+    ("void f(int x);", '@objc("openURL:") fn f(o: u64, url: u64) -> bool', "unchecked"),  # not the C function `f`
+    ("int f(void);", "fn f()", "correct"),  # it ignores the result
+    ("struct big { long v[4]; }; struct big f(void);", "fn f()", "incorrect"),  # C writes this one through a pointer
     (  # the length is missing, and the closure does not hide it
         "void f(const float *v, size_t n, int rate, void (*cb)(int, void *), void *ctx);",
         "fn f(@ptr v: [f32], rate: i32, cb: (i32, std.ffi.Ctx) -> (), ctx: std.ffi.Ctx)",
@@ -481,7 +484,6 @@ FUNCTIONS = [
     ("void f(int v[]);", "fn f(v: std.ffi.MutPtr<i32>)", "unchecked"),
     ("void f(const int *p, size_t n);", "fn f(p: Option<[i32]>)", "unchecked"),
     ("void f(const int *p, int n);", "fn f(p: [i32])", "incorrect"),
-    ("int f(void);", "fn f()", "incorrect"),
     ("void f(void);", "fn f() -> i32", "incorrect"),
     ("void f(void);", "fn f(x: (i32, i32))", "unchecked"),
     ("void f();", "fn f()", "unchecked"),

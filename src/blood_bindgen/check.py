@@ -758,7 +758,13 @@ class Checker:
         variadic = c.type.is_function_variadic()
         if at != len(args) and not (variadic and at > len(args)):
             wrong.append(f"Blood passes {at} arguments, C takes {len(args)}")
-        self.attempt("result", lambda: self.result(f.result, c.result_type.get_canonical()), wrong, unknown)
+        kept = c.result_type.get_canonical()
+        # A struct may come through a pointer that Blood would not pass. Any other result is in a register: no harm.
+        ignored = f.result in (None, Type("()")) and not self.strict and kept.kind not in (T.VOID, T.RECORD)
+        if ignored:
+            self.notes.append(f"the result, {c.result_type.spelling}, is ignored")
+        else:
+            self.attempt("result", lambda: self.result(f.result, kept), wrong, unknown)
         if variadic:
             unknown.append("variadic function: Blood declares a fixed list of arguments")
         if f.fails:
