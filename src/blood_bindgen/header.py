@@ -83,6 +83,10 @@ def balanced(name: str, definitions: dict, known: dict) -> bool:
     return not known[name]
 
 
+# Files that `check` reads as another language than C, for their `extern "C"` functions.
+LANGUAGES = {x: "c++" for x in (".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx")}
+LANGUAGES |= {".mm": "objective-c++", ".m": "objective-c"}
+
 # What `--variadic` takes, as (Param.how, type). C promotes the narrower types, so no function gets one there.
 VARIADIC = {k: ("value", Scalar(k, int(k[1:]) // 8)) for k in ("i32", "u32", "i64", "u64", "f64")}
 VARIADIC |= {"str": ("nullable", CString()), "ptr": ("nullable", Pointer(False, Void()))}
@@ -134,7 +138,9 @@ class Reader:
         for h in before:
             self.cflags += ["-include", h]
         self.lib = Library()
+        self.language = LANGUAGES.get(os.path.splitext(self.header)[1].lower(), "c")
         self.tu = self.parse()
+        self.top = list(self.global_scope(self.tu.cursor))
         self.typedefs: dict[str, str] = {}  # struct USR -> typedef name
         self.aliased: dict[str, str] = {}  # typedef name of a struct -> its USR
         self.lent: set[str] = set()  # USRs of structs that C hands out by pointer
@@ -161,15 +167,27 @@ class Reader:
                 [str(e)],
             ) from e
         # Included, not parsed as the main file: `#pragma once` and __INCLUDE_LEVEL__ guards need that.
-        main = "blood_bindgen_main.c"
+        main = "blood_bindgen_main"
         tu = cindex.Index.create().parse(
             main,
             unsaved_files=[(main, f'#include "{self.header}"\n')],
             # The pip libclang may be older than clang and fail on its intrinsics, which few headers need.
-            args=["-x", "c", "-ferror-limit=0", *flags, *intrinsics, "-isystem", resources + "/include", *self.cflags],
+            args=[
+                "-x",
+                self.language,
+                "-ferror-limit=0",
+                *flags,
+                *intrinsics,
+                "-isystem",
+                resources + "/include",
+                *self.cflags,
+            ],
             options=cindex.TranslationUnit.PARSE_DETAILED_PROCESSING_RECORD,
         )
         errors = [d for d in tu.diagnostics if d.severity >= 3]
+        if "++" in self.language:  # an older libclang may not read the bodies of a newer standard library
+            system = cindex.conf.lib.clang_Location_isInSystemHeader
+            errors = [d for d in errors if d.severity > 3 or not system(d.location)]
         if not intrinsics:  # what an older libclang cannot read there does not matter, unless the header needs it
             errors = [d for d in errors if d.severity > 3 or not str(d.location.file).startswith(resources)]
         elif errors:
@@ -180,8 +198,8 @@ class Reader:
         bad = [str(d) for d in errors]
         if bad:
             text = "\n".join(bad)
-            if re.search(r"type name '(namespace|class|template|using)'|'(string|iostream|vector|cstdint)' file", text):
-                fix = "this is a C++ header: pass a C one"
+            if re.search(r"type name '(namespace|class|template|using)'|error: '\w+' file not found", text):
+                fix = "this is a C++ header: pass a C one, or to `check`, a .cpp file that includes it"
             elif "file not found" in text:
                 fix = "pass the missing folders with -I"
             elif "unknown type name" in text:
@@ -210,10 +228,20 @@ class Reader:
             if kind(c) in (K.STRUCT_DECL, K.UNION_DECL, K.ENUM_DECL):
                 yield from self.declared(c)
 
+    def global_scope(self, cursor):
+        """What a C header declares at the top, and in C++ also what is in a namespace or `extern "C"`."""
+        for c in cursor.get_children():
+            if "++" not in self.language:
+                yield c
+            elif kind(c) in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL, K.NAMESPACE):
+                yield from self.global_scope(c)
+            elif kind(c) and (c.kind != K.FUNCTION_DECL or target.symbol(c.mangled_name) == c.spelling):
+                yield c  # any other function has a mangled name, which Blood does not write
+
     def scan(self):
         self.taken.update(self.declared(self.tu.cursor))
         heads = Counter()  # struct USR -> how many structs start with it
-        for c in self.tu.cursor.get_children():
+        for c in self.top:
             if c.kind in (K.FUNCTION_DECL, K.VAR_DECL):
                 self.linked.update((c.spelling, target.symbol(c.mangled_name) or c.spelling))
             elif c.kind == K.MACRO_DEFINITION:
@@ -456,7 +484,7 @@ class Reader:
 
     def constants(self, macros: dict, seen: set):
         """Enum constants, and the object-like macros that are still defined after the header."""
-        definitions = {c.spelling: c for c in self.tu.cursor.get_children() if c.kind == K.MACRO_DEFINITION}
+        definitions = {c.spelling: c for c in self.top if c.kind == K.MACRO_DEFINITION}
         enumerators = [
             (e, c.enum_type)
             for c in self.enums(self.tu.cursor)
@@ -570,8 +598,10 @@ class Reader:
         self.lib.skipped.append({"name": name, "kind": kind, "why": str(why)})
 
     def read(self, docs: bool = True) -> Library:
+        if self.language != "c":
+            raise Failure("not a C header", "only `check` reads C++ and Objective-C", [self.header])
         seen, macros, variables = set(), {}, []
-        for c in self.tu.cursor.get_children():
+        for c in self.top:
             name = c.spelling
             tag = c.kind in (K.STRUCT_DECL, K.UNION_DECL)  # tags are a namespace of their own in C
             if not name or "(" in name or not self.allowed(c) or (name in seen and not tag):

@@ -831,3 +831,146 @@ def test_the_file_that_cannot_be_read_is_named(tmp_path):
     code, out, _ = cli("check", "x.h", "a.blood", "b.blood", cwd=tmp_path)
     assert (code, out["error"]) == (2, "could not read the Blood file")
     assert out["details"][0].startswith("b.blood:2: "), out
+
+
+CONSTANTS = """#include <stdio.h>
+#define LIMIT 5
+#define MASK 0xFFFFFFFFu
+#define RATIO 1.5f
+#define PI 3.25
+#define NAME "a // b"
+#define WHERE __LINE__
+#define TWICE(x) (2 * (x))
+#define EMPTY
+#define SUM (LIMIT + 1)
+enum { FIRST = -1, SECOND, BIG = 1 << 20 };
+struct s { enum { INSIDE = 7 } kind; };
+int f(void);
+"""
+
+
+@pytest.mark.parametrize(
+    "blood, kind",
+    [
+        ("LIMIT: i32 = 5", "correct"),
+        ("LIMIT: i32 = 6", "incorrect"),
+        ("LIMIT = 5", "correct"),
+        ("LIMIT: u8 = 0x5u8  // five", "correct"),
+        ("LIMIT: i32 = 0b101", "correct"),
+        ("LIMIT: i32 = 2 + 3", "unchecked"),
+        ("LIMIT: i32 = OTHER", "unchecked"),
+        ("MASK: i32 = -1", "correct"),
+        ("MASK: i64 = -1", "incorrect"),
+        ("MASK: u32 = 4_294_967_295", "correct"),
+        ("RATIO: f32 = 1.5", "correct"),
+        ("RATIO: f32 = 1.25", "incorrect"),
+        ("PI: f64 = 3.25", "correct"),
+        ("PI: f64 = 32.5e-1", "correct"),
+        ('NAME: str = "a // b"  // it', "correct"),
+        (r'NAME: str = "a \x2f\u{2f} b"', "correct"),
+        ('NAME: str = "a"', "incorrect"),
+        ('NAME: str = "a ${LIMIT}"', "unchecked"),
+        ("PI: f64 = std.f64.from_bits(0x400a000000000000u64)", "correct"),
+        ("SUM: i32 = 6", "correct"),
+        ("FIRST: i32 = -1", "correct"),
+        ("SECOND: i32 = 1", "incorrect"),
+        ("BIG: i32 = 1048576", "correct"),
+        ("INSIDE: u32 = 8", "incorrect"),
+        ("WHERE: i32 = 7", "unchecked"),
+        ("BUFSIZ: i32 = 3", "unchecked"),  # from stdio.h
+        ('PAIRS: [(str, i32); 1] = [("a", 1)]', None),
+        ("TWICE: i32 = 2", None),
+        ("EMPTY: i32 = 2", None),
+        ("OTHER: i32 = 2", None),
+    ],
+)
+def test_constants(blood, kind, tmp_path):
+    (tmp_path / "x.h").write_text(CONSTANTS)
+    text = f"namespace x\n{one('fn f() -> i32')}\npub const {blood}\nfn g() {{\n    const LIMIT = 9\n}}\n"
+    (tmp_path / "x.blood").write_text(text)
+    code, out, _ = cli("check", "x.h", "x.blood", cwd=tmp_path)
+    found = [(k, e["line"]) for k in ("correct", "incorrect", "unchecked") for e in out[k] if "constant" in e]
+    assert found == ([(kind, 6)] if kind else []), out
+    assert code == (kind == "incorrect")
+
+
+SHIM = """#include <cstdint>
+#include <string>
+#include <vector>
+namespace app {
+struct Point { float x, y; };
+struct Owner { ~Owner(); int a; };
+int helper(int a) { return a; }
+}
+extern "C" {
+int32_t shim_sum(const float *v, int32_t n) { std::vector<float> all(v, v + n); return app::helper(n); }
+bool shim_move(app::Point *p, double by);
+}
+namespace app { extern "C" void shim_name(const std::string &s); }
+extern "C" void shim_own(app::Owner o);
+int not_c(int a);
+"""
+
+
+@pytest.mark.parametrize(
+    "blood, kind",
+    [
+        ("fn shim_sum(v: std.ffi.Ptr<f32>, n: i32) -> i32", "correct"),
+        ("fn shim_sum(v: std.ffi.Ptr<f32>, n: i64) -> i32", "incorrect"),
+        ("fn shim_sum(v: std.ffi.Ptr<f32>) -> i32", "incorrect"),
+        ("fn shim_move(mut p: Point, by: f64) -> bool", "correct"),
+        ("fn shim_move(mut p: Point, by: f32) -> bool", "incorrect"),
+        ("fn shim_name(s: std.ffi.CStr)", "unchecked"),
+        ("fn shim_own(o: std.ffi.MutPtr<()>)", "unchecked"),
+        ("fn not_c(a: i32) -> i32", "unchecked"),
+    ],
+)
+def test_functions_of_a_cpp_file(blood, kind, tmp_path):
+    (tmp_path / "shim.cpp").write_text(SHIM)
+    (tmp_path / "x.blood").write_text(f"{struct('Point', 'x: f32, y: f32')}\n{one(blood)}")
+    _, out, r = cli("check", "shim.cpp", "x.blood", cwd=tmp_path)
+    assert "error" not in out, out
+    [found] = [k for k in ("correct", "incorrect", "unchecked") for e in out[k] if "function" in e]
+    assert found == kind, out
+
+
+def test_a_c_file_defines_what_it_declares(tmp_path):
+    (tmp_path / "x.c").write_text("int f(int a) { return a; }\nstatic int g(int a) { return a; }\nint h(int);\n")
+    out = judge_file(tmp_path, "x.c", "fn f(a: i32) -> i32\n fn g(a: i32) -> i32\n fn h(a: i32) -> i32")
+    assert (names(out["correct"]), names(out["incorrect"])) == (["S.f", "S.h"], ["S.g"]), out
+
+
+def test_an_objective_c_file(tmp_path):
+    (tmp_path / "x.mm").write_text('extern "C" int f(int a) { return a; }\n@interface A\n- (int)f:(long)a;\n@end\n')
+    out = judge_file(tmp_path, "x.mm", "fn f(a: i64) -> i32")
+    assert names(out["incorrect"]) == ["S.f"], out
+
+
+def judge_file(tmp_path, name, blood):
+    (tmp_path / "x.blood").write_text(one(blood))
+    return cli("check", name, "x.blood", cwd=tmp_path)[1]
+
+
+def test_generate_does_not_read_cpp(tmp_path):
+    (tmp_path / "x.hpp").write_text("int f(int a);\n")
+    code, out, _ = cli("generate", "x.hpp", "--name", "x", "-o", "out", cwd=tmp_path)
+    assert (code, out["error"]) == (2, "not a C header")
+
+
+def test_only_constants_at_the_top_and_for_this_system(tmp_path):
+    (tmp_path / "x.h").write_text("#define A 1\n#define B 1\n#define C 1\n#define D 1\n#define E 1\n")
+    (tmp_path / "x.blood").write_text(
+        """@target(os: "macos")
+pub const A: i32 = 2
+@target(os: "linux")
+pub const B: i32 = 2
+fn f() -> i32 { const C = 2
+    C }
+const PAIR: (i32, i32) = (1, 2)
+const D: i32 = 2
+fn broken( {
+const E: i32 = 2
+"""
+    )
+    _, out, _ = cli("check", "x.h", "x.blood", cwd=tmp_path)
+    assert [e["constant"] for e in out["incorrect"]] == ["B", "D"], out
