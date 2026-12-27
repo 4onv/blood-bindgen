@@ -5,6 +5,8 @@
 - `--wrap` binds a global variable whose type is an anonymous enum, or a type that a macro renames later. By
   @dmulizhihui.
 - `check` no longer takes an Objective-C method for the C function of the same name.
+- `check` compares variadic functions, declared with `...` as in `fn open(path: CStr, flags: i32, ...mode: u32)`. If the
+  `...` is missing, it says so: on arm64 macOS, C may get wrong values.
 - `check` accepts a function that ignores the result, and says so in `not_stated`.
 
 ## 0.2.1

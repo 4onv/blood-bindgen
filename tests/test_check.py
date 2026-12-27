@@ -449,6 +449,12 @@ def test_verdict(c, blood, name, kind, tmp_path):
 
 
 FUNCTIONS = [
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32, ...mode: u32) -> i32", "correct"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32, ... a: i64, b: f64) -> i32", "correct"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i32) -> i32", "correct"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, ...n: i32) -> i32", "incorrect"),
+    ("int f(const char *p, int n, ...);", "fn f(p: std.ffi.CStr, n: i64, ...mode: u32) -> i32", "incorrect"),
+    ("int f(const char *p, int n);", "fn f(p: std.ffi.CStr, ...n: i32) -> i32", "incorrect"),
     ("void f(int x);", '@objc("openURL:") fn f(o: u64, url: u64) -> bool', "unchecked"),  # not the C function `f`
     ("int f(void);", "fn f()", "correct"),  # it ignores the result
     ("struct big { long v[4]; }; struct big f(void);", "fn f()", "incorrect"),  # C writes this one through a pointer
@@ -487,7 +493,9 @@ FUNCTIONS = [
     ("void f(void);", "fn f() -> i32", "incorrect"),
     ("void f(void);", "fn f(x: (i32, i32))", "unchecked"),
     ("void f();", "fn f()", "unchecked"),
-    ("void f(int x, ...);", "fn f(x: i32)", "unchecked"),
+    ("void f(int x, ...);", "fn f(x: i32)", "correct"),
+    ("void f(int x, ...);", "fn f(x: i32, y: i32)", "incorrect" if sys.platform == "darwin" else "unchecked"),
+    ("void f(int x, ...);", "fn f(x: i32, y: f64)", "incorrect"),
     ("static inline void f(void) {}", "fn f()", "incorrect"),
     ("int f(void) { return 1; }", "fn f() -> i32", "unchecked"),
 ]

@@ -41,6 +41,7 @@ class Function:
     problem: str = ""
     by_attribute: bool = False  # the symbol is from `@c_symbol`: with `= "..."` Blood calls it
     fails: bool = False
+    fixed: int | None = None  # how many parameters come before `...`
 
 
 @dataclass
@@ -155,6 +156,9 @@ def function(t: Tokens, service: str, symbol: str) -> Function:
             flat = False
             while t.peek().startswith("@"):
                 flat |= t.take() == "@ptr"
+            if t.accept("."):
+                t.take("."), t.take(".")
+                f.fixed = len(f.params)
             mode = t.take() if t.peek() in ("mut", "move") else ""
             parameter = t.take().removeprefix("r#")
             t.take(":")

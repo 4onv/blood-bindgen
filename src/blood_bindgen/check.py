@@ -745,8 +745,11 @@ class Checker:
         if closures := [p.name for p in f.params if p.type.name in ("closure", "Ctx")]:
             unknown.append(f"{', '.join(closures)}: a Blood closure or its context, which is not compared")
 
-        theirs, at = [norm(n) for n in self.parameters.get(f.symbol, [])], 0
-        for p in f.params:
+        theirs, at, fixed = [norm(n) for n in self.parameters.get(f.symbol, [])], 0, None
+        floats = False
+        for i, p in enumerate(f.params):
+            fixed = at if i == f.fixed else fixed
+            floats = floats or at >= len(args) and p.type.name in ("f32", "f64")
             if at < len(args) and p.name not in closures:
                 self.attempt(p.name, lambda p=p, rest=args[at:]: self.parameter(p, rest), wrong, unknown)
             name = norm(p.name)
@@ -756,7 +759,11 @@ class Checker:
             t = option(p.type)
             at += 2 if t.name == "[]" and t.extra is None and not p.flat else 1
         variadic = c.type.is_function_variadic()
-        if at != len(args) and not (variadic and at > len(args)):
+        if fixed is not None and not variadic:
+            wrong.append("Blood has `...`, C does not")
+        elif fixed not in (None, len(args)):
+            wrong.append(f"Blood has `...` after {fixed} arguments, C after {len(args)}")
+        elif at != len(args) and not (variadic and at > len(args)):
             wrong.append(f"Blood passes {at} arguments, C takes {len(args)}")
         kept = c.result_type.get_canonical()
         # A struct may come through a pointer that Blood would not pass. Any other result is in a register: no harm.
@@ -765,8 +772,13 @@ class Checker:
             self.notes.append(f"the result, {c.result_type.spelling}, is ignored")
         else:
             self.attempt("result", lambda: self.result(f.result, kept), wrong, unknown)
-        if variadic:
-            unknown.append("variadic function: Blood declares a fixed list of arguments")
+        if variadic and at > len(args):
+            if fixed is None:  # C looks on the stack there, and everywhere it must be told that there are floats
+                missing = f"write `...` before argument {len(args) + 1}: C may get a wrong value "
+                missing += "for a float" if floats else "on arm64 macOS"
+                (wrong if floats or target.apple() and target.arm() else unknown).append(missing)
+            else:
+                self.notes.append("C does not say what follows `...`")
         if f.fails:
             unknown.append("fails: the header does not say that a negative result sets errno")
         if self.strict:  # a wrapper calls what no library has
