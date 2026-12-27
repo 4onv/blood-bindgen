@@ -241,8 +241,7 @@ def clean(lines: list[str]) -> str:
                     start = m.end()
                 continue
             if m[1] in ("return", "returns") and not (
-                before.rstrip()[-1:] in ".!?;"
-                or re.search(r"[@\\]t?param\b", before)
+                before.rstrip()[-1:] in ".!?;" or re.search(r"[@\\]t?param\b", before)
             ):
                 # `if @return == 0` talks about the value, not a Returns line.
                 continue
