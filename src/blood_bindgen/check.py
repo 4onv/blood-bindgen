@@ -2,13 +2,14 @@
 
 import pathlib
 import re
+import struct
 from functools import partial
 
 from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
-from . import blood, comments, layout, source, target
+from . import blood, comments, layout, probes, source, target
 from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, is_va_list, read_only
 from .header import Reader
 from .model import Failure, Record, Storage, has_storage
@@ -27,6 +28,7 @@ BYTES = (*CHARS, T.SCHAR, T.UCHAR)
 UNION = "C , union"  # as source reads `@repr(C, union)`
 # Conventions that pass arguments unlike the one of Blood, as clang spells them.
 CONVENTIONS = re.compile(r"\b(ms_abi|vectorcall|regcall|swiftcall|swiftasynccall|preserve_(most|all|none))\b")
+SOURCES = (".c", ".cc", ".cpp", ".cxx", ".m", ".mm")
 PADDING = re.compile(r"_*(pad|padding|reserved|unused|spare)[_\d]*", re.I)
 ADDRESS = source.Struct("Address", "C", [("bits", Type("u64"))])  # the helper that stands for any pointer
 
@@ -140,7 +142,7 @@ class Checker:
         self.tokens = "\0".join(["", *tokens, ""])
         self.functions, typedefs, tags = {}, {}, {}  # symbol -> cursor; C name -> type
         self.parameters: dict[str, list] = {}  # symbol -> names, from the last declaration that has them all
-        for c in reader.tu.cursor.get_children():
+        for c in reader.top:
             if c.kind == K.FUNCTION_DECL:
                 self.functions[target.symbol(c.mangled_name)] = c  # the last declaration knows the most
                 names = [a.spelling for a in c.get_arguments()]
@@ -148,7 +150,7 @@ class Checker:
                     self.parameters[target.symbol(c.mangled_name)] = names
             elif c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
                 typedefs[c.spelling] = unqualified(c.underlying_typedef_type)
-        self.scan_tags(reader.tu.cursor, tags)
+        self.scan_tags(reader.top, tags)
         self.records = [*typedefs.items(), *tags.items()]
         self.spelled = {t.spelling: t for _, t in self.records}
         self.chosen = {}
@@ -166,14 +168,14 @@ class Checker:
         self.ours: set = set()  # Blood structs that C only sees as `void *`
         self.notes: list = []  # what a declaration does not state, so nothing could be compared
 
-    def scan_tags(self, cursor, tags: dict):
+    def scan_tags(self, cursors, tags: dict):
         """Also the structs and unions declared inside others, which are global in C."""
-        for c in cursor.get_children():
-            if c.kind in (K.STRUCT_DECL, K.UNION_DECL):
+        for c in cursors:
+            if comments.kind(c) in (K.STRUCT_DECL, K.UNION_DECL, K.CLASS_DECL):
                 # A struct that only a typedef names has no tag, but newer libclang spells it like one.
                 if c.type.spelling.startswith(("struct ", "union ")):
                     tags.setdefault(c.spelling, c.type.get_canonical())
-                self.scan_tags(c, tags)
+                self.scan_tags(c.get_children(), tags)
 
     def named(self, name: str) -> list:
         """The records that the name points to: any similar one by hand, and only the chosen one if `strict`."""
@@ -766,6 +768,12 @@ class Checker:
         except ValueError as e:  # a type that this libclang does not know, as in `_Float16`
             return [], [f"libclang cannot read a parameter: {e}"]
         wrong, unknown = [], []
+        if "++" in self.reader.language:
+            for t in (c.result_type.get_canonical(), *(a.get_canonical() for a in args)):
+                if t.kind in (T.LVALUEREFERENCE, T.RVALUEREFERENCE):
+                    return [], [f"C++ has a reference, {t.spelling}"]
+                if t.kind == T.RECORD and not t.is_pod():
+                    return [], [f"C++ may pass {t.spelling} by address, because it is not a plain struct"]
         if closures := [p.name for p in f.params if p.type.name in ("closure", "Ctx")]:
             unknown.append(f"{', '.join(closures)}: a Blood closure or its context, which is not compared")
 
@@ -811,9 +819,15 @@ class Checker:
             return wrong, unknown
         if c.storage_class == cindex.StorageClass.STATIC:
             wrong.append("static in the header: no library has this symbol")
-        elif c.get_definition():
+        elif c.get_definition() and not self.compiled(c.get_definition()):
             unknown.append("inline or defined in the header: it may not be in the library")
         return wrong, unknown
+
+    def compiled(self, definition) -> bool:
+        """Whether the user gave the source file of the function, and not a header."""
+        inline = cindex.conf.lib.clang_Cursor_isFunctionInlined(definition)
+        source_file = pathlib.Path(self.reader.header).suffix.lower() in SOURCES
+        return source_file and not inline and definition.location.file.name == self.reader.header
 
     # Report
 
@@ -865,7 +879,7 @@ def contradictions(reader: Reader, lib, text: str) -> list[str]:
     pairs = {blood: c if typedef else f"struct {c}" for (typedef, c), blood in reader.named.items()}
     checker = Checker(reader, structs, pairs, source.Tokens(text).items, strict=True)
     wrappers = {f.symbol: f for f in lib.functions if f.body}
-    declared = {c.spelling: c for c in reader.tu.cursor.get_children() if c.kind in (K.FUNCTION_DECL, K.VAR_DECL)}
+    declared = {c.spelling: c for c in reader.top if c.kind in (K.FUNCTION_DECL, K.VAR_DECL)}
     wrong = []
     for f in functions:
         w = wrappers.get(f.symbol)
@@ -886,6 +900,64 @@ def contradictions(reader: Reader, lib, text: str) -> list[str]:
             if kind == "incorrect":
                 wrong.append(f"struct {name}: {entry['differences'][0]}")
     return wrong
+
+
+def same_value(ours: source.Constant, theirs) -> bool:
+    value = ours.value
+    if theirs.kind == "string":
+        return isinstance(value, str) and value.encode() == theirs.value
+    if isinstance(value, str):
+        return False
+    if theirs.kind in ("f32", "f64"):
+        size = "f" if theirs.kind == "f32" else "d"
+        return struct.pack(size, value) == theirs.value.to_bytes(struct.calcsize(size), "little")
+    # `#define ALL 0xFFFFFFFF` is -1 in an i32.
+    bits = 8 * SCALARS[ours.type][1] if ours.type in SCALARS else 64
+    fits = -(1 << bits - 1) <= theirs.value < 1 << bits
+    return value == theirs.value or isinstance(value, int) and fits and (value - theirs.value) % (1 << bits) == 0
+
+
+def constants(reader: Reader, ours: list[source.Constant]):
+    """(constant, kind, more of its entry) of each that has the name of a macro or an enumerator."""
+    wanted, theirs = {c.name for c in ours}, {}
+    if reader.language != "c" or not wanted:
+        return
+    for c in reader.top:
+        macro = c.kind == K.MACRO_DEFINITION and c.spelling in wanted and c.location.file
+        if macro and not cindex.conf.lib.clang_Cursor_isMacroFunctionLike(c) and len(list(c.get_tokens())) > 1:
+            theirs[c.spelling] = c
+    for e in (e for c in reader.enums(reader.tu.cursor) for e in c.get_children()):
+        if e.spelling in wanted:
+            theirs.setdefault(e.spelling, e)
+    names = [n for n in dict.fromkeys(c.name for c in ours) if n in theirs]
+    if not names:
+        return
+    found, rejected = probes.evaluate_constants(reader.header, reader.cflags, names)
+    values, folder = {c.name: c for c in found}, pathlib.Path(reader.header).parent
+    for c in ours:
+        if c.name in rejected:
+            yield c, "unchecked", {"why": f"C: {rejected[c.name]}"}
+        elif c.name in values and c.value is None:
+            yield c, "unchecked", {"why": "the value in Blood is not a literal"}
+        elif c.name in values:
+            theirs_is, file = values[c.name], theirs[c.name].location.file.name
+            if same_value(c, theirs_is):
+                yield c, "correct", {}
+                continue
+            differ = f"Blood has {c.value!r}, C has {shown(theirs_is)}"
+            # A name such as `BUFSIZ` or `MAX` may come from any header that this one includes.
+            near = file == reader.header or folder.name != "include" and pathlib.Path(file).parent == folder
+            if near:
+                yield c, "incorrect", {"differences": [differ]}
+            else:
+                yield c, "unchecked", {"why": f"{differ}, in {file}: it may be another constant"}
+
+
+def shown(c) -> str:
+    if c.kind in ("f32", "f64"):
+        size = "f" if c.kind == "f32" else "d"
+        return repr(struct.unpack(size, c.value.to_bytes(struct.calcsize(size), "little"))[0])
+    return repr(c.value.decode(errors="replace")) if c.kind == "string" else str(c.value)
 
 
 def blood_files(paths: list[str]) -> list[str]:
@@ -914,6 +986,7 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
         raise Failure("invalid --struct", "pass --struct BloodStruct=CStruct", pairs)
     try:
         functions, structs = source.read(texts)
+        ours = source.constants(texts)
     except source.Unreadable as e:
         raise Failure(
             "could not read the Blood file", "check it with `blood check`", [f"{files[e.at[0]]}:{e.at[1]}: {e}"]
@@ -973,7 +1046,11 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
             report[kind].append(
                 {"struct": name, **place(structs[name].at), **entry}
             )  # else: compared as part of the structs that hold it
+    for c, kind, more in constants(reader, ours):
+        report[kind].append({"constant": c.name, **place(c.at), **more})
     if not any(report[k] for k in ("correct", "incorrect", "unchecked")):
-        raise Failure("nothing to check", "pass files with an `extern service` or a @repr(C) struct", files)
+        raise Failure(
+            "nothing to check", "pass files with an `extern service`, a @repr(C) struct or a constant of C", files
+        )
     report["ok"] = not report["incorrect"]
     return report

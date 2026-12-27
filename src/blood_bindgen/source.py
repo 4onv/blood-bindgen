@@ -1,8 +1,10 @@
 """Read the `extern service` and `struct` declarations of Blood files that we did not generate."""
 
 import bisect
+import contextlib
 import itertools
 import re
+import struct as struct_
 from dataclasses import dataclass, field
 
 TOKEN = re.compile(
@@ -53,6 +55,14 @@ class Struct:
     fields: list
     problem: str = ""
     at: tuple = field(default=(), compare=False)  # the same struct in two files is still the same
+
+
+@dataclass
+class Constant:
+    name: str
+    type: str  # "" if Blood infers it
+    value: int | float | str | None  # None if it is not a plain literal
+    at: tuple
 
 
 class Tokens:
@@ -299,3 +309,63 @@ def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct
                     s.problem = "declared more than once, with differences"
                 structs[s.name] = s
         layout, seen = "", set()
+
+
+NUMBER = re.compile(
+    r"(-?)(0x[\da-f_]+|0b[01_]+|\d[\d_]*(\.\d[\d_]*)?(e[-+]?\d+)?)(?:[iu](?:8|16|32|64)|f32|f64)?", re.I
+)
+
+
+ESCAPE = re.compile(r"\\x([\da-f]{2})|\\u\{([\da-f]+)\}|\\(.)|\$(.)", re.I | re.S)
+PLAIN = {"n": "\n", "r": "\r", "t": "\t", "0": "\0", '"': '"', "\\": "\\", "'": "'"}
+
+
+def literal(tokens: list[str]) -> int | float | str | None:
+    text = "".join(tokens)
+    if text in ("true", "false"):
+        return int(text == "true")
+    if number := NUMBER.fullmatch(text):
+        digits = number[2].replace("_", "")
+        decimal = not digits.lower().startswith(("0x", "0b")) and (number[3] or number[4])
+        return (-1 if number[1] else 1) * (float(digits) if decimal else int(digits, 0 if digits[:1] == "0" else 10))
+    if bits := re.fullmatch(r"std\.f(32|64)\.from_bits\(0x([\da-f_]+)(?:u32|u64)?\)", text):  # as `generate` writes it
+        size = int(bits[1]) // 8
+        return struct_.unpack({4: "<f", 8: "<d"}[size], int(bits[2].replace("_", ""), 16).to_bytes(size, "little"))[0]
+    if len(tokens) != 1 or (inside := quoted(text)) is None or text.startswith("r"):
+        return inside if len(tokens) == 1 else None
+    escapes = list(ESCAPE.finditer(inside))
+    if any(m[3] and m[3] not in PLAIN or m[4] and m[4] != "$" for m in escapes):  # `${...}` is an expression
+        return None
+    return ESCAPE.sub(lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else PLAIN[m[3]] if m[3] else "$", inside)
+
+
+def constants(texts: list[str]) -> list[Constant]:
+    """The `const NAME: TYPE = VALUE` that are not inside a function."""
+    found = []
+    for i, text in enumerate(texts):
+        t, off, depth = Tokens(text, file=i), False, 0
+        while t.peek():
+            token = t.take()
+            depth += (token in ("(", "[", "{")) - (token in (")", "]", "}"))
+            if depth or token in (")", "]", "}", "pub", "priv"):
+                off |= token == "os" and off_linux(t.items[t.at - 1 : t.at + 2])  # in `@target(os: "macos")`
+            elif token == "const":
+                with contextlib.suppress(Unreadable):  # of a type that no constant of C has, such as a tuple
+                    constant(t, text, found, off)
+                off = False
+            elif not token.startswith("@"):
+                off = False
+    return found
+
+
+def constant(t: Tokens, text: str, found: list[Constant], off: bool):
+    start = t.at
+    try:
+        at, name = t.place(), t.take().removeprefix("r#")
+        kind = t.type().name if t.accept(":") else ""
+        if t.accept("=") and t.peek() and not off:
+            end = text.find("\n", t.offsets[t.at])
+            stop = bisect.bisect_left(t.offsets, end) if end >= 0 else len(t.items)
+            found.append(Constant(name, kind, literal(t.items[t.at : stop]), at))
+    finally:
+        t.at = start  # so that the brackets are counted

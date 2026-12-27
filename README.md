@@ -61,10 +61,11 @@ It works on 33 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [12,
 
 - It needs Linux (x86-64 or arm64) or macOS (arm64), Python 3.11 or newer, clang, and Blood 0.0.21 to 0.0.23.
   With another Blood version, `verify` still runs, and says so if it fails.
-- C++, Intel Macs and Windows are not supported.
+- C++, Intel Macs and Windows are not supported. Only `check` reads C++, for its `extern "C"` functions.
 - The result is an ordinary Blood package. Its signatures follow C: you may need C memory, `calloc` and `std.Unsafe`.
 - `verify` checks layouts and calls. It does not check who frees a pointer, or how long C keeps it.
-- `generate` leaves out variadic functions without `--variadic`, `static inline` ones without `--wrap`, and more. `report.json` says why.
+- `generate` leaves out variadic functions without `--variadic`, `static inline` ones without `--wrap`, and more.
+  `report.json` says why.
 
 ## Install
 
@@ -136,10 +137,10 @@ blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [-
   `printf_str_f64`. Repeat it for other calls. The types are `i32`, `u32`, `i64`, `u64`, `f64`, `str` and `ptr`.
 - If the header needs another one before it, add `--include stdio.h`.
 - Run `verify` from the same folder as `generate`.
-- `--wrap` also binds `static inline` functions, functions that return a function pointer or take a pointer to one,
-  and global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with
-  `C.set_counter(x)`. An array gives a pointer to its first element. Generate on the system that builds the package. Blood can pass a function pointer
-  back to C, but cannot call it.
+- `--wrap` also binds `static inline` functions, functions that return a function pointer or take a pointer to one, and
+  global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with `C.set_counter(x)`. An
+  array gives a pointer to its first element. Generate on the system that builds the package. Blood can pass a function
+  pointer back to C, but cannot call it.
 
 `DIR` gets `package.blood`, `src/bindings.blood`, `report.json` and, with `--wrap`, `native/wrappers.c`. `generate`
 replaces the files that it wrote before, with your changes to them. It does not replace a package that it did not write.
@@ -172,9 +173,11 @@ C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Ma
 
 `check` compares the `extern service` declarations and `@repr(C)` structs of any Blood files with a C header. Pass
 every file that declares a type the services use, as [below](#your-own-types), or a folder with all of them.
-The JSON has three lists: `correct`, `incorrect` and `unchecked`, with reasons, files and lines. The exit code is 1 only
-if something is incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a pointer or
-how long a buffer lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
+Constants with the name of a macro or an enumerator are compared by value. In place of a header, `check` also takes a C,
+C++ (`.cpp`) or Objective-C (`.mm`) file, for the `extern "C"` functions of a shim: pass the `-I` that its includes
+need. The JSON has three lists: `correct`, `incorrect` and `unchecked`, with reasons, files and lines. The exit code is
+1 only if something is incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a
+pointer or how long a buffer lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
 
 ## Your own types
 

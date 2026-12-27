@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `check` compares constants with macros and enumerators.
+- `check` reads the `extern "C"` functions of C++ and Objective-C files, and no longer leaves the functions of a `.c`
+  file `unchecked`.
 - `check` takes folders, and says the file and line of each declaration.
 - `generate` says which `--allow` patterns match nothing.
 - `generate --variadic 'printf=str,f64'` binds variadic functions, for the arguments that you name.
