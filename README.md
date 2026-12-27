@@ -55,7 +55,7 @@ extern service Stats {
 In published bindings, `check` found [a missing argument](https://github.com/sankity/sherpa-onnx-blood/pull/1) that
 crashed the program.
 
-It works on 33 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [12,410 functions](#tested).
+It works on 62 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [15,384 functions](#tested).
 
 ## Before you choose
 
@@ -295,17 +295,18 @@ $ blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib \
 
 ## Tested
 
-`verify` passes for the 12,410 functions and 1,380 structs that blood-bindgen binds in the 33 libraries of
-[tests/libraries.txt](tests/libraries.txt), on Ubuntu 24.04 x86-64 with clang 18.1.3, Blood 0.0.23 and the headers of
-SDL 3.2.0. The CI file installs all of them but SDL3 on Linux.
+`verify` passes for the 15,384 functions and 1,674 structs that blood-bindgen binds in the 62 libraries of
+[tests/libraries.txt](tests/libraries.txt), on Ubuntu 24.04 x86-64 with clang 18.1.3, Blood 0.0.25 and the headers of
+SDL 3.2.0. The CI installs all of them but SDL3.
 
 A library that does not work is the best bug report.
 [Open an issue](https://github.com/DiegoCraft26/blood-bindgen/issues), or [add it to the tests](CONTRIBUTING.md).
 
 Want to help? Start with a [good first issue](https://github.com/DiegoCraft26/blood-bindgen/labels/good%20first%20issue).
 
-Thanks to those who already did: @dmulizhihui, [@FuzzyLogic112](https://github.com/FuzzyLogic112) and
-[@ZZ-ux16](https://github.com/ZZ-ux16).
+Thanks to those who already did: @dmulizhihui, [@FuzzyLogic112](https://github.com/FuzzyLogic112),
+[@ZZ-ux16](https://github.com/ZZ-ux16), [@gravion-ux](https://github.com/gravion-ux) and
+[@Anshieee](https://github.com/Anshieee).
 
 ## License
 

@@ -1,5 +1,6 @@
 """Compare Blood declarations with a C header: what cannot be compared is `unchecked`, never `correct`."""
 
+import math
 import pathlib
 import re
 import struct
@@ -917,6 +918,18 @@ def same_value(ours: source.Constant, theirs) -> bool:
     return value == theirs.value or isinstance(value, int) and fits and (value - theirs.value) % (1 << bits) == 0
 
 
+def close(ours: source.Constant, theirs) -> bool:
+    """A float written with fewer digits, or computed with another precision."""
+    if theirs.kind not in ("f32", "f64") or not isinstance(ours.value, (int, float)):
+        return False
+    return math.isclose(ours.value, as_float(theirs), rel_tol=1e-6)
+
+
+def as_float(c) -> float:
+    size = "f" if c.kind == "f32" else "d"
+    return struct.unpack(size, c.value.to_bytes(struct.calcsize(size), "little"))[0]
+
+
 def constants(reader: Reader, ours: list[source.Constant]):
     """(constant, kind, more of its entry) of each that has the name of a macro or an enumerator."""
     wanted, theirs = {c.name for c in ours}, {}
@@ -945,18 +958,19 @@ def constants(reader: Reader, ours: list[source.Constant]):
                 yield c, "correct", {}
                 continue
             differ = f"Blood has {c.value!r}, C has {shown(theirs_is)}"
-            # A name such as `BUFSIZ` or `MAX` may come from any header that this one includes.
+            # A name such as `BUFSIZ` may come from any header that this one includes, and `MAX` in a source file is
+            # its own business.
             near = file == reader.header or folder.name != "include" and pathlib.Path(file).parent == folder
-            if near:
+            if near and pathlib.Path(file).suffix.lower() not in SOURCES and not close(c, theirs_is):
                 yield c, "incorrect", {"differences": [differ]}
             else:
-                yield c, "unchecked", {"why": f"{differ}, in {file}: it may be another constant"}
+                other = "almost the same" if close(c, theirs_is) else f"in {file}: it may be another constant"
+                yield c, "unchecked", {"why": f"{differ}, {other}"}
 
 
 def shown(c) -> str:
     if c.kind in ("f32", "f64"):
-        size = "f" if c.kind == "f32" else "d"
-        return repr(struct.unpack(size, c.value.to_bytes(struct.calcsize(size), "little"))[0])
+        return repr(as_float(c))
     return repr(c.value.decode(errors="replace")) if c.kind == "string" else str(c.value)
 
 

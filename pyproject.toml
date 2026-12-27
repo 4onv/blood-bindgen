@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "blood-bindgen"
-version = "0.3.0"
+version = "0.4.0"
 description = "Generate Blood bindings from a C header and check them against C"
 readme = "README.md"
 requires-python = ">=3.11"

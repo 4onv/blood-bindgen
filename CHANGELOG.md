@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - A GitHub Action runs `check` and marks what is wrong in the pull request.
 - Works with Blood 0.0.24 and 0.0.25.
@@ -14,6 +14,8 @@
 - `verify --link` says which functions the installed library lacks.
 - `--pkg-config NAME` takes the flags of a library from `pkg-config`, in `generate` and `check`.
 - `verify` checks structs with thousands of values in nested arrays. It rejected them.
+- `check` suggests a similar name for a symbol that the header does not have. By @Anshieee.
+- `generate` translates the Doxygen commands in the middle of a line, such as `\since 1.2`. By @gravion-ux.
 - `generate` keeps comments such as `Count of registered functions.` By @ZZ-ux16.
 
 ## 0.3.0
