@@ -56,6 +56,7 @@ def arguments(argv):
     c.add_argument("bindings", nargs="+", metavar="BINDINGS", help="a Blood file, or a folder with them")
     preprocessor(c)
     c.add_argument("--struct", **many, metavar="BLOOD=C", help="pair two structs (repeatable)")
+    c.add_argument("--std", help="language standard of HEADER, such as c++20 or c23")
     return parser.parse_args(argv)
 
 
@@ -177,7 +178,7 @@ def verify(a) -> dict:
 
 def check(a) -> dict:
     pkg_config(a)
-    return module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct)
+    return module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct, a.std)
 
 
 def say(stream, *lines: str) -> bool:

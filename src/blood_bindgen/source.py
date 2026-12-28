@@ -7,6 +7,7 @@ import itertools
 import math
 import re
 import struct as struct_
+import sys
 from dataclasses import dataclass, field
 
 TOKEN = re.compile(
@@ -250,10 +251,10 @@ def function(t: Tokens, service: str, symbol: str) -> Function:
 INDIRECT = "@indirect calls a function pointer, not a symbol"
 
 
-def off_linux(inside: list[str]) -> bool:
-    """Whether `@target(...)` leaves Linux out."""
+def off_system(inside: list[str]) -> bool:
+    """Whether `@target(...)` leaves out the system whose C headers we read."""
     systems = [quoted(inside[i + 2]) for i, x in enumerate(inside[:-2]) if x == "os"]
-    return bool(systems) and "linux" not in systems
+    return bool(systems) and ("macos" if sys.platform == "darwin" else "linux") not in systems
 
 
 def service(t: Tokens, name: str) -> list[Function]:
@@ -278,7 +279,7 @@ def service(t: Tokens, name: str) -> list[Function]:
                 if symbol is None:
                     raise Unreadable("@c_symbol without a name in quotes")
                 problem = "@c_symbol takes the address of the symbol, and does not call it"
-            off |= token == "@target" and off_linux(inside)
+            off |= token == "@target" and off_system(inside)
     return found
 
 
@@ -330,7 +331,7 @@ def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct
             if token == "@repr":  # "C , align ( 16 )" is not plain C
                 layout = " ".join(inside).removesuffix(" , nopad")
             else:
-                seen.add("off" if token == "@target" and off_linux(inside) else token)
+                seen.add("off" if token == "@target" and off_system(inside) else token)
             continue
         if token in ("pub", "priv", "linear", "shareable"):
             if t.accept("("):
@@ -413,7 +414,7 @@ def constants(texts: list[str]) -> list[Constant]:
             token = t.take()
             depth += (token in ("(", "[", "{")) - (token in (")", "]", "}"))
             if token == "@target" and not depth and t.accept("("):
-                off |= off_linux(t.block())
+                off |= off_system(t.block())
             elif depth or token in (")", "]", "}", "pub", "priv"):
                 continue
             elif token == "const":

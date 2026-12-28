@@ -123,7 +123,7 @@ blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
                        [--variadic FUNCTION=TYPE,...] [--pkg-config NAME]
 blood-bindgen verify DIR [--link] [-L DIR]
 blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
-                    [--pkg-config NAME]
+                    [--pkg-config NAME] [--std STD]
 ```
 
 - `--lib` is the linker name, as in `-lz`. Only `verify --link` checks it: it links a small C program, and says which
