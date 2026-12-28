@@ -1,0 +1,132 @@
+/// Prints an XML document as an outline, from callbacks that expat calls, and says where a broken one goes wrong.
+/// Bindings: `blood-bindgen generate /usr/include/expat.h --name expat --lib expat --array XML_Parse.s -o expat`
+namespace app
+
+/// What the callbacks share. expat keeps its address, so it lives in C's heap.
+@repr(C) @derive(Copy)
+struct Outline { depth: u64, in_element: u32, has_text: u32, length: u64, bytes: [u8; 1024] }
+
+/// The handlers and their user data, with our own struct instead of `void *`. `XML_Char` is a UTF-8 byte.
+extern service Xml {
+    fn new_outline(count: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<Outline>> = "calloc"
+    fn free_outline(p: Option<std.ffi.MutPtr<Outline>>) = "free"
+    fn set_user_data(parser: Option<std.ffi.MutPtr<expat.XML_ParserStruct>>, outline: std.ffi.MutPtr<Outline>) = "XML_SetUserData"
+    fn set_element_handler(
+        parser: Option<std.ffi.MutPtr<expat.XML_ParserStruct>>,
+        start: std.ffi.CFn<fn(mut Outline, std.ffi.Ptr<u8>, std.ffi.Ptr<std.ffi.Ptr<u8>>)>,
+        end: std.ffi.CFn<fn(mut Outline, std.ffi.Ptr<u8>)>,
+    ) = "XML_SetElementHandler"
+    fn set_text_handler(
+        parser: Option<std.ffi.MutPtr<expat.XML_ParserStruct>>,
+        text: std.ffi.CFn<fn(mut Outline, std.ffi.Ptr<u8>, i32)>,
+    ) = "XML_SetCharacterDataHandler"
+    @c_symbol("app_on_start")
+    fn on_start() -> std.ffi.CFn<fn(mut Outline, std.ffi.Ptr<u8>, std.ffi.Ptr<std.ffi.Ptr<u8>>)>
+    @c_symbol("app_on_end")
+    fn on_end() -> std.ffi.CFn<fn(mut Outline, std.ffi.Ptr<u8>)>
+    @c_symbol("app_on_text")
+    fn on_text() -> std.ffi.CFn<fn(mut Outline, std.ffi.Ptr<u8>, i32)>
+}
+
+const NEWLINE: u8 = '\n'
+const SPACE: u8 = ' '
+const EQUALS: u8 = '='
+const COLON: u8 = ':'
+
+@derive(Copy)
+struct XmlError { line: u64, code: u32 }
+
+fn put(mut outline: Outline, byte: u8) {
+    if outline.length < outline.bytes.len() {
+        outline.bytes[outline.length] = byte
+        outline.length += 1
+    }
+}
+
+/// Copies a NUL-terminated string.
+fn put_c_string(mut outline: Outline, text: std.ffi.Ptr<u8>) needs { std.Unsafe } {
+    let i: u64 = 0
+    while text.read_at(i) != 0u8 {
+        put(mut outline, text.read_at(i))
+        i += 1
+    }
+}
+
+/// A new line with the name and the attributes, which come as name, value, ..., NULL.
+@c_fn("app_on_start")
+fn on_start(mut outline: Outline, name: std.ffi.Ptr<u8>, attributes: std.ffi.Ptr<std.ffi.Ptr<u8>>) {
+    put(mut outline, NEWLINE)
+    for _ in 0..outline.depth * 2 { put(mut outline, SPACE) }
+    provide { std.Unsafe } {
+        put_c_string(mut outline, name)
+        let i: u64 = 0
+        while !attributes.read_at(i).is_null() {
+            put(mut outline, SPACE)
+            put_c_string(mut outline, attributes.read_at(i))
+            put(mut outline, EQUALS)
+            put_c_string(mut outline, attributes.read_at(i + 1))
+            i += 2
+        }
+    }
+    outline.depth += 1
+    outline.in_element = 1
+    outline.has_text = 0
+}
+
+@c_fn("app_on_end")
+fn on_end(mut outline: Outline, name: std.ffi.Ptr<u8>) {
+    outline.depth -= 1
+    outline.in_element = 0
+}
+
+/// expat may give one text in several pieces, and the indentation is text too.
+@c_fn("app_on_text")
+fn on_text(mut outline: Outline, text: std.ffi.Ptr<u8>, length: i32) {
+    if outline.in_element == 0 { return }
+    provide { std.Unsafe } {
+        for i in 0..length.to_u64() {
+            let byte = text.read_at(i)
+            if outline.has_text == 0 {
+                if byte <= SPACE { continue }
+                put(mut outline, COLON)
+                put(mut outline, SPACE)
+                outline.has_text = 1
+            }
+            put(mut outline, byte)
+        }
+    }
+}
+
+fn print_outline(document: [u8]) needs { expat.C, Xml, std.sys.Stdio, std.Unsafe } fails { XmlError, std.sys.IoError } {
+    let parser = expat.C.XML_ParserCreate(.None)
+    defer expat.C.XML_ParserFree(parser)
+    let one = std.ffi.CSize.from_u64(1)
+    let .Some(outline) = Xml.new_outline(one, std.ffi.CSize.from_u64(std.mem.size_of<Outline>())) else { fail XmlError { line: 0, code: expat.XML_ERROR_NO_MEMORY } }
+    defer Xml.free_outline(.Some(outline))
+    Xml.set_user_data(parser, outline)
+    Xml.set_element_handler(parser, Xml.on_start(), Xml.on_end())
+    Xml.set_text_handler(parser, Xml.on_text())
+
+    if expat.C.XML_Parse(parser, .Some(document), document.len().to_i32(), 1) != expat.XML_STATUS_OK {
+        fail XmlError { line: expat.C.XML_GetCurrentLineNumber(parser).to_u64(), code: expat.C.XML_GetErrorCode(parser) }
+    }
+    let result = outline.read()
+    std.sys.Stdio.write_out(result.bytes[1..result.length])?
+    std.sys.Stdio.write_out("\n")?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.Malformed, std.sys.IoError } {
+    provide { expat.C, Xml, std.Unsafe } {
+        let library: [u8] = "<library>\n  <book year='1955'>Pedro Páramo</book>\n  <book year='1963'>Rayuela</book>\n</library>"
+        let broken: [u8] = "<library>\n  <book>2666</library>"
+        try {
+            print_outline(library)?
+            print_outline(broken)?
+        } catch {
+            XmlError { line, code } => {
+                if expat.C.XML_ErrorString(code) is .Some(message) { std.sys.Stdio.write_out("line $line: ${message.to_str()?}\n")? }
+            }
+            _ => ?
+        }
+    }
+}
