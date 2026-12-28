@@ -67,7 +67,9 @@ def weak(program: str, flags: list[str]) -> dict[str, str]:
     """What `program` declares weak, and `__thread` if it is: the linker takes it as 0 if no library has it."""
     ir = probes.clang(*flags, "-S", "-emit-llvm", "-o", "-", "-x", "c", "-", source=program).stdout
     name = rf'@"?(?:\\01{"_" if target.apple() else ""})?([\w.$]+)'  # \01: a name from __asm__
-    declared = re.compile(rf"^(?:declare extern_weak [^@]*{name}|{name}\S* = extern_weak (thread_local)?)", re.M)
+    declared = re.compile(
+        rf"^(?:declare [^\n]*\bextern_weak\b[^\n@]*{name}|{name}\S* = [^\n]*\bextern_weak\b (thread_local)?)", re.M
+    )
     return {m[1] or m[2]: "__thread " if m[3] else "" for m in declared.finditer(ir)}
 
 
@@ -88,7 +90,8 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
             f'extern {thread}char bindgen_{i}[] __asm__("{prefix}{n}");\n' for i, (n, thread) in enumerate(found)
         )
         uses = "".join(f"to[{i}] = bindgen_{i}; " for i in range(len(found)))
-        strong += f"void bindgen_strong(void **to) {{ {uses}}}\nint main(void) {{ return 0; }}\n"
+        call = f"void *to[{len(found)}]; bindgen_strong(to); return !to[0];" if found else "return 0;"
+        strong += f"void bindgen_strong(void **to) {{ {uses}}}\nint main(void) {{ {call} }}\n"
         pathlib.Path(tmp, "main.i").write_text(strong)
         second = ["-x", "cpp-output", f"{tmp}/main.i"]  # no -include of the user gets in
         arguments = [*flags, "-x", "c", "-", *second, "-x", "none", "-o", f"{tmp}/linked", *given]
