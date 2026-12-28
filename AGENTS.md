@@ -29,7 +29,7 @@ If a function is missing, look for its name in `report.json`:
 | `inline`, `static inline`, `variadic function that needs a wrapper`, `va_list`, `function-like macro`, `array parameter`, `returns a function pointer`, `pointer to a function pointer`, `no prototype`, `calling convention` | Write a C function with a plain signature that calls it (below) |
 | `packed or aligned struct`, `packed or aligned union`, `anonymous struct`, `bit-field NAME in a union`, `const bit-field NAME`, `unaligned member NAME`, `const unaligned member NAME`, `empty struct`, `empty union`, `over 256 KiB` | Write C functions that read and write the value |
 | `by-value struct with bit-fields or packed members` | Write a C function that takes a pointer to it |
-| `callback without a fixed prototype`, `type NAME`, `by-value field of unsupported type NAME`, `zero-length array`, `clang loses bytes of this union when it is passed by value` | Write a C function that takes a pointer or plain values |
+| `callback without a fixed prototype`, `type NAME`, `by-value field of unsupported type NAME`, `zero-length array`, `clang loses bytes of this union when it is passed by value`, `transparent union that C passes as its first member` | Write a C function that takes a pointer or plain values |
 | `unavailable` | Nothing to bind: C refuses to call it |
 | `hidden symbol` | Nothing to bind: the library does not export it |
 | `Blood has its own function with this symbol`, `symbol that Blood cannot write` | Write a C function with another name that calls it |

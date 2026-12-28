@@ -95,6 +95,8 @@ def same(ours, theirs, needs=((0, 0), [])) -> bool:
     wanted, params = [], iter(needed)
     for argument in ours[1]:
         need = (0, 0) if argument.startswith("ptr sret") else next(params, (0, 0))
+        if argument.startswith("ptr byval") and need[1]:
+            need = (0, 0)  # over eight bytes: no single integer holds it
         wanted += zip(pieces(argument), need, strict=False)
     other = [p for argument in theirs[1] for p in pieces(argument)]
     if len(wanted) != len(other):
@@ -103,6 +105,7 @@ def same(ours, theirs, needs=((0, 0), [])) -> bool:
     for (a, need), b in zip(wanted, other, strict=True):
         # Once the registers run out, clang spells a small struct on the stack as an integer and Blood as byval.
         stacked = used >= INTEGER_REGISTERS and a.startswith("ptr byval") and re.fullmatch(r"i\d+", b)
+        stacked = stacked and 0 < 8 * need <= int(b[1:])
         if not fits(a, b, need) and not stacked:
             return False
         used += bool(re.match(r"i\d+|ptr sret", b))

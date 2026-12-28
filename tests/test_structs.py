@@ -84,3 +84,17 @@ def test_verify_rejects_a_wrong_accessor(tmp_path, right, wrong):
     edit(source, right, wrong, 1)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert (code, out["error"]) == (1, "struct layouts differ from C"), out
+
+
+@pytest.mark.parametrize("kind", ["struct", "union"])
+def test_a_record_that_a_typedef_aligns_more_stays_opaque(tmp_path, kind):
+    """Blood would align its own copy to 4, and C, which may rely on 16, then crashes."""
+    header = f"""
+    typedef {kind} {{ float m[5]; }} wide __attribute__((aligned(16)));
+    wide make(void);
+    void reset(wide *v);
+    """
+    _, skipped = generated(header, tmp_path)
+    assert skipped["wide"] == f"packed or aligned {kind}"
+    assert skipped["make"] == "by-value field of unsupported type wide"
+    assert "std.ffi.MutPtr<wide>" in (tmp_path / "out/src/bindings.blood").read_text()

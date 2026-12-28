@@ -1,7 +1,7 @@
 """Unions and nameless members: real calls, and bindings that `verify` must reject."""
 
 import pytest
-from test_cli import blood_test, cli, edit, needs_blood
+from test_cli import blood_test, cli, edit, generated, needs_blood
 
 HEADER = """
 #include <stdbool.h>
@@ -127,3 +127,22 @@ def test_verify_rejects_a_wrong_union(tmp_path, right, wrong):
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert (code, out["error"]) == (1, "struct layouts differ from C"), out
     assert any(".layout of " in x for x in out["details"]), out
+
+
+@needs_blood
+def test_a_transparent_union_is_by_value_only_if_c_passes_it_as_one(tmp_path):
+    """C passes a `transparent_union` as its first member: a pointer for an array, `signext` for a `char`."""
+    header = """
+    typedef union { long n[3]; } array __attribute__((transparent_union));
+    typedef union { char c; } narrow __attribute__((transparent_union));
+    typedef union { int *i; long *l; } pointers __attribute__((transparent_union));
+    int f(array v);
+    int g(narrow v);
+    int h(pointers v);
+    """
+    _, skipped = generated(header, tmp_path)
+    why = "transparent union that C passes as its first member"
+    gone = {name: "by-value field of unsupported type " + name for name in ("array", "narrow")}
+    assert skipped == {"array": why, "narrow": why, "f": gone["array"], "g": gone["narrow"]}
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert (code, out.get("functions_checked")) == (0, 1), out

@@ -1,12 +1,14 @@
 """Facts about C types that the reader, its pointer rules and `check` share."""
 
 import ctypes
+import functools
 import re
 
 from clang import cindex
 from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
+from .comments import kind
 from .model import Scalar
 
 INTS = {
@@ -96,3 +98,28 @@ def anonymous(t) -> bool:
     """A member of this type has no name in C."""
     c = t.get_canonical()
     return c.kind == T.RECORD and bool(cindex.conf.lib.clang_Cursor_isAnonymousRecordDecl(c.get_declaration()))
+
+
+@functools.lru_cache(maxsize=1)
+def typedef_alignments(unit) -> dict[str, int]:
+    """{USR of a record: the most that a typedef aligns it to}"""
+    found: dict[str, int] = {}
+    for c in unit.cursor.get_children():
+        if kind(c) == K.TYPEDEF_DECL and (record := c.underlying_typedef_type.get_canonical()).kind == T.RECORD:
+            usr = record.get_declaration().get_usr()
+            found[usr] = max(found.get(usr, 0), c.type.get_align())
+    return found
+
+
+def typedef_aligned(t) -> bool:
+    """Whether a typedef asks more alignment of a record than Blood, which sees only the record, would give it."""
+    d = t.get_declaration()
+    return typedef_alignments(d.translation_unit).get(d.get_usr(), 0) > t.get_align()
+
+
+def transparent(t) -> bool:
+    """Whether a union is `transparent_union`: C passes it as an argument the way it passes its first member."""
+    printed = cindex.conf.lib.clang_getCursorPrettyPrinted
+    printed.argtypes, printed.restype = [cindex.Cursor, ctypes.c_void_p], cindex._CXString
+    printed.errcheck = cindex._CXString.from_result
+    return "transparent_union" in printed(t.get_declaration(), None).split("{")[0]
