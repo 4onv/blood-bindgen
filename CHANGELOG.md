@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A second C comment on the same line no longer replaces the documentation above a declaration.
+
 ## 0.4.0
 
 - A GitHub Action runs `check` and marks what is wrong in the pull request.

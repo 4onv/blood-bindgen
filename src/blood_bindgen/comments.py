@@ -66,7 +66,7 @@ class Source:
         code = bytearray(data)
         self.on: dict[int, list] = defaultdict(list)  # line -> (start, end, text) of each comment that starts there
         self.first: dict[int, tuple] = {}  # line -> the first of them
-        self.last: dict[int, tuple] = {}  # line -> the comment that ends there
+        self.first_ending: dict[int, tuple] = {}  # line -> the first comment that ends there
         for m in TOKEN.finditer(data):
             if m[0][:1] != b"/":
                 continue
@@ -80,7 +80,7 @@ class Source:
             c = (m.start(), m.end(), comment.replace("\r\n", "\n"))
             self.on[self.line(c[0])].append(c)
             self.first.setdefault(self.line(c[0]), c)
-            self.last[self.line(c[1] - 1)] = c
+            self.first_ending.setdefault(self.line(c[1] - 1), c)
         self.data, self.code, self.raw = data, bytes(code), data.split(b"\n")
         self.lines = [line.strip() for line in self.code.split(b"\n")]
         self.preprocessor, continued = set(), False
@@ -109,7 +109,7 @@ class Source:
     def above(self, line: int) -> list[str]:
         """The comment that touches the line from above: one block, or a run of `//` lines."""
         found, i, column = [], line - 1, -1
-        while (c := self.last.get(i)) and self.alone(c) and not TRAILING_ONLY.match(c[2]):
+        while (c := self.first_ending.get(i)) and self.alone(c) and not TRAILING_ONLY.match(c[2]):
             if self.continued(self.line(c[0])):
                 break
             if c[2].startswith("/*"):
@@ -117,7 +117,7 @@ class Source:
             # A `//` line under the `//` of some code, in the same column, continues that one.
             if self.column(c[0]) != column:  # else the line below already looked
                 top, column = i - 1, self.column(c[0])
-                while (p := self.last.get(top)) and p[2].startswith("//") and self.column(p[0]) == column:
+                while (p := self.first_ending.get(top)) and p[2].startswith("//") and self.column(p[0]) == column:
                     if not self.alone(p):
                         return found[::-1]
                     top -= 1

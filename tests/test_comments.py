@@ -34,6 +34,14 @@ CASES = {
     "crlf_line_comment": ("// hello \\\r\nworld\r\nvoid f(void);\r\n", {"f": "hello  world"}),
     "form_feed": ("/* a\x0cb\u2028c */\nvoid f(void);\n", {"f": "a b c"}),
     "empty_block": ("/**/\nvoid f(void);\n/***/\nvoid g(void);\n", {}),
+    "block_before_line_comment": (
+        "/* Adds two integers. */ // NOLINT\nint add(int a, int b);\n",
+        {"add": "Adds two integers."},
+    ),
+    "multiline_block_before_line_comment": (
+        "/* Adds two integers.\n * Returns their sum.\n */ // NOLINT\nint add(int a, int b);\n",
+        {"add": "Adds two integers.\nReturns their sum."},
+    ),
     "two_fields": (
         "struct s {\n int x, /* of x */\n  y; /* of y */\n};\n",
         {("s", "x"): "of x", ("s", "y"): "of y"},
