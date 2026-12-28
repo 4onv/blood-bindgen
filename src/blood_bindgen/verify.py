@@ -1,5 +1,6 @@
 """`verify`: the generated package against what C does, and against a second reading of the header."""
 
+import copy
 import itertools
 import json
 import os
@@ -8,6 +9,8 @@ import re
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+
+from clang.cindex import CursorKind
 
 from . import abi, blood, check, layout, probes, target, wrap
 from .model import Failure, Library, Record
@@ -27,6 +30,45 @@ def needs(lib: Library, f) -> tuple:
 
 
 ABI = "bindgen_abi_"
+
+
+def c_name(f) -> str:
+    """The name under which the header declares what `f` calls."""
+    return f.symbol if f.body else f.variadic or f.name
+
+
+def layers(functions: list) -> list[list]:
+    """The functions in groups in which a symbol has one C name. `__asm__` can give two names one symbol, as glibc
+    does for `pthread_mutexattr_getrobust_np`, and each must be compared with its own declaration."""
+    names: dict[str, list] = {}  # symbol -> C names
+    out: list[list] = []
+    for f in functions:
+        known = names.setdefault(f.symbol, [])
+        if c_name(f) not in known:
+            known.append(c_name(f))
+        i = known.index(c_name(f))
+        if i == len(out):
+            out.append([])
+        out[i].append(f)
+    return out
+
+
+def contradictions(reader, lib: Library, text: str) -> list[str]:
+    """`check.contradictions`, which knows one declaration for each symbol, once for each layer."""
+    wrong, groups = [], layers(lib.functions)
+    for group in groups or [[]]:
+        chosen = {f.symbol: c_name(f) for g in (*groups[:1], group) for f in g if not f.body}
+        view, rest = copy.copy(reader), text
+        view.top = [
+            c
+            for c in reader.top
+            if c.kind != CursorKind.FUNCTION_DECL or chosen.get(target.symbol(c.mangled_name), c.spelling) == c.spelling
+        ]
+        for f in lib.functions:
+            if not f.body and chosen.get(f.symbol, c_name(f)) != c_name(f):
+                rest = rest.replace(blood.declaration(f) + "\n", "")
+        wrong += check.contradictions(view, lib, rest)
+    return list(dict.fromkeys(wrong))
 
 
 def verify(folder: pathlib.Path, name: str, reader, libs: list[str], lib: Library) -> dict:
@@ -53,7 +95,7 @@ def verify(folder: pathlib.Path, name: str, reader, libs: list[str], lib: Librar
         raise Failure("the package is not what generate writes", REGENERATE, wrong, code=1)
     done = {"ok": True, "structs_checked": len(lib.structs), "functions_checked": len(lib.functions)}
     # Last, because it may read more types into `lib`.
-    if wrong := check.contradictions(reader, lib, text):
+    if wrong := contradictions(reader, lib, text):
         raise Failure("the declarations differ from the header", REGENERATE, wrong[:10], code=1)
     return done
 
@@ -139,13 +181,21 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
                 },
             )
             checks.append(("constants differ from C", (values, "test", "--json")))
-        symbols = list(dict.fromkeys(ABI + f.symbol for f in lib.functions))  # calls of one function may share it
+        # Blood declares a symbol once, so each layer gets its own names: `bindgen_abi_1_read`.
+        groups, renamed = layers(lib.functions), text
+        prefixes = [f"{ABI}{i}_" if i else ABI for i in range(len(groups))]
+        for i, group in enumerate(groups[1:], 1):
+            for f in group:
+                line = blood.declaration(f)
+                renamed = renamed.replace(line, line.replace(f'= "{f.symbol}"', f'= "{prefixes[i]}{f.symbol}"'))
+        # Calls of one variadic function may share a name.
+        symbols = list(dict.fromkeys(p + f.symbol for p, group in zip(prefixes, groups, strict=True) for f in group))
         blood.write(
             signatures,
             {
                 "package.blood": blood.manifest(name, symbols, "libs: []"),
                 # Under its own name, a symbol like `free` would mix with the runtime's declaration of it.
-                "src/bindings.blood": re.sub(r'(?m)^( *fn .*= )"', rf'\1"{ABI}', text),
+                "src/bindings.blood": re.sub(rf'(?m)^( *fn .*= )"(?!{ABI}\d)', rf'\1"{ABI}', renamed),
                 "src/calls.blood": blood.calls(head, lib),
             },
         )
@@ -163,15 +213,15 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
         wrong = []
         if lib.functions:
             ir = "\n".join(p.read_text() for p in sorted(pathlib.Path(tmp, "ir").glob("*.ll")))
-            # Only the declarations of the renamed symbols, with the prefix taken off again.
-            found = re.findall(rf'^(declare .*@"?){ABI}(.*)$', ir, re.M)
-            ours = "\n".join(before + after for before, after in found)
-            symbols = [f.symbol for f in lib.functions]
             # Blood calls a wrapper, so C declares the wrapper: its types are those of the header.
-            names = [f.symbol if f.body else f.variadic or f.name for f in lib.functions]
             prototypes = "".join(f"{f.prototype};\n" for f in lib.functions if f.body)
-            theirs = probes.declarations_ir(header, cflags, names, prototypes)
-            wrong = abi.differences(symbols, ours, theirs, {f.symbol: needs(lib, f) for f in lib.functions})
+            for prefix, group in zip(prefixes, groups, strict=True):
+                # Only the declarations of the renamed symbols, with the prefix taken off again.
+                found = re.findall(rf'^(declare .*@"?){prefix}(?!\d)(.*)$', ir, re.M)
+                ours = "\n".join(before + after for before, after in found)
+                theirs = probes.declarations_ir(header, cflags, list(map(c_name, group)), prototypes)
+                symbols = list(dict.fromkeys(f.symbol for f in group))
+                wrong += abi.differences(symbols, ours, theirs, {f.symbol: needs(lib, f) for f in group})
         if wrong:
             raise Failure("function signatures differ from C", REGENERATE, wrong[:10], code=1)
 
