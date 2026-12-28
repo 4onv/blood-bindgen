@@ -9,7 +9,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from .comments import kind
-from .model import Scalar
+from .model import Array, Scalar
 
 INTS = {
     T.SCHAR: "i8",
@@ -41,11 +41,16 @@ class Skip(Exception):
     pass
 
 
+def const_target(p) -> bool:
+    """Whether what a pointer points to is const. Of an array, `const` is on the elements."""
+    return p.is_const_qualified() or innermost(p)[0].is_const_qualified()
+
+
 def read_only(t) -> bool:
     """Whether a pointer or array parameter is const. The canonical type of `const S items[]` loses it."""
     c = t.get_canonical()
     if c.kind not in ARRAY_TYPES:
-        return c.get_pointee().is_const_qualified()
+        return const_target(c.get_pointee())
     while t.kind in (T.ELABORATED, T.TYPEDEF) and not t.is_const_qualified():
         t = t.get_declaration().underlying_typedef_type
     if t.is_const_qualified() or t.kind not in ARRAY_TYPES:
@@ -91,6 +96,8 @@ def is_va_list(t) -> bool:
 
 def fixed(t):
     """Blood refuses a typed pointer to CLong, CSize or COff, or to a struct that has one."""
+    if isinstance(t, Array):
+        return Array(fixed(t.element), t.count)
     return Scalar(FIXED[t.kind], t.size) if isinstance(t, Scalar) and t.kind in FIXED else t
 
 

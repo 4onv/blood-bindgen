@@ -48,6 +48,11 @@ TITLED = {
     "see": "See also:",
     "sa": "See also:",
 }
+FENCE = re.compile(r"(?<!\w)[@\\](?:code(?:\{\.?([\w+-]*)[^}\n]*\})?|(endcode))(?!\w)")
+# `@ref name "text"`, and Markdown's `[text](@ref name)`. A text may go on in the next line.
+REF = r"""[@\\]ref\s+((?:::|\#)?\w+(?:(?:::|\#|\.|->)\w+)*(?:\(\))?)(?:[ \t]+"([^"\n]+(?:\n[^"\n]+)?)")?"""
+LINK = re.compile(rf"\[([^\[\]]+)\]\({REF}\)")
+REF = re.compile(rf"(?<![\w`]){REF}")
 
 
 def kind(c) -> K | None:
@@ -235,6 +240,46 @@ def clean(lines: list[str]) -> str:
     if all(x.startswith(" ") for x in lines if x.strip()):
         lines = [x[1:] for x in lines]
     out: list[str] = []
+    for code, some in blocks(lines):
+        for line in some if code else translated(some):
+            if code or line or (out and out[-1]):
+                out.append(line)
+    doc = "\n".join(out).rstrip()
+    # `/* 3 */` only repeats the value, `J M D` needs the legend of its table, and `IMP: R-1-2` is sqlite's index.
+    return "" if re.fullmatch(r"\d+|([A-Z] +)*[A-Z]|IMP: R-\d+-\d+", doc) else doc
+
+
+def printable(line: str) -> str:
+    """A control character or a Unicode line break must not end the `///` line."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]", " ", line).rstrip()
+
+
+def blocks(lines: list[str]):
+    """(is code, lines) of each part of a comment. `@code` and `@endcode` become the fences of a Markdown block."""
+    code, part = False, []
+    for line in lines:
+        start = 0
+        for m in FENCE.finditer(line):
+            if code != bool(m[2]):  # `@code` inside of one is part of the example
+                continue
+            before = line[start : m.start()]
+            if before.strip():
+                part.append(printable(before.strip() if start else before))
+            if code:
+                yield True, [*part, "```"]
+            else:
+                yield False, part
+            code, part, start = not code, [] if code else [f"```{m[1] or 'c'}"], m.end()
+        if not start:
+            part.append(printable(line))
+        elif rest := line[start:].strip():
+            part.append(printable(rest))
+    yield code, [*part, "```"] if code else part
+
+
+def translated(lines: list[str]) -> list[str]:
+    """Lines of text, with the Doxygen commands that we know in Markdown."""
+    out: list[str] = []
     # A Doxygen command after some text starts a line of its own, so the
     # translations below see it as they see one at the start of a line.
     # The command must follow whitespace, so an `@` or `\` inside a word,
@@ -243,7 +288,7 @@ def clean(lines: list[str]) -> str:
     for line in lines:
         indent = line[: len(line) - len(line.lstrip())]
         parts, start = [], 0
-        for m in re.finditer(rf"\s+(?=[@\\](t?param|{'|'.join(TITLED)})\b)", line):
+        for m in re.finditer(rf"\s+(?=[@\\](t?param|retval|{'|'.join(TITLED)})\b)", line):
             before = line[: m.start()]
             if not re.search(r"[A-Za-z0-9]", before):
                 # A bullet alone before the command, as in `* @param s ...`:
@@ -261,19 +306,19 @@ def clean(lines: list[str]) -> str:
         parts.append(line[start:])
         split += [parts[0], *(indent + part for part in parts[1:])]
     for line in split:
-        # A control character or a Unicode line break must not end the `///` line.
-        line = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]", " ", line).rstrip()
+        if re.match(r"\s*[@\\]ingroup\b", line):  # only says where Doxygen lists it
+            continue
         if RULE.fullmatch(line.strip()):
             line = ""
         line = re.sub(r"^(\s*)[@\\](?:brief|short)\s+", r"\1", line)
         line = re.sub(r"^(\s*)[@\\]t?param(?:\[[\w, ]+\])?\s+(\w+)\s+(?=\S)", r"\1`\2`: ", line)
+        line = re.sub(r"^(\s*)[@\\]retval\s+(?:#|::)?([^\s:]+):?$", r"\1Returns `\2`", line)
+        line = re.sub(r"^(\s*)[@\\]retval\s+(?:#|::)?([^\s:]+):?\s+", r"\1Returns `\2`: ", line)
         line = re.sub(rf"^(\s*)[@\\]({'|'.join(TITLED)})\b", lambda m: m[1] + TITLED[m[2]], line)
         line = re.sub(r"(?<!\w)[@\\][acp] (\w+)", r"`\1`", line)
-        if line or (out and out[-1]):
-            out.append(line)
-    doc = "\n".join(out).rstrip()
-    # `/* 3 */` only repeats the value, `J M D` needs the legend of its table, and `IMP: R-1-2` is sqlite's index.
-    return "" if re.fullmatch(r"\d+|([A-Z] +)*[A-Z]|IMP: R-\d+-\d+", doc) else doc
+        out.append(line)
+    text = LINK.sub(r"\1", "\n".join(out))
+    return REF.sub(lambda m: m[2] or f"`{m[1].lstrip(':#')}`", text).split("\n") if out else []
 
 
 def said(comments: list[str]) -> list[str]:
@@ -334,7 +379,7 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
         file = cursor.extent.start.file
         if not file or key[1] not in names:
             return
-        if kind == "function" and cursor.availability == AvailabilityKind.DEPRECATED:
+        if cursor.availability == AvailabilityKind.DEPRECATED:
             deprecated.add(key)
         if key in docs:
             return

@@ -26,6 +26,7 @@ from .ctype import (
     VA_LIST_STRUCTS,
     Skip,
     c_convention,
+    const_target,
     fixed,
     innermost,
     is_va_list,
@@ -209,7 +210,7 @@ class Reader:
             if re.search(r"type name '(namespace|class|template|using)'|error: '\w+' file not found", text):
                 fix = "this is a C++ header: pass a C one, or to `check`, a .cpp file that includes it"
             elif "file not found" in text:
-                fix = "pass the missing folders with -I"
+                fix = "pass the missing folders with -I, or --pkg-config NAME if pkg-config knows the library"
             elif "unknown type name" in text:
                 fix = "include the header that declares the type first, for example --include stdio.h"
             elif "included directly" in text:
@@ -413,6 +414,13 @@ class Reader:
             return Record(name)
         if c.kind == T.POINTER:
             return self.pointer(c)
+        if c.kind == T.CONSTANTARRAY and c.element_count:
+            element = self.pointee(c.element_type)
+            # Blood must know the size of an element, and a pointer in memory may be NULL.
+            sized = isinstance(element, (Scalar, Array)) or getattr(element, "name", None) in self.lib.structs
+            if not sized:
+                raise Skip(f"type {p.spelling}")
+            return Array(element, c.element_count)
         scalar = self.scalar(p)
         if not scalar:
             raise Skip(f"type {p.spelling}")
@@ -420,7 +428,7 @@ class Reader:
 
     def pointer(self, t) -> Pointer:
         p = t.get_canonical().get_pointee()
-        const = p.is_const_qualified()
+        const = const_target(p)
         return Pointer(const, fixed(self.pointee(t.get_pointee() if t.kind == T.POINTER else p)))
 
     def value(self, t, in_struct: bool = False, path=None, made=None):

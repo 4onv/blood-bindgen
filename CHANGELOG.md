@@ -3,6 +3,13 @@
 ## Unreleased
 
 - On PyPI: `pip install blood-bindgen`.
+- `generate` binds pointers to fixed-size arrays, such as `fftw_complex *`: 50 more functions in FFTW. `check` compares
+  their length and type.
+- `generate` translates more Doxygen: `@code` becomes a Markdown block, `@ref` and `@retval` become text, and `@ingroup`
+  is left out.
+- `generate` marks deprecated structs, fields, enumerators and constants, as it does with functions.
+- `--help` describes every option, and the error for a missing header mentions `--pkg-config`.
+- The tests cover 15 more libraries, such as HarfBuzz, libssh and mpv.
 - `check` compares the constants of C++ and Objective-C files: `#define`, scalar `constexpr`/`const` and enumerators. It
   leaves contradictory `__asm__` declarations `unchecked` in any order.
 - `generate` keeps `typedef`-aligned structs/unions opaque and skips `transparent_union` values when C passes them

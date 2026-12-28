@@ -147,7 +147,7 @@ def parameter(reader, function, i: int, near: bool, counted: bool, how: str | No
     # Not the canonical pointee, which would turn size_t into unsigned long.
     element = c.element_type if c.kind in ARRAY_TYPES else t.get_pointee() if t.kind == T.POINTER else p
     raw = Param(name, "nullable", Pointer(const, fixed(reader.pointee(element))))
-    if how == "pointer":
+    if how == "pointer" or p.kind == T.CONSTANTARRAY:  # C may keep it, as a plan of FFTW does
         return raw
     if p.kind == T.POINTER and p.get_pointee().kind in FUNCTION_TYPES:
         if not reader.package or const or counted or not name or c.kind in ARRAY_TYPES or PLURAL.search(name):

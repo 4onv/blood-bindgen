@@ -15,7 +15,18 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import blood, comments, layout, probes, source, target
-from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, innermost, is_va_list, read_only
+from .ctype import (
+    ARRAY_TYPES,
+    CHARS,
+    FUNCTION_TYPES,
+    INTS,
+    Skip,
+    anonymous,
+    const_target,
+    innermost,
+    is_va_list,
+    read_only,
+)
 from .header import Reader, balanced
 from .model import Failure, Record, Storage, has_storage
 from .source import Type
@@ -495,7 +506,7 @@ class Checker:
             raise Unknown(f"C type {c.spelling}")
         pointer = c.kind in C_POINTERS
         pointee = c.get_pointee().get_canonical() if pointer else None
-        const = pointer and c.get_pointee().is_const_qualified()
+        const = pointer and const_target(c.get_pointee())
         differ = Wrong(f"Blood has {text(b)}, C has {c.spelling}")
         if self.handle(b.name):
             if optional and not self.structs[b.name].private:
@@ -593,6 +604,10 @@ class Checker:
             (self.stands_for if self.placeholder(b.name) else self.same_struct)(b.name, c)
         elif c.kind in FUNCTION_TYPES:
             raise Unknown("pointer to a function")
+        elif c.kind == T.CONSTANTARRAY and b.name == "[]" and b.extra is not None:
+            if b.extra != c.element_count:
+                raise Wrong(f"Blood points to {text(b)}, C to {c.spelling}")
+            self.target(b.args[0], c.element_type)
         else:
             self.element(b, c)
 
@@ -956,9 +971,7 @@ class Checker:
             pointee = c.element_type.get_canonical()
         elif c.kind in FUNCTION_TYPES:  # `int f(int g(int))` is a pointer too
             pointee = c
-        const = pointee is not None and (
-            pointee.is_const_qualified() or (c.kind in ARRAY_TYPES and read_only(declared))
-        )
+        const = pointee is not None and (const_target(pointee) or (c.kind in ARRAY_TYPES and read_only(declared)))
         inner = option(b)
         if inner.name == "[]" and inner.extra is None:
             if pointee is None:

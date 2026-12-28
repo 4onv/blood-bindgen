@@ -172,6 +172,55 @@ CASES = {
         "/** Draws. @deprecated use new. */\nvoid old(void) __attribute__((deprecated));\n",
         {"old": "Draws.\nDeprecated: use new."},
     ),
+    "deprecated_struct_and_constants": (
+        "/* An old one. */\nstruct __attribute__((deprecated)) old {\n int a;\n"
+        " int b __attribute__((deprecated)); /* of b */\n};\n"
+        "enum { OLD_LIMIT __attribute__((deprecated)) = 3, LIMIT };\nenum __attribute__((deprecated)) all { ONE };\n",
+        {
+            "old": "An old one.\nDeprecated.",
+            ("old", "b"): "of b\nDeprecated.",
+            "OLD_LIMIT": "Deprecated.",
+            "ONE": "Deprecated.",
+        },
+    ),
+    "deprecated_typedef": ("typedef struct s { int a; } s __attribute__((deprecated));\n", {"s": "Deprecated."}),
+    "retval": (
+        "/** Opens it.\n * @retval 0 It worked.\n * \\retval #OPUS_OK Success\n * @retval -1: No file.\n"
+        " * @retval NULL\n */\nint f(void);\n",
+        {"f": "Opens it.\nReturns `0`: It worked.\nReturns `OPUS_OK`: Success\nReturns `-1`: No file.\nReturns `NULL`"},
+    ),
+    "midline_retval": (
+        "/** Opens it. @retval 0 It worked. @retval 1 It did not. */\nint f(void);\n",
+        {"f": "Opens it.\nReturns `0`: It worked.\nReturns `1`: It did not."},
+    ),
+    "code": (
+        "/** Adds.\n * @code\n"
+        " *   add(1,\n *\n *\n *   2); // @param a \\ref b\n *   ----\n * @endcode\n * @see sub\n */\n"
+        "int add(int a);\n",
+        {"add": "Adds.\n```c\n  add(1,\n\n\n  2); // @param a \\ref b\n  ----\n```\nSee also: sub"},
+    ),
+    "code_on_a_line": (
+        "/** Such as \\code{.cpp} f(); \\endcode or g. */\nint f(void);\n",
+        {"f": "Such as\n```cpp\nf();\n```\nor g."},
+    ),
+    "code_without_end": (
+        "/** Adds.\n * @code\n * add(1);\n */\nint add(int a);\n",
+        {"add": "Adds.\n```c\nadd(1);\n```"},
+    ),
+    "ref": (
+        '/** Same as @ref draw, see \\ref drawing_guide "the guide" '
+        "or @ref ns::other(). Not a@ref b. */\nint f(void);\n",
+        {"f": "Same as `draw`, see the guide or `ns::other()`. Not a@ref b."},
+    ),
+    "ref_in_a_link": (
+        "/** Needs a [current\n * context](@ref context_current), see @ref draw.\n */\nint f(void);\n",
+        {"f": "Needs a current\ncontext, see `draw`."},
+    ),
+    "ingroup": (
+        "/** Opens a window.\n *\n * @ingroup window\n */\nvoid f(void);\n/** \\ingroup window */\nvoid g(void);\n"
+        "/** @ingroup window\n *\n * Closes it. */\nvoid h(void);\n",
+        {"f": "Opens a window.", "h": "Closes it."},
+    ),
 }
 
 
