@@ -557,7 +557,7 @@ class Reader:
         name = f"set_{c.spelling}"
         try:
             # Any function or variable of C, so that `set_x` never means something else than in C.
-            if name in self.linked or name in self.lib.macros:
+            if name in self.linked or name in self.lib.macros or any(x.name == name for x in self.lib.functions):
                 raise ValueError("the name is taken")
             self.lib.functions.append(wrap.setter(self.package, c, value, self.taken))
         except ValueError as e:
@@ -585,7 +585,7 @@ class Reader:
         found = []
         for shape in self.shapes[f.name]:
             name = "_".join([f.name, *shape])
-            if name in self.taken:
+            if name in self.taken or any(x.name == name for x in self.lib.functions):
                 self.skip(name, "function", Skip("the name is taken"))
                 continue
             used = {p.name for p in f.params}
@@ -621,7 +621,7 @@ class Reader:
                         raise Skip("no prototype")
                     if c.type.is_function_variadic():
                         self.matched.add(name)
-                        if static or name not in self.shapes:
+                        if name not in self.shapes:
                             raise Skip("variadic")
                     elif name in self.shapes:
                         raise Failure("--variadic cannot apply here", "the function has no `...`", [name])
@@ -641,6 +641,8 @@ class Reader:
                         raise Skip("symbol without the _ prefix")
                     f = Function(name, self.symbols[name], pointers.params(self, d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
+                        if name in self.shapes:  # a wrapper cannot pass on `...`
+                            raise Skip("variadic function that needs a wrapper")
                         wrap.function(self.package, d, f, self.taken)
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
                     if not re.fullmatch(r"\w+ [A-Za-z_][\w.]*", f"{name} {f.symbol}", re.ASCII):
