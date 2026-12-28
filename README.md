@@ -305,8 +305,9 @@ A library that does not work is the best bug report.
 Want to help? Start with a [good first issue](https://github.com/DiegoCraft26/blood-bindgen/labels/good%20first%20issue).
 
 Thanks to those who already did: @dmulizhihui, [@FuzzyLogic112](https://github.com/FuzzyLogic112),
-[@ZZ-ux16](https://github.com/ZZ-ux16), [@gravion-ux](https://github.com/gravion-ux) and
-[@Anshieee](https://github.com/Anshieee).
+[@ZZ-ux16](https://github.com/ZZ-ux16), [@gravion-ux](https://github.com/gravion-ux),
+[@Anshieee](https://github.com/Anshieee), [@shi1720](https://github.com/shi1720),
+[@shumaimai](https://github.com/shumaimai) and [@AnkitPandit120](https://github.com/AnkitPandit120).
 
 ## License
 

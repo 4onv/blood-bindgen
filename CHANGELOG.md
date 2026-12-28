@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-- A second C comment on the same line no longer replaces the documentation above a declaration.
 - `generate` marks deprecated C functions with `Deprecated.` in their docs unless a deprecation note is already there.
+  By @shumaimai.
+- A second C comment on the same line no longer replaces the documentation above a declaration. By @shi1720.
+- `generate` keeps a trailing Doxygen comment on the final enumerator before the closing brace. By @AnkitPandit120.
+- A pragma in the header that makes errors of warnings no longer stops `generate` and `check`. By @Anshieee.
 
 ## 0.4.0
 
@@ -22,7 +25,6 @@
 - `check` suggests a similar name for a symbol that the header does not have. By @Anshieee.
 - `generate` translates the Doxygen commands in the middle of a line, such as `\since 1.2`. By @gravion-ux.
 - `generate` keeps comments such as `Count of registered functions.` By @ZZ-ux16.
-- `generate` keeps a trailing Doxygen comment on the final enumerator before the closing brace.
 
 ## 0.3.0
 
