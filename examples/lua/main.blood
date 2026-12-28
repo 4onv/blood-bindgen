@@ -1,0 +1,53 @@
+/// Runs a Lua script, calls one of its functions with two numbers, and prints the message of an error.
+/// Bindings: `blood-bindgen generate app/lua_all.h --name lua --lib lua5.4 --allow 'lua*' --allow 'LUA*' -o lua`
+namespace app
+
+struct LuaError { what: str }
+
+/// Lua leaves the message of an error on top of its stack. `code` is the result of the call that may have failed.
+fn check(state: Option<std.ffi.MutPtr<lua.lua_State>>, code: i32) needs { lua.C } fails { LuaError, std.Malformed } {
+    if code == lua.LUA_OK { return }
+    let length = [std.ffi.CSize.from_u64(0)]
+    let what = match lua.C.lua_tolstring(state, -1, mut length) {
+        // A copy: Lua may free its own after the pop.
+        .Some(message) => "${message.to_str()?}"
+        .None => "an error without a message"
+    }
+    lua.C.lua_settop(state, -2) // lua_pop(state, 1) is a macro
+    fail LuaError { what }
+}
+
+fn run(state: Option<std.ffi.MutPtr<lua.lua_State>>, script: std.ffi.CStr) needs { lua.C } fails { LuaError, std.Malformed } {
+    check(state, lua.C.luaL_loadstring(state, .Some(script)))?
+    check(state, lua.C.lua_pcallk(state, 0, 0, 0, std.ffi.CLong.from_i64(0), .None))? // the macro lua_pcall
+}
+
+/// Calls a global function of the script: push it, then its arguments, and take the result from the stack.
+fn call(state: Option<std.ffi.MutPtr<lua.lua_State>>, name: std.ffi.CStr, a: i64, b: i64) -> i64 needs { lua.C } fails { LuaError, std.Malformed } {
+    lua.C.lua_getglobal(state, .Some(name))
+    lua.C.lua_pushinteger(state, a)
+    lua.C.lua_pushinteger(state, b)
+    check(state, lua.C.lua_pcallk(state, 2, 1, 0, std.ffi.CLong.from_i64(0), .None))?
+    let valid = [0i32]
+    let result = lua.C.lua_tointegerx(state, -1, mut valid)
+    lua.C.lua_settop(state, -2)
+    if valid[0] == 0 { fail LuaError { what: "the result is not an integer" } }
+    result
+}
+
+pub fn main() needs { std.sys.Stdio } fails { LuaError, std.Malformed, std.sys.IoError } {
+    provide { lua.C } {
+        let state = lua.C.luaL_newstate()
+        if state is .None { fail LuaError { what: "no memory" } }
+        defer lua.C.lua_close(state)
+        lua.C.luaL_openlibs(state)
+
+        run(state, c"function area(width, height) return width * height end")?
+        std.sys.Stdio.write_out("area(6, 7) = ${call(state, c"area", 6, 7)?}\n")?
+
+        try { run(state, c"error('no more paper')")? } catch {
+            LuaError { what } => std.sys.Stdio.write_out("error: $what\n")?
+            _ => ?
+        }
+    }
+}

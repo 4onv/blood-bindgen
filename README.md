@@ -69,7 +69,7 @@ It works on 62 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [15,
 
 ## Install
 
-If you have Blood and clang: `pip install git+https://github.com/DiegoCraft26/blood-bindgen`.
+If you have Blood and clang: `pip install blood-bindgen`.
 
 From nothing, on Ubuntu 24.04:
 
@@ -78,7 +78,7 @@ sudo apt-get install clang git curl python3-venv
 curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
 sh install.sh --version 0.0.25
 python3 -m venv ~/.venvs/blood-bindgen
-~/.venvs/blood-bindgen/bin/pip install git+https://github.com/DiegoCraft26/blood-bindgen
+~/.venvs/blood-bindgen/bin/pip install blood-bindgen
 export PATH="$HOME/.venvs/blood-bindgen/bin:$HOME/.blood/bin:$PATH"
 ```
 
@@ -139,7 +139,7 @@ blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [-
 - Run `verify` from the same folder as `generate`.
 - `--wrap` also binds `static inline` functions, functions that return a function pointer or take a pointer to one, and
   global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with `C.set_counter(x)`. An
-  array gives a pointer to its first element. Generate on the system that builds the package. Blood can pass a function
+  array gives a pointer to its first element, also if it is an array of arrays. Generate on the system that builds the package. Blood can pass a function
   pointer back to C, but cannot call it.
 
 `DIR` gets `package.blood`, `src/bindings.blood`, `report.json` and, with `--wrap`, `native/wrappers.c`. `generate`

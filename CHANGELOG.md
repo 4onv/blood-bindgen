@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On PyPI: `pip install blood-bindgen`.
+- `generate --wrap` binds global arrays of arrays, as a pointer to the first element. The doc says the size.
+- An example that runs a Lua script.
 - `generate` marks deprecated C functions with `Deprecated.` in their docs unless a deprecation note is already there.
   By @shumaimai.
 - A second C comment on the same line no longer replaces the documentation above a declaration. By @shi1720.

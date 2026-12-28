@@ -30,11 +30,14 @@ def function(package: str, c, f: Function, taken: set[str]):
     f.body = f"{'' if f.result is None else 'return '}({f.name})({', '.join(args)});"
 
 
-def getter(package: str, c, result) -> Function:
+def getter(package: str, c, result, sizes: str = "") -> Function:
     s = f"{package}_wrap_{c.spelling}"
     # Refer to the variable itself so anonymous types remain valid in the wrapper. C cannot return an array.
-    t = f"&{c.spelling}[0]" if isinstance(result, First) else c.spelling
-    return Function(c.spelling, s, [], result, f"__typeof__({t}) {s}(void)", f"return {c.spelling};", c.spelling)
+    first = f"&{c.spelling}{'[0]' * (sizes.count('[') or 1)}"
+    t = first if isinstance(result, First) else c.spelling
+    value = first if sizes else c.spelling
+    prototype = f"__typeof__({t}) {s}(void)"
+    return Function(c.spelling, s, [], result, prototype, f"return {value};", c.spelling, sizes=sizes)
 
 
 def setter(package: str, c, value, taken: set[str]) -> Function:
