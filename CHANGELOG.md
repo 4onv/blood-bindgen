@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `generate` marks deprecated C functions with `Deprecated.` in their docs unless a deprecation note is already there.
+
 ## 0.4.0
 
 - A GitHub Action runs `check` and marks what is wrong in the pull request.

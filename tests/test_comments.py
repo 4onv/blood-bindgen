@@ -128,6 +128,30 @@ CASES = {
         "".join(f"int f{i}(void); // generated\n" for i in range(3)) + "int g(void); // slow\n",
         {"g": "slow"},
     ),
+    "deprecated_marker": (
+        "".join(f"void old{i}(void) __attribute__((deprecated));\n" for i in range(3)),
+        {f"old{i}": "Deprecated." for i in range(3)},
+    ),
+    "deprecated_no_comment": (
+        '__attribute__((deprecated("use draw"))) int old_draw(int a);\n',
+        {"old_draw": "Deprecated."},
+    ),
+    "deprecated_with_comment": (
+        "/* Old. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Old.\nDeprecated."},
+    ),
+    "deprecated_redeclared": (
+        "/** Draw a line. */\nvoid old(void);\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Draw a line.\nDeprecated."},
+    ),
+    "deprecated_plain_note": (
+        "/* Deprecated. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Deprecated."},
+    ),
+    "deprecated_with_note": (
+        "/** Draws. @deprecated use new. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Draws.\nDeprecated: use new."},
+    ),
 }
 
 
