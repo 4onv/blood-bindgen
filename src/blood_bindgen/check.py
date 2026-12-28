@@ -2,9 +2,12 @@
 
 import difflib
 import math
+import os
 import pathlib
 import re
 import struct
+import tempfile
+from dataclasses import replace
 from functools import partial
 
 from clang import cindex
@@ -13,7 +16,7 @@ from clang.cindex import TypeKind as T
 
 from . import blood, comments, layout, probes, source, target
 from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, innermost, is_va_list, read_only
-from .header import Reader
+from .header import Reader, balanced
 from .model import Failure, Record, Storage, has_storage
 from .source import Type
 
@@ -33,6 +36,8 @@ BYTES = (*CHARS, T.SCHAR, T.UCHAR)
 UNION = "C , union"  # as source reads `@repr(C, union)`
 # Conventions that pass arguments unlike the one of Blood, as clang spells them.
 CONVENTIONS = re.compile(r"\b(ms_abi|vectorcall|regcall|swiftcall|swiftasynccall|preserve_(most|all|none))\b")
+# `noexcept` changes no call.
+THROWS = re.compile(r" (noexcept|throw\(\))")
 SOURCES = (".c", ".cc", ".cpp", ".cxx", ".c++", ".m", ".mm")
 PADDING = re.compile(r"_*(pad|padding|reserved|unused|spare)[_\d]*", re.I)
 ADDRESS = source.Struct("Address", "C", [("bits", Type("u64"))])  # the helper that stands for any pointer
@@ -154,6 +159,135 @@ def homonyms(cursor) -> set[str]:
     return {name for name, records in found.items() if len(records) > 1 and not all(map(plain, records.values()))}
 
 
+def scoped(cursor, prefix: str = "", extern: bool = False):
+    """(qualified name, cursor, in extern "C") of each constant and enumerator that C++ has at namespace scope."""
+    for c in cursor.get_children():
+        kind = comments.kind(c)
+        if kind == K.NAMESPACE:  # one without a name adds nothing to a qualified name
+            named = c.spelling and not c.is_anonymous()
+            yield from scoped(c, f"{prefix}::{c.spelling}" if named else prefix, extern)
+        elif kind in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL):
+            yield from scoped(c, prefix, True)
+        elif kind == K.ENUM_DECL and not c.is_scoped_enum():
+            yield from ((f"{prefix}::{e.spelling}", e, extern) for e in c.get_children())
+        elif kind == K.VAR_DECL and innermost(c.type)[0].is_const_qualified():
+            if c.semantic_parent != c.lexical_parent:  # defines a member of a class or of another namespace
+                continue
+            yield f"{prefix}::{c.spelling}", c, False
+
+
+# C++ has no `_Generic`, so templates name the kind: 0 is not a number. `constexpr` makes clang compute each value
+# here. A macro of the header may be called `T` or `v`, hence the prefixes.
+CPP = r"""
+#undef static
+#undef constexpr
+#undef bool
+template<int bindgen_n> struct bindgen_is { static const int bindgen_value = bindgen_n; };
+template<class bindgen_p> struct bindgen_promoted : bindgen_is<0> {};
+template<> struct bindgen_promoted<int> : bindgen_is<6> {};
+template<> struct bindgen_promoted<unsigned> : bindgen_is<7> {};
+template<> struct bindgen_promoted<long> : bindgen_is<8> {};
+template<> struct bindgen_promoted<long long> : bindgen_is<8> {};
+template<> struct bindgen_promoted<unsigned long> : bindgen_is<9> {};
+template<> struct bindgen_promoted<unsigned long long> : bindgen_is<9> {};
+template<> struct bindgen_promoted<float> : bindgen_is<10> {};
+template<> struct bindgen_promoted<double> : bindgen_is<11> {};
+// A class that converts to a number is not one.
+template<class bindgen_t, class bindgen_p> struct bindgen_kind
+    : bindgen_is<__is_class(bindgen_t) || __is_union(bindgen_t) ? 0 : bindgen_promoted<bindgen_p>::bindgen_value> {};
+template<class bindgen_p> struct bindgen_kind<char, bindgen_p> : bindgen_is<(char)-1 < 0 ? 1 : 2> {};
+template<class bindgen_p> struct bindgen_kind<signed char, bindgen_p> : bindgen_is<1> {};
+template<class bindgen_p> struct bindgen_kind<unsigned char, bindgen_p> : bindgen_is<2> {};
+template<class bindgen_p> struct bindgen_kind<short, bindgen_p> : bindgen_is<3> {};
+template<class bindgen_p> struct bindgen_kind<unsigned short, bindgen_p> : bindgen_is<4> {};
+template<class bindgen_p> struct bindgen_kind<bool, bindgen_p> : bindgen_is<5> {};
+template<class bindgen_t> bindgen_t bindgen_decay(const bindgen_t &);
+template<class bindgen_t> constexpr unsigned long long bindgen_bits(bindgen_t bindgen_x) {
+    return (unsigned long long)bindgen_x; }
+constexpr unsigned long long bindgen_bits(float bindgen_x) { return __builtin_bit_cast(unsigned, bindgen_x); }
+constexpr unsigned long long bindgen_bits(double bindgen_x) {
+    return __builtin_bit_cast(unsigned long long, bindgen_x); }
+static void bindgen_one(bool) {}
+#define BINDGEN_GLOBAL extern "C" __attribute__((used)) constexpr
+#define BINDGEN_NUMBER(i, x) _Static_assert(sizeof((bindgen_one(x), 0)), ""); \
+    BINDGEN_GLOBAL int bindgen_k##i = bindgen_kind<__decltype(bindgen_decay((x))), __decltype(+(x))>::bindgen_value; \
+    _Static_assert(bindgen_k##i, ""); BINDGEN_GLOBAL unsigned long long bindgen_v##i = bindgen_bits(+(x));
+#define BINDGEN_STRING(i, x) _Static_assert(sizeof(x), ""); BINDGEN_GLOBAL char bindgen_v##i[] = x;
+"""
+
+
+def compile_cpp(reader: Reader, exprs: list[str], macro: str, moved: bool = False) -> dict:
+    """As `probes.compile_constants`, in the C++ of the file. What fails is left out."""
+    head = f'#include "{reader.header}"\n{CPP}'
+    epoch = "86401" if os.environ.get("SOURCE_DATE_EPOCH") == "0" else "0"
+    env = {**os.environ, "SOURCE_DATE_EPOCH": epoch} if moved else None
+    with tempfile.TemporaryDirectory() as tmp:
+        unit = pathlib.Path(tmp, "constants.mm" if reader.language.startswith("objective") else "constants.cpp")
+        lines_file = pathlib.Path(tmp, "elsewhere.h") if moved else unit
+        first_line = 9000 if moved else head.count("\n") + 1
+
+        def build(some):
+            body = "".join(f"{macro}({i}, {x})\n" for i, x in enumerate(some))
+            if moved:
+                unit.write_text(head + 'enum { bindgen_moved = __COUNTER__ };\n#include "elsewhere.h"\n')
+                lines_file.write_text("#line 9000\n" + body)
+            else:
+                unit.write_text(head + body)
+            args = ["-ferror-limit=0", *reader.cflags, "-S", "-emit-llvm", "-O0", str(unit), "-o", "-"]
+            return probes.clang(*args, env=env)
+
+        # An error on no line of ours, as before C++11: nothing can be told.
+        left, r = probes.drop_failing(exprs, build, str(lines_file), first_line, lambda some, _: some)
+        if not left:
+            return {}
+        # Name the variables as `read_constants` knows those of C.
+        ours = r"^@(bindgen_[kv]\d+) = (?:dso_local )?"
+        ir = re.sub(ours, r"@bindgen_constants.\1 = internal ", r.stdout, flags=re.M)
+        return probes.read_constants(ir, left, macro)
+
+
+def evaluate_cpp(reader: Reader, exprs: list[str]) -> dict:
+    """{expression: Constant} of those that are one number or string."""
+    values = {}
+    for macro in ("BINDGEN_NUMBER", "BINDGEN_STRING"):
+        first = compile_cpp(reader, [x for x in exprs if x not in values], macro)
+        again = compile_cpp(reader, list(first), macro, moved=True)  # `__LINE__` and friends are not constants
+        values |= {x: c for x, c in first.items() if again.get(x) == c}
+    return values
+
+
+def cpp_names(reader: Reader, wanted: list, macros: dict):
+    """(name -> cursor, name -> expression, name -> why not compared) for the constants of a C++ file."""
+    declared: dict[str, dict] = {}
+    for qualified, c, extern in scoped(reader.tu.cursor):
+        system = cindex.conf.lib.clang_Location_isInSystemHeader(c.location)
+        if c.spelling in wanted and not (system and qualified.count("::") > 1):  # not the insides of `std`
+            declared.setdefault(c.spelling, {})[qualified] = c, extern
+    test = "".join(f"#ifdef {n}\nbindgen_defined_{n}\n#endif\n" for n in macros)
+    args = ["-E", "-P", *reader.cflags, "-x", reader.language, "-"]
+    out = probes.clang(*args, source=f'#include "{reader.header}"\n{test}').stdout
+    defined = set(re.findall(r"^bindgen_defined_(\S+)$", out, re.M))
+    definitions = {c.spelling: c for c in reader.top if c.kind == K.MACRO_DEFINITION}
+    brackets: dict = {}
+    theirs, exprs, why = {}, {}, {}
+    for name in wanted:
+        macro, found = macros.get(name), declared.get(name, {})
+        itself = macro and [t.spelling for t in macro.get_tokens()][1:] in ([name], ["(", name, ")"])
+        if macro and not itself and (name in defined or not found):  # the macro replaces the name everywhere
+            theirs[name] = macro
+            if balanced(name, definitions, brackets):
+                exprs[name] = name
+            else:  # it would break the lines after it
+                why[name] = "not a value"
+        elif len(found) > 1:
+            theirs[name], why[name] = macro, f"C++ has {' and '.join(sorted(found))}"
+        elif found:
+            ((qualified, (c, extern)),) = found.items()
+            if not (extern and c.kind == K.ENUM_CONSTANT_DECL):  # enums in `extern "C"` are not compared yet
+                theirs[name], exprs[name] = c, qualified
+    return theirs, exprs, why
+
+
 def as_in_c(types):
     """Whatever C++ passes in its own way is not compared."""
     for t in (t.get_canonical() for t in types):
@@ -244,15 +378,19 @@ class Checker:
         self.parameters: dict[str, list] = {}  # symbol -> names, from the last declaration that has them all
         # The last `__asm__` renames the declarations before it too.
         symbols = {c.get_usr(): target.symbol(c.mangled_name) for c in functions(reader.tu.cursor)}
-        self.renamed = {}  # name of a function -> (the other symbol that C calls, cursor)
+        self.renamed: dict[str, dict] = {}  # name of a function -> {the other symbol that C calls: cursor}
+        types: dict[tuple, dict] = {}  # who declares a symbol -> {declaration: its type}
         for c in functions(reader.tu.cursor):
             symbol = symbols[c.get_usr()]
             if "++" in reader.language and symbol != c.spelling and (symbol or "").startswith("_Z"):
                 continue  # not `extern "C"`: Blood does not write a mangled name
-            if alias := symbol != c.spelling:
-                self.renamed[c.spelling] = symbol, c
-            other = self.functions.get(symbol)
             internal = cindex.LinkageKind.INTERNAL
+            if alias := symbol != c.spelling:
+                self.renamed.setdefault(c.spelling, {})[symbol] = c
+            if c.linkage != internal:  # by one name, and then by the own name or by any other
+                for key in ((c.spelling, symbol), (not alias, symbol)):
+                    types.setdefault(key, {})[c.get_usr()] = THROWS.sub("", c.type.get_canonical().spelling)
+            other = self.functions.get(symbol)
             # Neither a `static` wrapper nor another name for the symbol hides the function of the library.
             if other and other.linkage != internal and (c.linkage == internal or alias and other.spelling == symbol):
                 continue
@@ -260,6 +398,7 @@ class Checker:
             names = [a.spelling for a in c.get_arguments()]
             if all(names):
                 self.parameters[symbol] = names
+        self.clashing = {key for key, found in types.items() if len(set(found.values())) > 1}
         for c in reader.top:
             if c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
                 add(typedefs, c.spelling, unqualified(c.underlying_typedef_type))
@@ -913,17 +1052,21 @@ class Checker:
     def function(self, f: source.Function) -> tuple[list[str], list[str]]:
         """(differences, reasons why a part could not be compared)"""
         self.notes = []
-        symbol, c = self.renamed.get(source.last(f.name), (None, None))
-        if symbol != f.symbol:  # not bound by the name of an alias, as `int f_d(double) __asm__("f")`
+        key = source.last(f.name), f.symbol
+        c = self.renamed.get(key[0], {}).get(f.symbol)
+        if c is None:  # not bound by the name of an alias, as `int f_d(double) __asm__("f")`
             c = self.functions.get(f.symbol)
+            key = c is not None and c.spelling == f.symbol, f.symbol
         why = f.problem
         if not why and c is None:
             why = f"the header declares no function with the symbol {f.symbol}"
             known = [x for x in self.functions if x]  # on macOS, a symbol without the `_` has no name in Blood
             if other := self.renamed.get(f.symbol):
-                why += f"; C calls {other[0]} instead"
+                why += f"; C calls {' and '.join(sorted(map(str, other)))} instead"
             elif matches := difflib.get_close_matches(f.symbol, known, n=1, cutoff=0.75):
                 why += f"; did you mean {matches[0]}?"
+        elif not why and key in self.clashing and not self.strict:
+            why = f"the header declares {f.symbol} with different types: which one C means is not told"
         elif not why and c.availability == cindex.AvailabilityKind.NOT_AVAILABLE:  # or `= delete`
             why = "unavailable: C refuses to call it"
         elif not why and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
@@ -1108,24 +1251,33 @@ def number(c) -> int | float | bytes:
 
 def constants(reader: Reader, ours: list[source.Constant]):
     """(constant, kind, more of its entry) of each that has the name of a macro or an enumerator."""
-    wanted, theirs = {c.name for c in ours}, {}
-    if reader.language != "c" or not wanted:
+    wanted, theirs = dict.fromkeys(c.name for c in ours), {}  # in the order of the files, so that runs agree
+    cpp = "++" in reader.language
+    if reader.language not in ("c", "c++", "objective-c++") or not wanted:
         return
     for c in reader.top:
         macro = c.kind == K.MACRO_DEFINITION and c.spelling in wanted and c.location.file
         if macro and not cindex.conf.lib.clang_Cursor_isMacroFunctionLike(c) and len(list(c.get_tokens())) > 1:
             theirs[c.spelling] = c
-    for e in (e for c in reader.enums(reader.tu.cursor) for e in c.get_children()):
-        if e.spelling in wanted:
-            theirs.setdefault(e.spelling, e)
+    if cpp:
+        theirs, exprs, rejected = cpp_names(reader, wanted, theirs)
+    else:
+        for e in (e for c in reader.enums(reader.tu.cursor) for e in c.get_children()):
+            if e.spelling in wanted:
+                theirs.setdefault(e.spelling, e)
     names = [n for n in dict.fromkeys(c.name for c in ours) if n in theirs]
     if not names:
         return
-    found, rejected = probes.evaluate_constants(reader.header, reader.cflags, names)
+    if cpp:
+        got = evaluate_cpp(reader, list(dict.fromkeys(exprs.values())))
+        found = [replace(got[x], name=n) for n, x in exprs.items() if x in got]
+        rejected |= {n: "not a number or a string that C++ can compute" for n, x in exprs.items() if x not in got}
+    else:
+        found, rejected = probes.evaluate_constants(reader.header, reader.cflags, names)
     values, folder = {c.name: c for c in found}, pathlib.Path(reader.header).parent
     for c in ours:
         if c.name in rejected:
-            yield c, "unchecked", {"why": f"C: {rejected[c.name]}"}
+            yield c, "unchecked", {"why": rejected[c.name] if cpp else f"C: {rejected[c.name]}"}
         elif c.name in values and c.value is None:
             yield c, "unchecked", {"why": "the value in Blood is not a literal of its type"}
         elif c.name in values:
@@ -1134,13 +1286,17 @@ def constants(reader: Reader, ours: list[source.Constant]):
                 yield c, "correct", {}
                 continue
             differ = f"Blood has {c.value!r}, C has {shown(theirs_is)}"
+            # In a namespace of C++ it may be another constant than the one that Blood means.
+            inside = cpp and exprs[c.name].count("::") > 1
             # A name such as `BUFSIZ` may come from any header that this one includes, and `MAX` in a source file is
             # its own business.
             near = file == reader.header or folder.name != "include" and pathlib.Path(file).parent == folder
-            if near and pathlib.Path(reader.header).suffix.lower() not in SOURCES and not close(c, theirs_is):
+            sure = near and not inside and pathlib.Path(reader.header).suffix.lower() not in SOURCES
+            if sure and not close(c, theirs_is):
                 yield c, "incorrect", {"differences": [differ]}
             else:
-                other = "almost the same" if close(c, theirs_is) else f"in {file}: it may be another constant"
+                where = f"{exprs[c.name][2:]} in {file}" if inside else f"in {file}"
+                other = "almost the same" if close(c, theirs_is) else f"{where}: it may be another constant"
                 yield c, "unchecked", {"why": f"{differ}, {other}"}
 
 

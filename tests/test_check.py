@@ -1467,3 +1467,127 @@ def test_verify_compares_an_alias_with_its_own_declaration(tmp_path):
     assert code == 0, out
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
+
+
+CPP_CONSTANTS = r"""#include <numbers>
+#define INT 5
+#define MASK 0xFFFFFFFFu
+#define HALF 0.5f
+#define TEXT "hi"
+#define OPEN {
+#define GONE 4
+#undef GONE
+#define HERE __LINE__
+#define ALIAS ns::SPACE
+#define SELF SELF
+constexpr int SELF = 16;
+constexpr unsigned long long BIG = 18446744073709551615ull;
+constexpr signed char SMALL = -1;
+const int PLAIN = 9;
+int changes = 3;
+extern const int ELSEWHERE;
+struct Converts { constexpr operator int() const { return 2; } };
+constexpr Converts CONVERTS{};
+enum Color { RED = 1, BLUE = -2 };
+enum class Scoped { SCOPED = 1 };
+struct Holder { static constexpr int MEMBER = 1; };
+constexpr int Holder::MEMBER;
+constexpr int OVER = 1;
+#define OVER 2
+namespace ns { enum { WRAPPED = 3 }; }
+#define WRAPPED WRAPPED
+#define UNDONE 1
+#undef UNDONE
+namespace ns { constexpr int UNDONE = 8; }
+#define PAIR 1, 2
+namespace ns { constexpr int SPACE = 11; enum { ENUMERATOR = 12 }; constexpr int TWICE = 1; }
+namespace other { constexpr int TWICE = 2; }
+namespace { constexpr int HIDDEN = 14; }
+extern "C" { constexpr int LINKED = 15; enum { LATER = 1 }; }
+"""
+# name -> (type, value, the value is one of a namespace, which may not be the one that Blood means)
+CPP_VALUES = {
+    "INT": ("i32", 5), "MASK": ("u32", 4294967295), "HALF": ("f32", 0.5), "TEXT": ("str", '"hi"'),
+    "ALIAS": ("i32", 11), "SELF": ("i32", 16), "BIG": ("u64", 18446744073709551615), "SMALL": ("i8", -1),
+    "PLAIN": ("i32", 9), "RED": ("i32", 1), "BLUE": ("i32", -2), "HIDDEN": ("i32", 14), "LINKED": ("i32", 15),
+    "SPACE": ("i32", 11), "ENUMERATOR": ("i32", 12), "OVER": ("i32", 2), "WRAPPED": ("i32", 3), "UNDONE": ("i32", 8),
+}  # fmt: skip
+CPP_UNKNOWN = ["OPEN", "GONE", "HERE", "ELSEWHERE", "CONVERTS", "TWICE", "PAIR"]
+CPP_IGNORED = ["changes", "SCOPED", "MEMBER", "LATER", "pi"]
+
+
+def cpp_check(tmp_path, file, values):
+    (tmp_path / file).write_text(CPP_CONSTANTS)
+    text = "".join(f"const {name}: {kind} = {value}\n" for name, (kind, value) in values.items())
+    (tmp_path / "x.blood").write_text(text + "".join(f"const {n}: i32 = 1\n" for n in CPP_UNKNOWN + CPP_IGNORED))
+    out = cli("check", file, "x.blood", "--std=c++20", cwd=tmp_path)[1]
+    return {kind: sorted(e["constant"] for e in out[kind]) for kind in ("correct", "incorrect", "unchecked")}
+
+
+@pytest.mark.parametrize("file", ["x.hpp", "x.cpp", "x.mm"])
+def test_constants_of_cpp(file, tmp_path):
+    found = cpp_check(tmp_path, file, CPP_VALUES)
+    assert found == {"correct": sorted(CPP_VALUES), "incorrect": [], "unchecked": sorted(CPP_UNKNOWN)}
+
+
+@pytest.mark.parametrize("file", ["x.hpp", "x.cpp"])
+def test_other_values_of_cpp_constants_are_not_correct(file, tmp_path):
+    values = {n: (kind, '"no"' if kind == "str" else 7) for n, (kind, _) in CPP_VALUES.items()}
+    # A source file has its own constants, and a header may have others of the same name in a namespace.
+    sure = sorted(set(CPP_VALUES) - {"SPACE", "ENUMERATOR", "WRAPPED", "UNDONE"}) if file == "x.hpp" else []
+    found = cpp_check(tmp_path, file, values)
+    assert (found["correct"], found["incorrect"]) == ([], sure)
+
+
+def test_cpp_that_cannot_evaluate_constants(tmp_path):
+    (tmp_path / "x.hpp").write_text("#define A 1\n")
+    (tmp_path / "x.blood").write_text("const A: i32 = 1\n")
+    code, out, _ = cli("check", "x.hpp", "x.blood", "--std=c++98", cwd=tmp_path)
+    assert (code, [e["constant"] for e in out["unchecked"]]) == (0, ["A"]), out
+
+
+@pytest.mark.parametrize("file", ["x.h", "x.cpp"])
+@pytest.mark.parametrize("first", [True, False])
+def test_two_types_for_one_asm_symbol_are_not_correct(file, first, tmp_path):
+    lines = ['int a(int x) __asm__("f");', 'long b(long x) __asm__("f");'][:: 1 if first else -1]
+    (tmp_path / file).write_text("".join(f"{x}\n" for x in lines))
+    _, out = check(tmp_path, one('fn f(x: i32) -> i32\n    fn a(x: i32) -> i32 = "f"'), tmp_path / file)
+    assert (names(out["correct"]), names(out["unchecked"])) == (["S.a"], ["S.f"]), out
+    assert "different types" in out["unchecked"][0]["why"], out
+
+
+def test_one_name_in_two_namespaces_for_one_asm_symbol(tmp_path):
+    (tmp_path / "x.cpp").write_text(
+        'namespace p { int g(int) __asm__("f"); }\nnamespace q { long g(long) __asm__("f"); }\n'
+    )
+    _, out = check(tmp_path, one('fn g(x: i32) -> i32 = "f"'), tmp_path / "x.cpp")
+    assert names(out["unchecked"]) == ["S.g"] and not out["correct"], out
+
+
+def test_one_type_twice_for_one_asm_symbol(tmp_path):
+    (tmp_path / "x.cpp").write_text('int a(int) __asm__("f");\nint b(int y) noexcept __asm__("f");\n')
+    _, out = check(tmp_path, one("fn f(x: i32) -> i32"), tmp_path / "x.cpp")
+    assert names(out["correct"]) == ["S.f"], out
+
+
+def test_cpp_constants_beside_short_macros_and_member_definitions(tmp_path):
+    (tmp_path / "x.hpp").write_text(
+        "#define T 1\n#define P 2\n#define kind 3\n#define v 4\n#define k 7\nconstexpr int MEMBER = 5;\n"
+        "struct S { static constexpr int MEMBER = 6; };\nconstexpr int S::MEMBER;\n"
+    )
+    (tmp_path / "x.blood").write_text("const MEMBER: i32 = 5\nconst T: i32 = 1\n")
+    out = cli("check", "x.hpp", "x.blood", cwd=tmp_path)[1]
+    assert sorted(e["constant"] for e in out["correct"]) == ["MEMBER", "T"], out
+
+
+def test_a_macro_that_opens_a_bracket_does_not_reach_the_next_constant(tmp_path):
+    (tmp_path / "x.hpp").write_text("#define OPEN {\n#define AFTER 2\n")
+    (tmp_path / "x.blood").write_text("const OPEN: i32 = 1\nconst AFTER: i32 = 2\n")
+    out = cli("check", "x.hpp", "x.blood", cwd=tmp_path)[1]
+    assert [e["constant"] for e in out["correct"]] == ["AFTER"], out
+
+
+def test_a_static_alias_does_not_compete_for_its_symbol(tmp_path):
+    (tmp_path / "x.h").write_text('int a(int) __asm__("f");\nstatic long b(long) __asm__("f");\n')
+    _, out = check(tmp_path, one("fn f(a: i32) -> i32"), tmp_path / "x.h")
+    assert names(out["correct"]) == ["S.f"], out
