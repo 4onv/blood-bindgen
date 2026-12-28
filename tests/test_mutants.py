@@ -7,7 +7,7 @@ import pytest
 from test_cli import edit, needs_blood
 
 from blood_bindgen import cli, probes
-from blood_bindgen.model import Address, Array, Failure, Pointer, Record, Scalar, Struct
+from blood_bindgen.model import Address, Array, Failure, First, Pointer, Record, Scalar, Struct
 
 HEADER = """
 typedef struct pair { int left; char *name; } pair;
@@ -165,3 +165,94 @@ def test_probe_values_tell_members_apart():
     assert len({v for name, v in values.items() if name.startswith(".f")}) == 300
     assert all(v < 0 and v != int(v) for v in (values[".x"], values[".y"]))
     assert ".long[4]" in values
+
+
+NEWER = """
+typedef struct bits { unsigned lo : 3; unsigned hi : 5; } bits;
+extern int grid[2][3];
+static inline int minus(int a, int b) { return a - b; }
+int take(int a);
+int other(int a);
+#define renamed take
+int print(const char *format, ...);
+void use(bits *b);
+"""
+OPTIONS = ("--name", "m", "--wrap", "--variadic", "print=i32")
+
+
+@pytest.fixture(scope="module")
+def newer(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("newer")
+    (folder / "m.h").write_text(NEWER)
+    command("generate", folder / "m.h", *OPTIONS, "-o", folder / "out")
+    assert command("verify", folder / "out")["ok"]
+    return folder / "out"
+
+
+NOT_OURS = "the package is not what generate writes"
+WRAPPERS = "native/wrappers.c"
+
+
+REJECTS, SIGNATURES = "Blood rejects the bindings", "function signatures differ from C"
+
+
+@needs_blood
+@pytest.mark.parametrize(
+    "file, good, bad, error",
+    [
+        (BINDINGS, "...arg0: i32", "...arg0: u32", REJECTS),
+        (BINDINGS, "...arg0: i32", "arg0: i32", SIGNATURES),
+        (BINDINGS, 'i32 = "print"', 'i32 = "printf"', REJECTS),
+        (BINDINGS, "grid() -> std.ffi.MutPtr", "grid() -> std.ffi.Ptr", REJECTS),
+        (WRAPPERS, "return &grid[0][0]", "return &grid[0][1]", NOT_OURS),
+        (WRAPPERS, "(bindgen_0, bindgen_1)", "(bindgen_1, bindgen_0)", NOT_OURS),
+    ],
+    ids=["variadic-type", "dots", "variadic-symbol", "array-const", "array-element", "inline-arguments"],
+)
+def test_verify_rejects_an_edit_of_newer_bindings(newer, tmp_path, file, good, bad, error):
+    shutil.copytree(newer, tmp_path, dirs_exist_ok=True)
+    edit(tmp_path / file, good, bad, 1)
+    with pytest.raises(Failure) as e:
+        command("verify", tmp_path)
+    assert (e.value.code, e.value.error) == (1, error), e.value.details
+
+
+def rebind(name, **changes):
+    def mutate(lib):
+        f = next(f for f in lib.functions if f.name == name)
+        for key, value in changes.items():
+            setattr(f, key, value)
+
+    return mutate
+
+
+def widen(lib):
+    m = lib.structs["bits"].members[0]
+    lib.structs["bits"].members[0] = replace(m, width=m.width + 1)
+
+
+@needs_blood
+@pytest.mark.parametrize(
+    "mutate, error",
+    [
+        (rebind("print_i32", fixed=None), "function signatures differ from C"),
+        (rebind("renamed", symbol="other"), "function signatures differ from C"),
+        (rebind("grid", result=First(False, Scalar("i64", 8))), SECOND_WAY),
+        (widen, "struct layouts differ from C"),
+    ],
+    ids=["dots", "alias", "array", "bit-field"],
+)
+def test_verify_rejects_a_mistake_in_newer_bindings(mutate, error, tmp_path, monkeypatch):
+    (tmp_path / "m.h").write_text(NEWER)
+    read = cli.read
+
+    def wrong(*args, **options):
+        reader, lib = read(*args, **options)
+        mutate(lib)
+        return reader, lib
+
+    monkeypatch.setattr(cli, "read", wrong)
+    command("generate", tmp_path / "m.h", *OPTIONS, "-o", tmp_path / "out")
+    with pytest.raises(Failure) as e:
+        command("verify", tmp_path / "out")
+    assert (e.value.code, e.value.error) == (1, error), e.value.details

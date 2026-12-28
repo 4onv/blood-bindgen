@@ -3,6 +3,12 @@
 ## Unreleased
 
 - On PyPI: `pip install blood-bindgen`.
+- `check` compares constants (`#define`, scalar `constexpr`/`const`, enumerators) in C++ and Objective-C++ files, and
+  marks contradictory `__asm__` declarations `unchecked` regardless of order.
+- `generate` keeps `typedef`-aligned structs/unions opaque and skips `transparent_union` values when C passes them
+  differently from their first member; `abi` tightens stack-passed struct checks.
+- `probes` runs constant re-checks and rejection probes in parallel, cutting `test_libraries` time by ~16% with
+  identical output.
 - `generate` binds function-alias macros (such as `#define EVP_MD_size EVP_MD_get_size`) and enum array parameters.
 - `check` adds `--std` (e.g. `c++20`, `c2x`), handles `__asm__` and `#pragma redefine_extname` redeclarations, C++
   character types (`char8_t`, `char16_t`, `char32_t`, `wchar_t`), homonymous C++ structs, and `@target` on macOS.
