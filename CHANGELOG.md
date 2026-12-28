@@ -3,6 +3,16 @@
 ## Unreleased
 
 - On PyPI: `pip install blood-bindgen`.
+- `check` validates types after `...` in variadic functions, checks non-copyable C++ structs, `static`/`hidden`/unavailable
+  declarations, Objective-C object pointers, constant types, and ambiguous struct names across namespaces; the GitHub
+  Action isolates Python with `-I`/`-P` and reports malformed arguments cleanly.
+- `--pkg-config` supports spaced flags (`-I`, `-D`, `-l`, `-include`), non-ASCII paths, user `-D` precedence, and passes
+  `-L` folders to `verify --link`; `verify --link` catches missing weak symbols, compiles wrappers with Blood's target
+  flags, and handles headers that declare `main`.
+- `generate --wrap` handles array parameters (`[n]`, `[static 4]`) and `noreturn` attributes, skips hidden/`register`/`void`
+  variables and variadic functions that need a wrapper, puts each ELF wrapper in its own section, and checks wrappers
+  with `-O0` as well as `-O3`.
+- `generate --variadic` skips duplicate generated names instead of emitting colliding functions.
 - `generate --wrap` binds global arrays of arrays, as a pointer to the first element. The doc says the size.
 - An example that runs a Lua script.
 - `generate` marks deprecated C functions with `Deprecated.` in their docs unless a deprecation note is already there.
