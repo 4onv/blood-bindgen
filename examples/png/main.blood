@@ -1,0 +1,67 @@
+/// Draws a Sierpinski triangle, writes it to triangle.png, reads the file back and prints its pixels.
+/// Bindings: `blood-bindgen generate /usr/include/png.h --name png --lib png --allow 'png_image*' --allow 'PNG_*' --array 'png_image_*.buffer' -o png`
+namespace app
+
+/// libpng may keep the address of a `png_image` from one call to the next, so it lives in C's heap.
+extern service Heap {
+    fn new_image(count: std.ffi.CSize, size: std.ffi.CSize) -> Option<std.ffi.MutPtr<png.png_image>> = "calloc"
+    fn free_image(p: Option<std.ffi.MutPtr<png.png_image>>) = "free"
+}
+
+@derive(Copy)
+struct PngError {}
+
+const SIDE: u32 = 16
+
+fn new_image() -> std.ffi.MutPtr<png.png_image> needs { Heap, std.Unsafe } fails { PngError } {
+    let one = std.ffi.CSize.from_u64(1)
+    let .Some(image) = Heap.new_image(one, std.ffi.CSize.from_u64(std.mem.size_of<png.png_image>())) else { fail PngError {} }
+    let header = image.read()
+    header.version = png.PNG_IMAGE_VERSION.to_u32()
+    image.write(header)
+    image
+}
+
+fn save(path: std.ffi.CStr, pixels: [u8]) needs { Heap, png.C, std.Unsafe } fails { PngError } {
+    let image = new_image()?
+    defer Heap.free_image(.Some(image))
+    let header = image.read()
+    header.width = SIDE
+    header.height = SIDE
+    header.format = png.PNG_FORMAT_GRAY.to_u32()
+    image.write(header)
+    // 0 for the stride: the rows follow each other.
+    if png.C.png_image_write_to_file(.Some(image), .Some(path), 0, .Some(pixels), 0, .None) == 0 { fail PngError {} }
+}
+
+fn load(path: std.ffi.CStr) -> Vec<u8> needs { Heap, png.C, std.Unsafe } fails { PngError } {
+    let image = new_image()?
+    defer Heap.free_image(.Some(image))
+    if png.C.png_image_begin_read_from_file(.Some(image), .Some(path)) == 0 { fail PngError {} }
+    defer png.C.png_image_free(.Some(image))
+    let header = image.read()
+    if header.width != SIDE || header.height != SIDE { fail PngError {} }
+    header.format = png.PNG_FORMAT_GRAY.to_u32()
+    image.write(header)
+    let pixels: Vec<u8> = Vec.filled((SIDE * SIDE).to_u64(), 0u8)
+    if png.C.png_image_finish_read(.Some(image), .None, mut pixels, 0, .None) == 0 { fail PngError {} }
+    pixels
+}
+
+pub fn main() needs { std.sys.Stdio } fails { PngError, std.sys.IoError } {
+    provide { Heap, png.C, std.Unsafe } {
+        let drawing: Vec<u8> = []
+        for y in 0..SIDE {
+            // A pixel is black where x and y have no bit in common.
+            for x in 0..SIDE { drawing.push(if (x & y) == 0 { 0u8 } else { 255u8 }) }
+        }
+        save(c"triangle.png", drawing)?
+
+        let pixels = load(c"triangle.png")?
+        for y in 0..SIDE.to_u64() {
+            let line = ""
+            for x in 0..SIDE.to_u64() { line.push(if pixels[y * SIDE.to_u64() + x] == 0u8 { "##" } else { ".." }) }
+            std.sys.Stdio.write_out("$line\n")?
+        }
+    }
+}

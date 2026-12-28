@@ -123,7 +123,7 @@ blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
                        [--variadic FUNCTION=TYPE,...] [--pkg-config NAME]
 blood-bindgen verify DIR [--link] [-L DIR]
 blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
-                    [--pkg-config NAME]
+                    [--pkg-config NAME] [--std STD]
 ```
 
 - `--lib` is the linker name, as in `-lz`. Only `verify --link` checks it: it links a small C program, and says which
@@ -159,8 +159,7 @@ and result of every function, and compares every constant, floats bit by bit.
 
 ## Calling C
 
-Functions and constants keep their C names. A function-like macro or an alias is left out: GMP's `mpz_init` is bound
-as `C.__gmpz_init`.
+Functions and constants keep their C names. A function-like macro is left out.
 
 C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Make those in C memory, with `calloc`,
 `malloc` or `strdup`, declared in your own package and listed in its `ffi` symbols, as the

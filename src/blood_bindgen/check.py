@@ -55,6 +55,15 @@ class Suspect(Unknown):
     """Cannot be judged in a file written by hand, but `generate` never writes it: `verify` rejects it."""
 
 
+def integer(c) -> str | None:
+    """As `INTS`, and also the character types of C++, which C has as typedefs of integers."""
+    if c.kind == T.WCHAR:
+        return "u32" if target.arm() and not target.apple() else "i32"
+    if c.kind == T.UNEXPOSED and c.spelling.split()[-1] == "char8_t":  # libclang does not name it
+        return "u8"
+    return {T.CHAR16: "u16", T.CHAR32: "u32"}.get(c.kind, INTS.get(c.kind))
+
+
 def elements(count: int):
     """The elements of an array to compare. The ends of a long one tell its length."""
     return range(count) if count <= 1024 else (0, count - 1)
@@ -88,6 +97,61 @@ def copied(t) -> bool:
         return False
     parts = [*t.get_canonical().get_fields(), *(c for c in inside if c.kind == K.CXX_BASE_SPECIFIER)]
     return all(copied(x) for x, _ in (innermost(c.type) for c in parts) if x.kind == T.RECORD)
+
+
+def functions(cursor):
+    """Every global function, also in a namespace or `extern "C"`, and also one that `__asm__` renames."""
+    for c in cursor.get_children():
+        if comments.kind(c) == K.FUNCTION_DECL:
+            yield c
+        elif comments.kind(c) in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL, K.NAMESPACE):
+            yield from functions(c)
+
+
+class Standard(Reader):
+    """Reads the header as a given standard of its language, such as `c++20`."""
+
+    def __init__(self, std: str | None, *args):
+        self.std = std
+        super().__init__(*args)
+
+    def parse(self, *args):
+        if self.std and f"-std={self.std}" not in self.cflags:
+            self.cflags.append(f"-std={self.std}")  # the C that evaluates constants reads it too
+        try:
+            return super().parse(*args)
+        except cindex.TranslationUnitLoadError as e:
+            fix = "pass a --std of the language of the file: C++ is read from .cpp, .cc or .hpp"
+            raise Failure("clang could not parse the header", fix, [f"--std={self.std}: {e}"]) from e
+
+
+def plain(t) -> bool:
+    """A struct of aligned scalars and pointers: it needs nothing from the model of `generate`."""
+    d = t.get_canonical().get_declaration()
+    return d.kind != K.UNION_DECL and not any(
+        f.is_bitfield()
+        or innermost(f.type)[0].kind == T.RECORD
+        or f.get_field_offsetof() % (8 * max(f.type.get_align(), 1))
+        for f in t.get_canonical().get_fields()
+    )
+
+
+def homonyms(cursor) -> set[str]:
+    """The names that two struct or union definitions have, as a tag or as a typedef, unless all are `plain`."""
+    found: dict[str, dict] = {}
+    todo = [cursor]
+    while todo:
+        for c in todo.pop().get_children():
+            kind, t = comments.kind(c), None
+            if kind in (K.STRUCT_DECL, K.UNION_DECL, K.CLASS_DECL) and c.is_definition():
+                t = c.type
+            elif kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
+                t = c.underlying_typedef_type
+            if t and c.spelling:
+                found.setdefault(c.spelling, {})[t.get_canonical().get_declaration().hash] = t
+            if kind in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL, K.NAMESPACE, K.STRUCT_DECL, K.UNION_DECL, K.CLASS_DECL):
+                todo.append(c)
+    return {name for name, records in found.items() if len(records) > 1 and not all(map(plain, records.values()))}
 
 
 def as_in_c(types):
@@ -178,15 +242,30 @@ class Checker:
         self.tokens = "\0".join(["", *tokens, ""])
         self.functions, typedefs, tags = {}, {}, {}  # symbol -> cursor; C name -> type
         self.parameters: dict[str, list] = {}  # symbol -> names, from the last declaration that has them all
+        # The last `__asm__` renames the declarations before it too.
+        symbols = {c.get_usr(): target.symbol(c.mangled_name) for c in functions(reader.tu.cursor)}
+        self.renamed = {}  # name of a function -> (the other symbol that C calls, cursor)
+        for c in functions(reader.tu.cursor):
+            symbol = symbols[c.get_usr()]
+            if "++" in reader.language and symbol != c.spelling and (symbol or "").startswith("_Z"):
+                continue  # not `extern "C"`: Blood does not write a mangled name
+            if alias := symbol != c.spelling:
+                self.renamed[c.spelling] = symbol, c
+            other = self.functions.get(symbol)
+            internal = cindex.LinkageKind.INTERNAL
+            # Neither a `static` wrapper nor another name for the symbol hides the function of the library.
+            if other and other.linkage != internal and (c.linkage == internal or alias and other.spelling == symbol):
+                continue
+            self.functions[symbol] = c  # the last declaration knows the most
+            names = [a.spelling for a in c.get_arguments()]
+            if all(names):
+                self.parameters[symbol] = names
         for c in reader.top:
-            if c.kind == K.FUNCTION_DECL:
-                self.functions[target.symbol(c.mangled_name)] = c  # the last declaration knows the most
-                names = [a.spelling for a in c.get_arguments()]
-                if all(names):
-                    self.parameters[target.symbol(c.mangled_name)] = names
-            elif c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
+            if c.kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
                 add(typedefs, c.spelling, unqualified(c.underlying_typedef_type))
         self.scan_tags(reader.top, tags)
+        # Names that several C++ records have, in two namespaces or classes.
+        self.homonyms = homonyms(reader.tu.cursor) if "++" in reader.language else set()
         typedefs, tags = ({n: t for n, t in names.items() if t} for names in (typedefs, tags))
         self.records = [*typedefs.items(), *tags.items()]
         self.spelled = {t.spelling: t for _, t in self.records}
@@ -261,7 +340,7 @@ class Checker:
         fields = list(c.get_fields()) if c.kind == T.RECORD and b.name in SCALARS and not self.strict else []
         member = fields[0].type.get_canonical() if len(fields) == 1 and not fields[0].is_bitfield() else c
         whole = member != c and member.get_size() == c.get_size()
-        if not whole or INTS.get(member.kind) not in ("i32", "u32", "i64", "u64", "long", "ulong"):
+        if not whole or integer(member) not in ("i32", "u32", "i64", "u64", "long", "ulong"):
             return c
         self.notes.append(f"{c.spelling} is passed as its only member")
         return member
@@ -297,7 +376,7 @@ class Checker:
         if b.name == "CStr":
             if pointer and pointee.kind == T.VOID:
                 raise Unknown(f"C takes {c.spelling}: nothing says it holds a string")
-            if not pointer or pointee.kind not in BYTES:
+            if not pointer or (pointee.kind not in BYTES and integer(pointee) != "u8"):
                 raise differ
         elif b.name in ("Ptr", "MutPtr") and len(b.args) == 1:
             if not pointer:
@@ -335,7 +414,7 @@ class Checker:
                 if kind != "int" or size != c.get_size() or not fits:
                     raise differ
                 return
-            theirs = C_SCALARS.get(INTS.get(c.kind))
+            theirs = C_SCALARS.get(integer(c))
             if not theirs:
                 raise differ if pointer or c.kind == T.RECORD else Unknown(f"C type {c.spelling}")
             if (kind, size, signed) != theirs and not (bytes_ok and c.kind in CHARS and b.name in ("i8", "u8")):
@@ -472,7 +551,7 @@ class Checker:
         """Compare the structs in `needed` and those that they need, each once: they may point to each other."""
         todo, self.needed, seen, unknown = self.needed, [], set(), None
         for name, c in todo:  # it grows while we walk it
-            key = (name, c.spelling)
+            key = (name, c.get_declaration().hash)  # two records may be spelled alike
             if key in seen:
                 continue
             seen.add(key)
@@ -553,6 +632,8 @@ class Checker:
 
     def generated(self, c):
         """The struct that `generate` makes for a C record, or None."""
+        if c.get_declaration().spelling in self.homonyms:  # the model knows records by their bare names
+            return None
         try:
             return self.reader.lib.structs.get(self.reader.record(c, ("anon", "c"), []))
         except Skip:
@@ -832,12 +913,16 @@ class Checker:
     def function(self, f: source.Function) -> tuple[list[str], list[str]]:
         """(differences, reasons why a part could not be compared)"""
         self.notes = []
-        c = self.functions.get(f.symbol)
+        symbol, c = self.renamed.get(source.last(f.name), (None, None))
+        if symbol != f.symbol:  # not bound by the name of an alias, as `int f_d(double) __asm__("f")`
+            c = self.functions.get(f.symbol)
         why = f.problem
         if not why and c is None:
             why = f"the header declares no function with the symbol {f.symbol}"
             known = [x for x in self.functions if x]  # on macOS, a symbol without the `_` has no name in Blood
-            if matches := difflib.get_close_matches(f.symbol, known, n=1, cutoff=0.75):
+            if other := self.renamed.get(f.symbol):
+                why += f"; C calls {other[0]} instead"
+            elif matches := difflib.get_close_matches(f.symbol, known, n=1, cutoff=0.75):
                 why += f"; did you mean {matches[0]}?"
         elif not why and c.availability == cindex.AvailabilityKind.NOT_AVAILABLE:  # or `= delete`
             why = "unavailable: C refuses to call it"
@@ -1080,7 +1165,7 @@ def blood_files(paths: list[str]) -> list[str]:
     return list(found.values())
 
 
-def check(header: str, files: list[str], include, define, before, pairs: list[str]) -> dict:
+def check(header: str, files: list[str], include, define, before, pairs: list[str], std: str | None = None) -> dict:
     texts, files = [], blood_files(files)
     for name in files:
         try:
@@ -1099,7 +1184,7 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
         raise Failure(
             "could not read the Blood file", "check it with `blood check`", [f"{files[e.at[0]]}:{e.at[1]}: {e}"]
         ) from e
-    reader = Reader(header, [], include, define, before)
+    reader = Standard(std, header, [], include, define, before)
     checker = Checker(reader, structs, chosen, [t for x in texts for t in source.Tokens(x).items])
     report = {"ok": True, "correct": [], "incorrect": [], "unchecked": []}
 

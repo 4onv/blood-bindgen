@@ -8,7 +8,7 @@ import sys
 import pytest
 from test_cli import cli, generated, needs_blood
 
-from blood_bindgen import target
+from blood_bindgen import source, target
 from blood_bindgen.check import check as compare
 
 HEADERS = pathlib.Path(__file__).parent / "headers"
@@ -276,7 +276,7 @@ def judge(tmp_path, c, blood, *args):
         ("void f(int x);", one("fn f(x: other.i32)"), "S.f", "unchecked"),
         ("void f(int *x);", one("fn f(mut x: other.Option<i32>)"), "S.f", "unchecked"),
         ("void f(void);", "const c: char = '\"'\n" + one('fn f() = "f"') + 'const d: str = "x"', "S.f", "correct"),
-        ("void f(int x);", '@target(os: "macos")\n' + one("fn f(x: f32)") + one("fn f(x: i32)"), "S.f", "correct"),
+        ("void f(int x);", '@target(os: "windows")\n' + one("fn f(x: f32)") + one("fn f(x: i32)"), "S.f", "correct"),
         ("struct s { int *p; };", struct("s", "p: u64"), "s", "correct"),
         ("void f(int fds[2]);", one("fn f(mut fds: i32)"), "S.f", "incorrect"),
         ("struct s { int pw_uid, pw_gid; };", struct("s", "gid: i32, uid: i32"), "s", "incorrect"),
@@ -358,7 +358,7 @@ def judge(tmp_path, c, blood, *args):
         ("void f(int x);", "@indirect " + one("fn f(x: f32)"), "S.f", "unchecked"),
         (
             "void f(int x);",
-            '@target(os: "macos") priv shareable ' + one("fn f(x: f32)") + one("fn f(x: i32)"),
+            '@target(os: "windows") priv shareable ' + one("fn f(x: f32)") + one("fn f(x: i32)"),
             "S.f",
             "correct",
         ),
@@ -1284,7 +1284,19 @@ const E: i32 = 2
 """
     )
     _, out, _ = cli("check", "x.h", "x.blood", cwd=tmp_path)
-    assert [e["constant"] for e in out["incorrect"]] == ["B", "D"], out
+    this = "A" if target.apple() else "B"
+    assert [e["constant"] for e in out["incorrect"]] == [this, "D"], out
+
+
+@pytest.mark.parametrize("platform, system", [("linux", "linux"), ("darwin", "macos")])
+def test_the_target_is_the_system_of_the_headers(platform, system, monkeypatch):
+    monkeypatch.setattr(sys, "platform", platform)
+    text = "".join(
+        f'@target(os = "{os}") extern service {os} {{ fn f() }}\n@target(os = "{os}") const {os}: i32 = 1\n'
+        for os in ("linux", "macos")
+    )
+    assert [f.name for f in source.read([text])[0]] == [f"{system}.f"]
+    assert [c.name for c in source.constants([text])] == [system]
 
 
 @pytest.mark.parametrize(
@@ -1317,3 +1329,141 @@ def test_unknown_symbol_suggests_close_match(tmp_path):
     _, out, _ = cli("check", "x.h", "x.blood", cwd=tmp_path)
     reasons = [e["why"] for e in out["unchecked"]]
     assert any("windw_open" in r and "did you mean window_open?" in r for r in reasons), out
+
+
+@pytest.mark.parametrize("file", ["x.h", "x.cpp"])
+@pytest.mark.parametrize(
+    "header",
+    [
+        'int f(void);\nint f(void) __asm__("g");\n',
+        'int f(void) __asm__("g");\nint f(void);\n',
+        "int f(void);\n#pragma redefine_extname f g\n",
+        "#pragma redefine_extname f g\nint f(void);\n",
+    ],
+)
+def test_asm_renames_every_declaration_of_a_function(header, file, tmp_path):
+    if file == "x.cpp":
+        if header.endswith("f g\n"):
+            pytest.skip("C++ does not apply the pragma to an earlier declaration as C does")
+        header = f'extern "C" {{\n{header}}}\n'
+    (tmp_path / file).write_text(header)
+    blood = one('fn f() -> i32\n    fn g() -> i32 = "g"')
+    _, out = check(tmp_path, blood, tmp_path / file)
+    assert (names(out["correct"]), names(out["unchecked"])) == (["S.g"], ["S.f"]), out
+    assert "C calls g instead" in out["unchecked"][0]["why"], out
+
+
+def test_a_static_wrapper_does_not_hide_the_function_it_wraps(tmp_path):
+    (tmp_path / "x.h").write_text(
+        'extern int real(int a) __asm__("f");\nstatic inline int f(int a) { return real(a); }\n'
+    )
+    _, out = check(tmp_path, one("fn f(a: i32) -> i32"), tmp_path / "x.h")
+    assert names(out["correct"]) == ["S.f"] and not out["incorrect"] + out["unchecked"], out
+
+
+def test_std_reads_newer_c_and_cpp(tmp_path):
+    (tmp_path / "x.cpp").write_text(
+        "#include <concepts>\ntemplate <std::integral T> consteval T one() { return 1; }\n"
+        'extern "C" int f(const char8_t *s, char8_t c, char16_t d, char32_t e, wchar_t w);\n'
+    )
+    wide = "u32" if target.arm() and not target.apple() else "i32"
+    good = one(f"fn f(s: std.ffi.CStr, c: u8, d: u16, e: u32, w: {wide}) -> i32")
+    code, out = check(tmp_path, good, tmp_path / "x.cpp")
+    assert (code, out["error"]) == (2, "clang could not parse the header"), out
+    _, out = check(tmp_path, good, tmp_path / "x.cpp", "--std", "c++20")
+    assert names(out["correct"]) == ["S.f"], out
+    _, out = check(tmp_path, one("fn f(s: std.ffi.CStr, c: i8, d: i16, e: u64, w: i16) -> i32"),
+                   tmp_path / "x.cpp", "--std=c++20")  # fmt: skip
+    assert [len(e["differences"]) for e in out["incorrect"]] == [4], out
+    (tmp_path / "x.h").write_text("bool f(void);\n")
+    _, out = check(tmp_path, one("fn f() -> bool"), tmp_path / "x.h", "--std=c2x")
+    assert names(out["correct"]) == ["S.f"], out
+
+
+@pytest.mark.parametrize("file, std", [("x.h", "c++20"), ("x.cpp", "c11"), ("x.h", "none")])
+def test_std_of_another_language_is_an_error(file, std, tmp_path):
+    (tmp_path / file).write_text("int f(void);\n")
+    code, out = check(tmp_path, one("fn f() -> i32"), tmp_path / file, f"--std={std}")
+    assert (code, out["error"]) == (2, "clang could not parse the header"), out
+
+
+@pytest.mark.parametrize("own", [True, False])
+@pytest.mark.parametrize("file", ["x.h", "x.cpp"])
+def test_another_name_for_a_symbol_does_not_hide_its_function(own, file, tmp_path):
+    lines = ["long f(long a);", 'int f_narrow(int a) __asm__("f");']
+    header = "".join(f'extern "C" {x}\n' if file == "x.cpp" else f"{x}\n" for x in lines[:: 1 if own else -1])
+    (tmp_path / file).write_text(header)
+    _, out = check(tmp_path, one("fn f(a: i32) -> i32"), tmp_path / file)
+    assert names(out["incorrect"]) == ["S.f"] and not out["correct"], out
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "namespace a { struct s { unsigned x:3, y:5, z:24; }; }\n"
+        "namespace b { struct s { unsigned x:4, y:4, z:24; }; }\n"
+        'extern "C" { void f(a::s *p); void g(b::s *p); }\n',
+        "struct A { struct s { unsigned x:3, y:5, z:24; }; };\n"
+        "struct B { struct s { unsigned x:4, y:4, z:24; }; };\n"
+        'extern "C" { void f(A::s *p); void g(B::s *p); }\n',
+    ],
+)
+def test_bit_fields_of_records_with_the_same_name_are_not_correct(header, tmp_path):
+    (tmp_path / "one.h").write_text("struct s { unsigned x:3, y:5, z:24; };\nvoid f(struct s *p);\n")
+    code, out, _ = cli("generate", "one.h", "--name", "x", "-o", "out", cwd=tmp_path)
+    assert code == 0, out
+    (tmp_path / "x.cpp").write_text(header)
+    _, out, _ = cli("check", "x.cpp", "out/src/bindings.blood", cwd=tmp_path)
+    assert not out["correct"], out
+
+
+@pytest.mark.parametrize(
+    "header, blood",
+    [
+        (
+            "#define TWO(n) struct n { struct { long k; int a; } *x; struct { long k; float a; } *y; };\n"
+            "TWO(t) void f(struct t *p);\n",
+            struct("s", "k: i64, a: i32") + struct("t", "x: std.ffi.Ptr<s>, y: std.ffi.Ptr<s>") + one("fn f(mut p: t)"),
+        ),
+        (
+            "void g(struct s { long k; int a; } *x);\nstruct s { long k; float a; };\nvoid h(struct s *x);\n",
+            struct("mine", "k: i64, a: i32") + one("fn g(mut x: mine)\n    fn h(mut x: mine)"),
+        ),
+    ],
+)
+def test_records_that_clang_spells_alike_are_each_compared(header, blood, tmp_path):
+    (tmp_path / "x.h").write_text(header)
+    _, out = check(tmp_path, blood, tmp_path / "x.h")
+    assert names(out["incorrect"]) and not {"s", "mine"} & set(names(out["correct"])), out
+
+
+def test_a_name_declared_again_without_a_definition_is_no_other_record(tmp_path):
+    (tmp_path / "x.cpp").write_text(
+        "namespace gfx { struct vec2 { float x, y; }; }\nnamespace audio { struct vec2; }\n"
+        "namespace ui { struct vec2 { double x, y; }; }\n"
+        'extern "C" float len(gfx::vec2 v);\n'
+    )
+    _, out = check(tmp_path, struct("vec2", "x: f32, y: f32") + one("fn len(move v: vec2) -> f32"), tmp_path / "x.cpp")
+    assert names(out["correct"]) == ["S.len", "vec2"], out
+
+
+def test_a_struct_of_one_cpp_character_is_passed_as_it(tmp_path):
+    (tmp_path / "x.cpp").write_text('struct w { char32_t c; };\nextern "C" w f(w x);\n')
+    _, out = check(tmp_path, one("fn f(x: u32) -> u32"), tmp_path / "x.cpp")
+    assert names(out["correct"]) == ["S.f"], out
+
+
+def test_a_typed_alias_of_a_variadic_function_is_compared_as_declared(tmp_path):
+    (tmp_path / "x.h").write_text('int f(const char *s, ...);\nint f_d(const char *s, double d) __asm__("f");\n')
+    blood = one('fn f_d(s: std.ffi.CStr, d: f64) -> i32 = "f"')
+    _, out = check(tmp_path, blood, tmp_path / "x.h")
+    assert names(out["correct"]) == ["S.f_d"], out
+
+
+@needs_blood
+def test_verify_compares_an_alias_with_its_own_declaration(tmp_path):
+    (tmp_path / "x.h").write_text('long f(long a);\nint f_narrow(int a) __asm__("f");\n')
+    code, out, _ = cli("generate", "x.h", "--name", "x", "--allow", "f_*", "-o", "out", cwd=tmp_path)
+    assert code == 0, out
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
