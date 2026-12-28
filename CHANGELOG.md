@@ -3,6 +3,12 @@
 ## Unreleased
 
 - On PyPI: `pip install blood-bindgen`.
+- `generate` binds function-alias macros (such as `#define EVP_MD_size EVP_MD_get_size`) and enum array parameters.
+- `check` adds `--std` (e.g. `c++20`, `c2x`), handles `__asm__` and `#pragma redefine_extname` redeclarations, C++
+  character types (`char8_t`, `char16_t`, `char32_t`, `wchar_t`), homonymous C++ structs, and `@target` on macOS.
+- `verify` handles multiple C declarations that share one `__asm__` symbol (such as glibc's
+  `pthread_mutexattr_getrobust_np` with `-D_GNU_SOURCE`).
+- Examples for `expat` (XML parsing with `@c_fn` callbacks) and `libpng` (writing and reading a PNG).
 - `check` validates types after `...` in variadic functions, checks non-copyable C++ structs, `static`/`hidden`/unavailable
   declarations, Objective-C object pointers, constant types, and ambiguous struct names across namespaces; the GitHub
   Action isolates Python with `-I`/`-P` and reports malformed arguments cleanly.
