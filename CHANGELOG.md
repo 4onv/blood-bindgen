@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A second C comment on the same line no longer replaces the documentation above a declaration.
+- `generate` marks deprecated C functions with `Deprecated.` in their docs unless a deprecation note is already there.
 
 ## 0.4.0
 

@@ -5,6 +5,7 @@ import re
 import textwrap
 from collections import Counter, defaultdict
 
+from clang.cindex import AvailabilityKind
 from clang.cindex import CursorKind as K
 
 # Strings and numbers are matched so that a `//` in one, or the `'` of `1'000`, does not hide a comment.
@@ -327,10 +328,15 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
     """{(kind, name) or ("field", struct, field): text}, for the functions, constants and structs in `names`."""
     sources: dict[str, Source] = {}
     docs: dict[tuple, str] = {}
+    deprecated: set[tuple] = set()
 
     def add(key: tuple, cursor, kind: str):
         file = cursor.extent.start.file
-        if not file or key in docs or key[1] not in names:
+        if not file or key[1] not in names:
+            return
+        if kind == "function" and cursor.availability == AvailabilityKind.DEPRECATED:
+            deprecated.add(key)
+        if key in docs:
             return
         if file.name not in sources:
             sources[file.name] = Source(file.name)
@@ -373,4 +379,11 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
                 add(("struct", records.get(d.get_usr(), "")), c, "typedef")
     # One word on many functions is a build marker, as `generated` in ncurses.
     markers = Counter(v for k, v in docs.items() if k[0] == "function" and " " not in v)
-    return {k: v for k, v in docs.items() if k[0] != "function" or markers[v] < 3}
+    found = {k: v for k, v in docs.items() if k[0] != "function" or markers[v] < 3}
+    # Add the note after filtering so three deprecated functions do not lose it as a build marker.
+    for key in sorted(deprecated):
+        doc = found.get(key, "")
+        if "Deprecated:" in doc or any(line.startswith("Deprecated.") for line in doc.splitlines()):
+            continue
+        found[key] = f"{doc}\nDeprecated." if doc else "Deprecated."
+    return found
