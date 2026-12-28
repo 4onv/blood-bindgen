@@ -46,7 +46,21 @@ def read_only(t) -> bool:
         return c.get_pointee().is_const_qualified()
     while t.kind in (T.ELABORATED, T.TYPEDEF) and not t.is_const_qualified():
         t = t.get_declaration().underlying_typedef_type
-    return t.is_const_qualified() or t.kind in ARRAY_TYPES and t.element_type.get_canonical().is_const_qualified()
+    if t.is_const_qualified() or t.kind not in ARRAY_TYPES:
+        return t.is_const_qualified()
+    element = t.element_type
+    if element.get_canonical().kind in ARRAY_TYPES:
+        return read_only(element)
+    return element.get_canonical().is_const_qualified()
+
+
+def innermost(t) -> tuple:
+    """What an array holds in the end, and its sizes: `int` and `[2][3]` for `int x[2][3]`."""
+    t, sizes = t.get_canonical(), ""
+    while t.kind in ARRAY_TYPES:
+        sizes += f"[{t.element_count if t.kind == T.CONSTANTARRAY else ''}]"
+        t = t.element_type.get_canonical()
+    return t, sizes
 
 
 def c_convention(t) -> bool:

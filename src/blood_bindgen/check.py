@@ -12,7 +12,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import blood, comments, layout, probes, source, target
-from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, is_va_list, read_only
+from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, innermost, is_va_list, read_only
 from .header import Reader
 from .model import Failure, Record, Storage, has_storage
 from .source import Type
@@ -333,7 +333,7 @@ class Checker:
         """The first element of a global array."""
         if b.name != ("Ptr" if read_only(c) else "MutPtr") or len(b.args) != 1:
             raise Wrong(f"Blood has {text(b)}, C has {c.spelling}")
-        self.target(b.args[0], c.get_canonical().element_type)
+        self.target(b.args[0], innermost(c)[0])
 
     def function_pointer(self, b: Type, c):
         c = c.get_canonical()

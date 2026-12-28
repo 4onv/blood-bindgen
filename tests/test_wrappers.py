@@ -213,6 +213,14 @@ def test_getters_have_the_comments_of_the_header(tmp_path):
     assert "    /// The level.\n    fn level()" in text, text
 
 
+def test_the_doc_of_an_array_of_arrays_says_its_size(tmp_path):
+    generate(tmp_path, "/** The board. */\nextern int grid[2][3];\n\nextern char cube[][2][4];\n\nextern int row[3];\n")
+    text = bindings(tmp_path)
+    assert "    /// The board.\n    /// The first element of `grid[2][3]`.\n    fn grid()" in text, text
+    assert "    /// The first element of `cube[][2][4]`.\n    fn cube()" in text, text
+    assert "`row[3]`" not in text, text
+
+
 def test_time_does_not_change_the_wrappers(tmp_path):
     generate(tmp_path, "static inline const char *built(void) { return __DATE__ __TIME__; }")
     assert "Jan  1 1970" in (tmp_path / "out/native/wrappers.c").read_text()

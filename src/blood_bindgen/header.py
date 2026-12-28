@@ -26,6 +26,7 @@ from .ctype import (
     Skip,
     c_convention,
     fixed,
+    innermost,
     is_va_list,
     read_only,
 )
@@ -536,9 +537,9 @@ class Reader:
         """A function that reads a global variable, and one that writes it unless it is const."""
         t = c.type.get_canonical()
         try:
-            element = t.element_type if t.kind in ARRAY_TYPES else None
+            element, sizes = t.element_type if t.kind in ARRAY_TYPES else None, ""
             if element and element.get_canonical().kind in ARRAY_TYPES:
-                raise Skip("array of arrays")
+                element, sizes = innermost(t)
             if not re.fullmatch(r"\w+", c.spelling, re.ASCII):
                 raise Skip("symbol that Blood cannot write")
             const = read_only(c.type) if element else t.is_const_qualified()
@@ -547,7 +548,7 @@ class Reader:
             fixed_value = const and (isinstance(value, CString) or not pointers.holds_pointer(t))
             if c.storage_class == cindex.StorageClass.STATIC and not fixed_value:
                 raise Skip("static variable")
-            self.lib.functions.append(wrap.getter(self.package, c, value))
+            self.lib.functions.append(wrap.getter(self.package, c, value, sizes))
         except Skip as e:
             self.skip(c.spelling, "variable", e)
             return
@@ -683,6 +684,10 @@ class Reader:
             bound = {x.name for x in (*lib.functions, *lib.constants)} | lib.structs.keys() | lib.opaque.keys()
             lib.docs = comments.collect(self.tu, self.typedefs, self.fields, bound | self.shapes.keys(), self.records)
             for f in lib.functions:
+                if f.sizes:  # the type only says what the first element is
+                    doc = lib.docs.get(("function", f.name))
+                    size = f"The first element of `{f.name}{f.sizes}`."
+                    lib.docs["function", f.name] = f"{doc}\n{size}" if doc else size
                 if f.variadic and (doc := lib.docs.get(("function", f.variadic))):
                     lib.docs["function", f.name] = doc
         return self.lib

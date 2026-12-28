@@ -101,6 +101,7 @@ class Function:
     variable: str = ""  # the global variable that a wrapper reads or writes
     variadic: str = ""  # the C name of a variadic function, of which this is one shape
     fixed: int | None = None  # then, how many parameters come before `...`
+    sizes: str = ""  # `[2][3]`, if it gives the first element of an array of arrays
 
 
 @dataclass
