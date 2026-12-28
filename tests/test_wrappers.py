@@ -90,6 +90,29 @@ CASES = {
         "int two(void) { return 2; }\nstatic inline int one(void) { return 1; }",
         {"two": ("function", "inline"), "one": ("function", DEFINES.format("two"))},
     ),
+    "a hidden variable": (
+        """extern __attribute__((visibility("hidden"))) int one;
+        extern __attribute__((visibility("internal"))) int two[2];
+        #pragma GCC visibility push(hidden)
+        extern int three;
+        #pragma GCC visibility pop
+        extern int shown;""",
+        {k: ("variable", "hidden symbol") for k in ("one", "two", "three")},
+    ),
+    "a register, and a void": (
+        """#ifdef __aarch64__
+        register unsigned long stack __asm__("sp");
+        #else
+        register unsigned long stack __asm__("rsp");
+        #endif
+        extern void end;""",
+        {"stack": ("variable", "register variable"), "end": ("variable", "type void")},
+    ),
+    "C that only fails without optimization": (
+        """void too_big(void) __attribute__((error("too big")));
+        static inline int check(int n) { int limit = 4; if (limit > 8) too_big(); return n; }""",
+        {"check": ("function", "C cannot compile the wrapper")},
+    ),
     "a poisoned name": (
         "static inline int old(void) { return 1; }\n#pragma GCC poison old",
         {"old": ("function", "C cannot compile the wrapper")},
@@ -187,6 +210,48 @@ def test_wrappers_are_compiled_for_the_processor_blood_builds_for(tmp_path):
         }""",
     )
     assert skipped == {}, skipped
+
+
+def test_array_parameters_that_only_make_sense_in_their_list(tmp_path):
+    skipped = generate(
+        tmp_path,
+        """static inline int sized(int n, int items[n]) { return items[n - 1]; }
+        static inline int star(int, int[*]);
+        static inline int star(int n, int items[n]) { return items[0]; }
+        static inline int at_least(const int items[static 4]) { return items[3]; }
+        static inline int fixed_address(int items[const 4]) { return items[3]; }""",
+    )
+    assert skipped == {}, skipped
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0 or out["error"] == "blood is not available", out
+
+
+def test_a_noreturn_parameter(tmp_path):
+    header = "typedef void (*handler)(int);\nhandler install(handler h __attribute__((noreturn)));"
+    assert generate(tmp_path, header) == {}
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0 or out["error"] == "blood is not available", out
+
+
+def test_a_variadic_function_that_needs_a_wrapper(tmp_path):
+    (tmp_path / "x.h").write_text("typedef int (*op)(int);\nop lookup(const char *name, ...);")
+    args = ("generate", "x.h", "--name", "x", "--wrap", "--variadic", "lookup=i32", "-o", "out")
+    code, out, _ = cli(*args, cwd=tmp_path)
+    assert (code, out["functions"], out["skipped"]) == (0, 0, {"function": 1}), out
+    report = json.loads((tmp_path / "out/report.json").read_text())
+    assert report["skipped"][0]["why"] == "variadic function that needs a wrapper"
+
+
+@needs_blood
+@pytest.mark.skipif(platform.system() == "Darwin", reason="Mach-O wrappers share one section")
+def test_a_variable_that_the_library_lacks_spares_the_other_wrappers(tmp_path):
+    generate(tmp_path, "extern int missing;\nstatic inline int one(void) { return 1; }")
+    package = tmp_path / "out"
+    (package / "src/case_tests.blood").write_text(
+        'namespace case\n\ntest "one" {\n    provide { C } { assert C.one() == 1 }\n}\n'
+    )
+    r = subprocess.run(["blood", "test", "--db", tmp_path / ".store"], cwd=package, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 @needs_blood

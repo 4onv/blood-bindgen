@@ -11,7 +11,13 @@ SOURCE = "native/wrappers.c"
 
 def typeof(t) -> str:
     """A C type that is valid before any name, also for function and array pointers."""
-    return f"__typeof__({t.spelling})"
+    # clang spells this one where C does not take it. It changes nothing about the call.
+    return f"__typeof__({t.spelling.replace(' __attribute__((noreturn))', '')})"
+
+
+def parameter(t) -> str:
+    """Its type. An array one is a pointer, and its `[n]` or `[static 4]` means nothing in the wrapper."""
+    return f"{typeof(t.element_type)} *" if t.kind.name.endswith("ARRAY") else typeof(t)
 
 
 def arguments(count: int, taken: set[str]) -> list[str]:
@@ -23,7 +29,7 @@ def function(package: str, c, f: Function, taken: set[str]):
     """Make `f` call the C function through a wrapper."""
     f.symbol = f"{package}_wrap_{f.name}"
     args = arguments(len(f.params), taken)
-    declared = ", ".join(f"{typeof(a.type)} {n}" for a, n in zip(c.get_arguments(), args, strict=True))
+    declared = ", ".join(f"{parameter(a.type)} {n}" for a, n in zip(c.get_arguments(), args, strict=True))
     result = "void" if f.result is None else typeof(c.result_type)
     f.prototype = f"{result} {f.symbol}({declared or 'void'})"
     # The parentheses skip a function-like macro of the same name.
@@ -76,16 +82,22 @@ def replaced(header: str, cflags: list[str], names: list[str]) -> set[str]:
 def definitions(header: str, functions: list[Function]) -> str:
     """The unpreprocessed source: the header, then one wrapper per line."""
     top = f'#include "{header}"\n{probes.QUIET}'
-    return top + "".join(f"{f.prototype} {{ {f.body} }}\n" for f in functions if f.body)
+    # A section each: the linker then drops an unused one, with what it needs from the library. Not Mach-O syntax.
+    own = "" if target.apple() else '__attribute__((section(".text.{}"))) '
+    return top + "".join(f"{own.format(f.symbol)}{f.prototype} {{ {f.body} }}\n" for f in functions if f.body)
 
 
 def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[Function]:
     """The wrappers that C does not compile, for example an assignment to a struct with a const member."""
     # To an object, with Blood's flags: some errors only show up in code generation, and depend on the target.
-    flags = ["-ferror-limit=0", "-O3", *target.codegen_flags(), "-c", "-o", os.devnull, *cflags, "-x", "c", "-"]
+    flags = ["-ferror-limit=0", *target.codegen_flags(), "-c", "-o", os.devnull, *cflags, "-x", "c", "-"]
 
     def build(some):
-        return probes.clang(*flags, source=definitions(header, some))
+        # `blood test` compiles with -O0, which keeps dead code that -O3 drops.
+        for level in ("-O0", "-O3"):
+            if (r := probes.clang(level, *flags, source=definitions(header, some))).returncode:
+                break
+        return r
 
     def orphans(left, r):
         # An error inside an inline function of the header does not say which wrapper uses it.

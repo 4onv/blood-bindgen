@@ -128,7 +128,7 @@ blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [-
 
 - `--lib` is the linker name, as in `-lz`. Only `verify --link` checks it: it links a small C program, and says which
   functions the installed library lacks. `-L` is the folder of the library, if the linker does not find it.
-- `--pkg-config gobject-2.0` adds the `-I`, `-D` and `--lib` that `pkg-config` gives.
+- `--pkg-config gobject-2.0` adds the `-I`, `-D` and `--lib` that `pkg-config` gives, and `verify --link` uses its `-L`.
   For a library from Homebrew, add `-I /opt/homebrew/include`, and put
   `macos: Link { ld_flags: ["-L/opt/homebrew/lib"] }` in the `ffi` of your own package.
 - `generate` binds what `HEADER` itself declares. For declarations in included headers, use `--allow`: SDL2 needs

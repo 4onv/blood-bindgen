@@ -26,7 +26,7 @@ If a function is missing, look for its name in `report.json`:
 | `why` | What to do |
 |---|---|
 | `variadic` | Add `--variadic 'FUNCTION=TYPE,...'` for each call that you need, with `i32`, `u32`, `i64`, `u64`, `f64`, `str` or `ptr`. The function is `FUNCTION_TYPE_...` |
-| `inline`, `static inline`, `va_list`, `function-like macro`, `array parameter`, `returns a function pointer`, `pointer to a function pointer`, `no prototype`, `calling convention` | Write a C function with a plain signature that calls it (below) |
+| `inline`, `static inline`, `variadic function that needs a wrapper`, `va_list`, `function-like macro`, `array parameter`, `returns a function pointer`, `pointer to a function pointer`, `no prototype`, `calling convention` | Write a C function with a plain signature that calls it (below) |
 | `packed or aligned struct`, `packed or aligned union`, `anonymous struct`, `bit-field NAME in a union`, `const bit-field NAME`, `unaligned member NAME`, `const unaligned member NAME`, `empty struct`, `empty union`, `over 256 KiB` | Write C functions that read and write the value |
 | `by-value struct with bit-fields or packed members` | Write a C function that takes a pointer to it |
 | `callback without a fixed prototype`, `type NAME`, `by-value field of unsupported type NAME`, `zero-length array`, `clang loses bytes of this union when it is passed by value` | Write a C function that takes a pointer or plain values |
@@ -39,7 +39,7 @@ If a function is missing, look for its name in `report.json`:
 | `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
 | `name that is not ASCII` | Write the value in your code, under another name; for a struct, write C functions that read and write it |
 | `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
-| `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
+| `static variable`, `register variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
 | `a macro replaces the name`, `the wrapper symbol is taken` | With `--wrap`: write a C function with another name |
 | `the header defines NAME, which wrappers.c would define again` | Move the definition to a C file of the library, or write the C functions yourself |
 | `the pointer would outlive the call`, `the name is taken` | With `--wrap`: there is no `set_NAME`; write it in C |
@@ -100,6 +100,6 @@ a `str`: pass `std.ffi.CStr.from_str(X)?`, with `std.mem.Arena` provided.
 Functions are found by their symbol. A struct is paired with the C struct that the signatures put in its place, or else
 by an equal or similar name: confirm a guess with `--struct Blood=C`. `not_stated` lists what was not compared. `check`
 does not see `--wrap` symbols. It leaves `unchecked` a function that `fails`, and one with a type such as `gui.Rect`
-if no file given has `namespace gui`.
+that no file given declares. If two namespaces have a `Rect`, the report says `gui.Rect`, and so does `--struct`.
 
 To change blood-bindgen itself, read [CONTRIBUTING.md](CONTRIBUTING.md).

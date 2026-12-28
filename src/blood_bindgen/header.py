@@ -53,8 +53,9 @@ from .model import (
 cindex.c_interop_string.value = property(
     lambda s: None if (v := c_char_p.value.__get__(s)) is None else v.decode(errors="replace")
 )
-# libclang knows types that its Python bindings do not, such as _Float16 (32) and __bf16 (39): reading one would raise.
-for number in range(32, 40):
+# libclang knows types that its Python bindings do not, such as _Float16 (32), __bf16 (39) and what an Objective-C `id`
+# points to (161): reading one would raise.
+for number in (*range(32, 40), *range(161, 164)):
     with contextlib.suppress(ValueError):  # the bindings have it
         T(number)
 
@@ -85,7 +86,7 @@ def balanced(name: str, definitions: dict, known: dict) -> bool:
 
 
 # Files that `check` reads as another language than C, for their `extern "C"` functions.
-LANGUAGES = {x: "c++" for x in (".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx")}
+LANGUAGES = {x: "c++" for x in (".C", ".c++", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx")}
 LANGUAGES |= {".mm": "objective-c++", ".m": "objective-c"}
 
 # What `--variadic` takes, as (Param.how, type). C promotes the narrower types, so no function gets one there.
@@ -139,7 +140,8 @@ class Reader:
         for h in before:
             self.cflags += ["-include", h]
         self.lib = Library()
-        self.language = LANGUAGES.get(os.path.splitext(self.header)[1].lower(), "c")
+        suffix = os.path.splitext(self.header)[1]
+        self.language = LANGUAGES.get(suffix) or LANGUAGES.get(suffix.lower(), "c")  # `.C` is C++, and `.c` is C
         self.tu = self.parse()
         self.top = list(self.global_scope(self.tu.cursor))
         self.typedefs: dict[str, str] = {}  # struct USR -> typedef name
@@ -542,12 +544,19 @@ class Reader:
                 element, sizes = innermost(t)
             if not re.fullmatch(r"\w+", c.spelling, re.ASCII):
                 raise Skip("symbol that Blood cannot write")
+            if t.kind == T.VOID:  # `extern void _end;` only has an address
+                raise Skip(f"type {t.spelling}")
+            if c.storage_class == cindex.StorageClass.REGISTER:  # a setter would write the register itself
+                raise Skip("register variable")
             const = read_only(c.type) if element else t.is_const_qualified()
             value = First(const, fixed(self.pointee(element))) if element else self.result(c.type)
             # Every C file has its own copy of a static one, and an address in it may be of that copy.
             fixed_value = const and (isinstance(value, CString) or not pointers.holds_pointer(t))
             if c.storage_class == cindex.StorageClass.STATIC and not fixed_value:
                 raise Skip("static variable")
+            # The library does not export a hidden one.
+            if c.storage_class != cindex.StorageClass.STATIC and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
+                raise Skip("hidden symbol")
             self.lib.functions.append(wrap.getter(self.package, c, value, sizes))
         except Skip as e:
             self.skip(c.spelling, "variable", e)
@@ -557,7 +566,7 @@ class Reader:
         name = f"set_{c.spelling}"
         try:
             # Any function or variable of C, so that `set_x` never means something else than in C.
-            if name in self.linked or name in self.lib.macros:
+            if name in self.linked or name in self.lib.macros or any(x.name == name for x in self.lib.functions):
                 raise ValueError("the name is taken")
             self.lib.functions.append(wrap.setter(self.package, c, value, self.taken))
         except ValueError as e:
@@ -585,7 +594,7 @@ class Reader:
         found = []
         for shape in self.shapes[f.name]:
             name = "_".join([f.name, *shape])
-            if name in self.taken:
+            if name in self.taken or any(x.name == name for x in self.lib.functions):
                 self.skip(name, "function", Skip("the name is taken"))
                 continue
             used = {p.name for p in f.params}
@@ -621,7 +630,7 @@ class Reader:
                         raise Skip("no prototype")
                     if c.type.is_function_variadic():
                         self.matched.add(name)
-                        if static or name not in self.shapes:
+                        if name not in self.shapes:
                             raise Skip("variadic")
                     elif name in self.shapes:
                         raise Failure("--variadic cannot apply here", "the function has no `...`", [name])
@@ -641,6 +650,8 @@ class Reader:
                         raise Skip("symbol without the _ prefix")
                     f = Function(name, self.symbols[name], pointers.params(self, d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
+                        if name in self.shapes:  # a wrapper cannot pass on `...`
+                            raise Skip("variadic function that needs a wrapper")
                         wrap.function(self.package, d, f, self.taken)
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
                     if not re.fullmatch(r"\w+ [A-Za-z_][\w.]*", f"{name} {f.symbol}", re.ASCII):
