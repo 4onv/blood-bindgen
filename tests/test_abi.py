@@ -66,3 +66,17 @@ def test_functions_named_like_those_of_the_runtime(tmp_path):
     _, skipped = generated("double free(double x);\ndouble memcmp(double x);\ndouble strtod(double x);\n", tmp_path)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert (code, skipped) == (0, {}), out
+
+
+@needs_blood
+def test_two_names_of_one_symbol_each_match_their_own_declaration(tmp_path):
+    """glibc does this: `pthread_mutexattr_getrobust_np` is `__asm__` of `pthread_mutexattr_getrobust`."""
+    prefix = '"_" ' if target.apple() else ""
+    _, skipped = generated(
+        f'int get(const int *a);\nint get_np(int *a) __asm__({prefix}"get");\n'
+        f'int twice(int a);\ndouble twice_double(double a) __asm__({prefix}"twice");\n'
+        f'int say(const char *f);\nint say_more(const char *f, ...) __asm__({prefix}"say");\n',
+        tmp_path,
+    )
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert (code, out.get("functions_checked"), skipped) == (0, 5, {"say_more": "variadic"}), out

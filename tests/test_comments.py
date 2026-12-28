@@ -34,6 +34,14 @@ CASES = {
     "crlf_line_comment": ("// hello \\\r\nworld\r\nvoid f(void);\r\n", {"f": "hello  world"}),
     "form_feed": ("/* a\x0cb\u2028c */\nvoid f(void);\n", {"f": "a b c"}),
     "empty_block": ("/**/\nvoid f(void);\n/***/\nvoid g(void);\n", {}),
+    "block_before_line_comment": (
+        "/* Adds two integers. */ // NOLINT\nint add(int a, int b);\n",
+        {"add": "Adds two integers."},
+    ),
+    "multiline_block_before_line_comment": (
+        "/* Adds two integers.\n * Returns their sum.\n */ // NOLINT\nint add(int a, int b);\n",
+        {"add": "Adds two integers.\nReturns their sum."},
+    ),
     "two_fields": (
         "struct s {\n int x, /* of x */\n  y; /* of y */\n};\n",
         {("s", "x"): "of x", ("s", "y"): "of y"},
@@ -49,6 +57,10 @@ CASES = {
         {"B": "of B"},
     ),
     "one_line_enum": ("/* The actions. A, B. */\nenum e { A, B, C };\n\nint x;\n", {}),
+    "comment_before_enum_closer": (
+        "enum one { A1, /**< first */ B1 /**< second */ }; /* A choice. */\n",
+        {"A1": "first", "B1": "second"},
+    ),
     "enumerators_on_a_line": ("enum e {\n /* The first two */\n A, B,\n\n C\n};\n", {}),
     "macro_fields": (
         "#define COMMON int a; int b\nstruct s {\n /* shared */\n COMMON;\n};\n",
@@ -127,6 +139,38 @@ CASES = {
     "markers": (
         "".join(f"int f{i}(void); // generated\n" for i in range(3)) + "int g(void); // slow\n",
         {"g": "slow"},
+    ),
+    "deprecated_marker": (
+        "".join(f"void old{i}(void) __attribute__((deprecated));\n" for i in range(3)),
+        {f"old{i}": "Deprecated." for i in range(3)},
+    ),
+    "deprecated_no_comment": (
+        '__attribute__((deprecated("use draw"))) int old_draw(int a);\n',
+        {"old_draw": "Deprecated."},
+    ),
+    "deprecated_with_comment": (
+        "/* Old. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Old.\nDeprecated."},
+    ),
+    "deprecated_redeclared": (
+        "/** Draw a line. */\nvoid old(void);\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Draw a line.\nDeprecated."},
+    ),
+    "deprecated_plain_note": (
+        "/* Deprecated. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Deprecated."},
+    ),
+    "deprecated_with_replacement": (
+        "/* Deprecated. Use draw2 instead. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Deprecated. Use draw2 instead."},
+    ),
+    "deprecated_inline_label": (
+        "/* Draw a line. Deprecated: use draw2 instead. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Draw a line. Deprecated: use draw2 instead."},
+    ),
+    "deprecated_with_note": (
+        "/** Draws. @deprecated use new. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Draws.\nDeprecated: use new."},
     ),
 }
 

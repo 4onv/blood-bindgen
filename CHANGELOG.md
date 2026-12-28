@@ -2,7 +2,31 @@
 
 ## Unreleased
 
-- `check` compares the enumerators of a top-level `extern "C"` enum in C++ and Objective-C files. By @FuzzyLogic112.
+- On PyPI: `pip install blood-bindgen`.
+- `generate` binds function-alias macros (such as `#define EVP_MD_size EVP_MD_get_size`) and enum array parameters.
+- `check` adds `--std` (e.g. `c++20`, `c2x`), handles `__asm__` and `#pragma redefine_extname` redeclarations, C++
+  character types (`char8_t`, `char16_t`, `char32_t`, `wchar_t`), homonymous C++ structs, and `@target` on macOS.
+- `verify` handles multiple C declarations that share one `__asm__` symbol (such as glibc's
+  `pthread_mutexattr_getrobust_np` with `-D_GNU_SOURCE`).
+- Examples for `expat` (XML parsing with `@c_fn` callbacks) and `libpng` (writing and reading a PNG).
+- `check` validates types after `...` in variadic functions, checks non-copyable C++ structs, `static`/`hidden`/unavailable
+  declarations, Objective-C object pointers, constant types, and ambiguous struct names across namespaces; the GitHub
+  Action isolates Python with `-I`/`-P` and reports malformed arguments cleanly.
+- `--pkg-config` supports spaced flags (`-I`, `-D`, `-l`, `-include`), non-ASCII paths, user `-D` precedence, and passes
+  `-L` folders to `verify --link`; `verify --link` catches missing weak symbols, compiles wrappers with Blood's target
+  flags, and handles headers that declare `main`.
+- `generate --wrap` handles array parameters (`[n]`, `[static 4]`) and `noreturn` attributes, skips hidden/`register`/`void`
+  variables and variadic functions that need a wrapper, puts each ELF wrapper in its own section, and checks wrappers
+  with `-O0` as well as `-O3`.
+- `generate --variadic` skips duplicate generated names instead of emitting colliding functions.
+- `generate --wrap` binds global arrays of arrays, as a pointer to the first element. The doc says the size.
+- An example that runs a Lua script.
+- `generate` marks deprecated C functions with `Deprecated.` in their docs unless a deprecation note is already there.
+  By @shumaimai.
+- A second C comment on the same line no longer replaces the documentation above a declaration. By @shi1720.
+- `generate` keeps a trailing Doxygen comment on the final enumerator before the closing brace. By @AnkitPandit120.
+- A pragma in the header that makes errors of warnings no longer stops `generate` and `check`. By @Anshieee.
+- `check` compares the global enumerators of C++ and Objective-C files, also those in `extern "C"`. By @FuzzyLogic112.
 
 ## 0.4.0
 

@@ -69,7 +69,7 @@ It works on 62 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [15,
 
 ## Install
 
-If you have Blood and clang: `pip install git+https://github.com/DiegoCraft26/blood-bindgen`.
+If you have Blood and clang: `pip install blood-bindgen`.
 
 From nothing, on Ubuntu 24.04:
 
@@ -78,7 +78,7 @@ sudo apt-get install clang git curl python3-venv
 curl -fsSLO https://raw.githubusercontent.com/anomalyco/blood/v0.0.25/tools/install/install.sh
 sh install.sh --version 0.0.25
 python3 -m venv ~/.venvs/blood-bindgen
-~/.venvs/blood-bindgen/bin/pip install git+https://github.com/DiegoCraft26/blood-bindgen
+~/.venvs/blood-bindgen/bin/pip install blood-bindgen
 export PATH="$HOME/.venvs/blood-bindgen/bin:$HOME/.blood/bin:$PATH"
 ```
 
@@ -123,12 +123,12 @@ blood-bindgen generate HEADER --name NAME -o DIR [--lib LIB] [--allow GLOB]
                        [--variadic FUNCTION=TYPE,...] [--pkg-config NAME]
 blood-bindgen verify DIR [--link] [-L DIR]
 blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [--struct BLOOD=C]
-                    [--pkg-config NAME]
+                    [--pkg-config NAME] [--std STD]
 ```
 
 - `--lib` is the linker name, as in `-lz`. Only `verify --link` checks it: it links a small C program, and says which
   functions the installed library lacks. `-L` is the folder of the library, if the linker does not find it.
-- `--pkg-config gobject-2.0` adds the `-I`, `-D` and `--lib` that `pkg-config` gives.
+- `--pkg-config gobject-2.0` adds the `-I`, `-D` and `--lib` that `pkg-config` gives, and `verify --link` uses its `-L`.
   For a library from Homebrew, add `-I /opt/homebrew/include`, and put
   `macos: Link { ld_flags: ["-L/opt/homebrew/lib"] }` in the `ffi` of your own package.
 - `generate` binds what `HEADER` itself declares. For declarations in included headers, use `--allow`: SDL2 needs
@@ -139,7 +139,7 @@ blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [-
 - Run `verify` from the same folder as `generate`.
 - `--wrap` also binds `static inline` functions, functions that return a function pointer or take a pointer to one, and
   global variables. `counter` is read with `C.counter()` and, unless it is `const`, written with `C.set_counter(x)`. An
-  array gives a pointer to its first element. Generate on the system that builds the package. Blood can pass a function
+  array gives a pointer to its first element, also if it is an array of arrays. Generate on the system that builds the package. Blood can pass a function
   pointer back to C, but cannot call it.
 
 `DIR` gets `package.blood`, `src/bindings.blood`, `report.json` and, with `--wrap`, `native/wrappers.c`. `generate`
@@ -159,8 +159,7 @@ and result of every function, and compares every constant, floats bit by bit.
 
 ## Calling C
 
-Functions and constants keep their C names. A function-like macro or an alias is left out: GMP's `mpz_init` is bound
-as `C.__gmpz_init`.
+Functions and constants keep their C names. A function-like macro is left out.
 
 C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Make those in C memory, with `calloc`,
 `malloc` or `strdup`, declared in your own package and listed in its `ffi` symbols, as the
@@ -305,8 +304,9 @@ A library that does not work is the best bug report.
 Want to help? Start with a [good first issue](https://github.com/DiegoCraft26/blood-bindgen/labels/good%20first%20issue).
 
 Thanks to those who already did: @dmulizhihui, [@FuzzyLogic112](https://github.com/FuzzyLogic112),
-[@ZZ-ux16](https://github.com/ZZ-ux16), [@gravion-ux](https://github.com/gravion-ux) and
-[@Anshieee](https://github.com/Anshieee).
+[@ZZ-ux16](https://github.com/ZZ-ux16), [@gravion-ux](https://github.com/gravion-ux),
+[@Anshieee](https://github.com/Anshieee), [@shi1720](https://github.com/shi1720),
+[@shumaimai](https://github.com/shumaimai) and [@AnkitPandit120](https://github.com/AnkitPandit120).
 
 ## License
 

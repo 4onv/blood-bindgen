@@ -1,0 +1,6 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    ffi: Ffi { symbols: ["calloc", "free"] }
+    deps: [Dep { name: "png", source: .Path { path: "../png" }, allow_ffi: true }]
+}

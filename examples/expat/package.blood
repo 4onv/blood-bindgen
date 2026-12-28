@@ -1,0 +1,6 @@
+Package {
+    name: "app"
+    entry: "app.main"
+    ffi: Ffi { symbols: ["calloc", "free", "app_on_start", "app_on_end", "app_on_text", "XML_SetUserData", "XML_SetElementHandler", "XML_SetCharacterDataHandler"] }
+    deps: [Dep { name: "expat", source: .Path { path: "../expat" }, allow_ffi: true }]
+}

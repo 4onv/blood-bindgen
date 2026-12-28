@@ -5,6 +5,7 @@ import re
 import textwrap
 from collections import Counter, defaultdict
 
+from clang.cindex import AvailabilityKind
 from clang.cindex import CursorKind as K
 
 # Strings and numbers are matched so that a `//` in one, or the `'` of `1'000`, does not hide a comment.
@@ -66,7 +67,7 @@ class Source:
         code = bytearray(data)
         self.on: dict[int, list] = defaultdict(list)  # line -> (start, end, text) of each comment that starts there
         self.first: dict[int, tuple] = {}  # line -> the first of them
-        self.last: dict[int, tuple] = {}  # line -> the comment that ends there
+        self.first_ending: dict[int, tuple] = {}  # line -> the first comment that ends there
         for m in TOKEN.finditer(data):
             if m[0][:1] != b"/":
                 continue
@@ -80,7 +81,7 @@ class Source:
             c = (m.start(), m.end(), comment.replace("\r\n", "\n"))
             self.on[self.line(c[0])].append(c)
             self.first.setdefault(self.line(c[0]), c)
-            self.last[self.line(c[1] - 1)] = c
+            self.first_ending.setdefault(self.line(c[1] - 1), c)
         self.data, self.code, self.raw = data, bytes(code), data.split(b"\n")
         self.lines = [line.strip() for line in self.code.split(b"\n")]
         self.preprocessor, continued = set(), False
@@ -109,7 +110,7 @@ class Source:
     def above(self, line: int) -> list[str]:
         """The comment that touches the line from above: one block, or a run of `//` lines."""
         found, i, column = [], line - 1, -1
-        while (c := self.last.get(i)) and self.alone(c) and not TRAILING_ONLY.match(c[2]):
+        while (c := self.first_ending.get(i)) and self.alone(c) and not TRAILING_ONLY.match(c[2]):
             if self.continued(self.line(c[0])):
                 break
             if c[2].startswith("/*"):
@@ -117,7 +118,7 @@ class Source:
             # A `//` line under the `//` of some code, in the same column, continues that one.
             if self.column(c[0]) != column:  # else the line below already looked
                 top, column = i - 1, self.column(c[0])
-                while (p := self.last.get(top)) and p[2].startswith("//") and self.column(p[0]) == column:
+                while (p := self.first_ending.get(top)) and p[2].startswith("//") and self.column(p[0]) == column:
                     if not self.alone(p):
                         return found[::-1]
                     top -= 1
@@ -139,6 +140,16 @@ class Source:
         comma = rest.find(b",") if b"," in closers else -1
         if comma >= 0 and re.match(rb"\s*/[/*]", self.data[end + comma + 1 : end + len(rest)]):
             found = comma
+        if found >= 0 and rest[found] == ord("}"):
+            brace = end + found
+            for start, stop, text in self.on.get(line, ()):
+                if (
+                    end <= start < stop <= brace
+                    and TRAILING_ONLY.match(text)
+                    and not self.data[end:start].strip()
+                    and not self.data[stop:brace].strip()
+                ):
+                    return [text], line
         if found >= 0:
             end += found + 1
         elif closers and not rest.strip():
@@ -317,10 +328,15 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
     """{(kind, name) or ("field", struct, field): text}, for the functions, constants and structs in `names`."""
     sources: dict[str, Source] = {}
     docs: dict[tuple, str] = {}
+    deprecated: set[tuple] = set()
 
     def add(key: tuple, cursor, kind: str):
         file = cursor.extent.start.file
-        if not file or key in docs or key[1] not in names:
+        if not file or key[1] not in names:
+            return
+        if kind == "function" and cursor.availability == AvailabilityKind.DEPRECATED:
+            deprecated.add(key)
+        if key in docs:
             return
         if file.name not in sources:
             sources[file.name] = Source(file.name)
@@ -363,4 +379,11 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
                 add(("struct", records.get(d.get_usr(), "")), c, "typedef")
     # One word on many functions is a build marker, as `generated` in ncurses.
     markers = Counter(v for k, v in docs.items() if k[0] == "function" and " " not in v)
-    return {k: v for k, v in docs.items() if k[0] != "function" or markers[v] < 3}
+    found = {k: v for k, v in docs.items() if k[0] != "function" or markers[v] < 3}
+    # Add the note after filtering so three deprecated functions do not lose it as a build marker.
+    for key in sorted(deprecated):
+        doc = found.get(key, "")
+        if "Deprecated:" in doc or any(line.startswith("Deprecated.") for line in doc.splitlines()):
+            continue
+        found[key] = f"{doc}\nDeprecated." if doc else "Deprecated."
+    return found
