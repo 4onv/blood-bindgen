@@ -3,8 +3,8 @@
 ## Unreleased
 
 - On PyPI: `pip install blood-bindgen`.
-- `check` compares constants (`#define`, scalar `constexpr`/`const`, enumerators) in C++ and Objective-C++ files, and
-  marks contradictory `__asm__` declarations `unchecked` regardless of order.
+- `check` compares the constants of C++ and Objective-C files: `#define`, scalar `constexpr`/`const` and enumerators. It
+  leaves contradictory `__asm__` declarations `unchecked` in any order.
 - `generate` keeps `typedef`-aligned structs/unions opaque and skips `transparent_union` values when C passes them
   differently from their first member; `abi` tightens stack-passed struct checks.
 - `probes` runs constant re-checks and rejection probes in parallel, cutting `test_libraries` time by ~16% with
@@ -32,6 +32,7 @@
 - A second C comment on the same line no longer replaces the documentation above a declaration. By @shi1720.
 - `generate` keeps a trailing Doxygen comment on the final enumerator before the closing brace. By @AnkitPandit120.
 - A pragma in the header that makes errors of warnings no longer stops `generate` and `check`. By @Anshieee.
+- `check` compares the global enumerators of C++ and Objective-C files, also those in `extern "C"`. By @FuzzyLogic112.
 
 ## 0.4.0
 

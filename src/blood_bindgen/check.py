@@ -159,21 +159,21 @@ def homonyms(cursor) -> set[str]:
     return {name for name, records in found.items() if len(records) > 1 and not all(map(plain, records.values()))}
 
 
-def scoped(cursor, prefix: str = "", extern: bool = False):
-    """(qualified name, cursor, in extern "C") of each constant and enumerator that C++ has at namespace scope."""
+def scoped(cursor, prefix: str = ""):
+    """(qualified name, cursor) of each constant and enumerator that C++ has at namespace scope."""
     for c in cursor.get_children():
         kind = comments.kind(c)
         if kind == K.NAMESPACE:  # one without a name adds nothing to a qualified name
             named = c.spelling and not c.is_anonymous()
-            yield from scoped(c, f"{prefix}::{c.spelling}" if named else prefix, extern)
-        elif kind in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL):
-            yield from scoped(c, prefix, True)
+            yield from scoped(c, f"{prefix}::{c.spelling}" if named else prefix)
+        elif kind in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL):  # `extern "C"` is not a scope
+            yield from scoped(c, prefix)
         elif kind == K.ENUM_DECL and not c.is_scoped_enum():
-            yield from ((f"{prefix}::{e.spelling}", e, extern) for e in c.get_children())
+            yield from ((f"{prefix}::{e.spelling}", e) for e in c.get_children())
         elif kind == K.VAR_DECL and innermost(c.type)[0].is_const_qualified():
             if c.semantic_parent != c.lexical_parent:  # defines a member of a class or of another namespace
                 continue
-            yield f"{prefix}::{c.spelling}", c, False
+            yield f"{prefix}::{c.spelling}", c
 
 
 # C++ has no `_Generic`, so templates name the kind: 0 is not a number. `constexpr` makes clang compute each value
@@ -259,10 +259,10 @@ def evaluate_cpp(reader: Reader, exprs: list[str]) -> dict:
 def cpp_names(reader: Reader, wanted: list, macros: dict):
     """(name -> cursor, name -> expression, name -> why not compared) for the constants of a C++ file."""
     declared: dict[str, dict] = {}
-    for qualified, c, extern in scoped(reader.tu.cursor):
+    for qualified, c in scoped(reader.tu.cursor):
         system = cindex.conf.lib.clang_Location_isInSystemHeader(c.location)
         if c.spelling in wanted and not (system and qualified.count("::") > 1):  # not the insides of `std`
-            declared.setdefault(c.spelling, {})[qualified] = c, extern
+            declared.setdefault(c.spelling, {})[qualified] = c
     test = "".join(f"#ifdef {n}\nbindgen_defined_{n}\n#endif\n" for n in macros)
     args = ["-E", "-P", *reader.cflags, "-x", reader.language, "-"]
     out = probes.clang(*args, source=f'#include "{reader.header}"\n{test}').stdout
@@ -282,9 +282,8 @@ def cpp_names(reader: Reader, wanted: list, macros: dict):
         elif len(found) > 1:
             theirs[name], why[name] = macro, f"C++ has {' and '.join(sorted(found))}"
         elif found:
-            ((qualified, (c, extern)),) = found.items()
-            if not (extern and c.kind == K.ENUM_CONSTANT_DECL):  # enums in `extern "C"` are not compared yet
-                theirs[name], exprs[name] = c, qualified
+            ((qualified, c),) = found.items()
+            theirs[name], exprs[name] = c, qualified
     return theirs, exprs, why
 
 
@@ -1253,7 +1252,7 @@ def constants(reader: Reader, ours: list[source.Constant]):
     """(constant, kind, more of its entry) of each that has the name of a macro or an enumerator."""
     wanted, theirs = dict.fromkeys(c.name for c in ours), {}  # in the order of the files, so that runs agree
     cpp = "++" in reader.language
-    if reader.language not in ("c", "c++", "objective-c++") or not wanted:
+    if not wanted:
         return
     for c in reader.top:
         macro = c.kind == K.MACRO_DEFINITION and c.spelling in wanted and c.location.file
@@ -1273,7 +1272,8 @@ def constants(reader: Reader, ours: list[source.Constant]):
         found = [replace(got[x], name=n) for n, x in exprs.items() if x in got]
         rejected |= {n: "not a number or a string that C++ can compute" for n, x in exprs.items() if x not in got}
     else:
-        found, rejected = probes.evaluate_constants(reader.header, reader.cflags, names)
+        cflags = [*reader.cflags, *(["-x", reader.language] if reader.language != "c" else [])]
+        found, rejected = probes.evaluate_constants(reader.header, cflags, names)
     values, folder = {c.name: c for c in found}, pathlib.Path(reader.header).parent
     for c in ours:
         if c.name in rejected:
@@ -1288,10 +1288,12 @@ def constants(reader: Reader, ours: list[source.Constant]):
             differ = f"Blood has {c.value!r}, C has {shown(theirs_is)}"
             # In a namespace of C++ it may be another constant than the one that Blood means.
             inside = cpp and exprs[c.name].count("::") > 1
-            # A name such as `BUFSIZ` may come from any header that this one includes, and `MAX` in a source file is
-            # its own business.
+            # A name such as `BUFSIZ` may come from any header that this one includes, and a macro `MAX` in a source
+            # file is its own business. An enumerator of that file is not: a shim declares them for its callers.
             near = file == reader.header or folder.name != "include" and pathlib.Path(file).parent == folder
-            sure = near and not inside and pathlib.Path(reader.header).suffix.lower() not in SOURCES
+            enumerator = theirs[c.name].kind == K.ENUM_CONSTANT_DECL and file == reader.header
+            shared = enumerator or pathlib.Path(reader.header).suffix.lower() not in SOURCES
+            sure = near and not inside and shared
             if sure and not close(c, theirs_is):
                 yield c, "incorrect", {"differences": [differ]}
             else:
