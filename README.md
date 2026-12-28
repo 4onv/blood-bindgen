@@ -159,8 +159,7 @@ and result of every function, and compares every constant, floats bit by bit.
 
 ## Calling C
 
-Functions and constants keep their C names. A function-like macro or an alias is left out: GMP's `mpz_init` is bound
-as `C.__gmpz_init`.
+Functions and constants keep their C names. A function-like macro is left out.
 
 C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Make those in C memory, with `calloc`,
 `malloc` or `strdup`, declared in your own package and listed in its `ffi` symbols, as the

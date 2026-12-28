@@ -7,6 +7,7 @@ import re
 import subprocess
 from collections import Counter
 from ctypes import c_char_p
+from dataclasses import replace
 from itertools import count
 
 from clang import cindex
@@ -531,9 +532,26 @@ class Reader:
             else:
                 values.append(name)
         constants, rejected = probes.evaluate_constants(self.header, self.cflags, values)
+        calls = {n for n, m in definitions.items() if function_like(m)}
+        for name in self.function_aliases([n for n, why in rejected.items() if why == "function alias"], calls):
+            del rejected[name]
         for name, why in rejected.items():
             self.skip(name, "macro", Skip(why))
         self.lib.constants += constants
+
+    def function_aliases(self, macros: list[str], calls: set[str]) -> list[str]:
+        """Bind the macros that only rename a function, as `#define EVP_MD_size EVP_MD_get_size` does."""
+        # Not the wrapped ones: their symbol is not the one of the function that the macro names.
+        # Nor one that a function-like macro covers: in C, a call of the alias would run the macro.
+        bound = {f.name: f for f in self.lib.functions if not f.body and f.name not in calls}
+        if not macros:
+            return []
+        source = f'#include "{self.header}"\n' + "".join(f'"{n}" {n}\n' for n in macros)
+        lines = re.findall(r'^"(\w+)" (\w+)$', probes.preprocess(source, self.cflags), re.M | re.ASCII)
+        found = [(name, bound[target]) for name, target in lines if target in bound]
+        # `variadic` is the C name that `verify` asks clang for: it #undefs every macro first.
+        self.lib.functions += [replace(f, name=name, variadic=f.name) for name, f in found]
+        return [name for name, _ in found]
 
     def variable(self, c):
         """A function that reads a global variable, and one that writes it unless it is const."""

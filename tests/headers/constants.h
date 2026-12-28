@@ -1,4 +1,4 @@
-// skipped: ALIAS: function alias
+// has: fn ALIAS() -> i32 = "now"
 // skipped: ARRAY: pointer
 // skipped: CALL: not a constant
 // skipped: counter: global variable
