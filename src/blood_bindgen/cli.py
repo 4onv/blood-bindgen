@@ -2,8 +2,11 @@
 
 import argparse
 import importlib
+import itertools
 import json
+import os
 import pathlib
+import re
 import shlex
 import subprocess
 import sys
@@ -79,25 +82,42 @@ def pkg_config(a):
     if not names:
         return
     try:
-        r = subprocess.run(["pkg-config", "--cflags", "--libs", *names], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["pkg-config", "--cflags", "--libs", *names], capture_output=True, timeout=60)
     except OSError as e:
         raise Failure("pkg-config is not available", "install it, or pass -I, -D and --lib", [str(e)]) from e
     if r.returncode:
         fix = "check the name with `pkg-config --list-all`, or add its folder to PKG_CONFIG_PATH"
-        raise Failure("pkg-config failed", fix, r.stderr.strip().splitlines())
-    lists = {"-I": "include", "-D": "define", "-l": "lib"}
-    flags = iter(shlex.split(r.stdout))
+        raise Failure("pkg-config failed", fix, r.stderr.decode(errors="replace").strip().splitlines())
+    lists = {"-I": "include", "-D": "define", "-l": "lib", "-include": "before"}
+    # It escapes each byte that is not ASCII on its own, so decode after unquoting.
+    flags = iter(os.fsdecode(f.encode("latin-1")) for f in shlex.split(r.stdout.decode("latin-1")))
+    mine = {d.partition("=")[0] for d in a.define}  # the user's -D wins
+    folders = []
     for flag in flags:
-        kind, value = flag[:2], flag[2:]
-        if flag == "-isystem":
-            kind, value = "-I", next(flags, "")
+        if flag.startswith("-isystem"):
+            kind, value = "-I", flag.removeprefix("-isystem") or next(flags, "")
+        elif flag in (*lists, "-L"):  # the value is the next word
+            kind, value = flag, next(flags, "")
+        else:
+            kind, value = flag[:2], flag[2:]
+        if kind == "-D" and value.partition("=")[0] in mine:
+            continue
+        if kind == "-L" and hasattr(a, "lib"):
+            folders.append(value)
+            continue
         given = getattr(a, lists.get(kind, ""), None)
-        if kind not in lists:
+        if kind not in lists or (kind == "-l" and value.startswith(":")):  # Blood takes names, not files
             ignored.append(flag)
         elif given is not None and value not in given:  # `check` links nothing
             setattr(a, lists[kind], [*given, value])
-    if ignored and hasattr(a, "lib"):
+    if not hasattr(a, "lib"):  # `check` links nothing, but what changes how C compiles still counts
+        ignored = [f for f in ignored if f.startswith(("-U", "-idirafter", "-iquote"))]
+    if ignored:
         print("blood-bindgen: ignored from pkg-config:", *ignored, file=sys.stderr)
+    if folders:
+        a.folders = list(dict.fromkeys(folders))  # for `verify --link`
+        hint = "if Blood does not find the library, set LIBRARY_PATH to these folders of pkg-config:"
+        print(f"blood-bindgen: {hint}", os.pathsep.join(a.folders), file=sys.stderr)
 
 
 def generate(a) -> dict:
@@ -132,22 +152,42 @@ def verify(a) -> dict:
     try:
         options = json.loads((folder / "report.json").read_text())["options"]
         header = pathlib.Path(options["header"])
-        for k in ("name", "lib", "allow", "include", "define", "before"):
-            options[k]
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        raise Failure("report.json not found or invalid", "pass the folder that `generate -o` wrote", [str(e)]) from e
+        lists = [options[k] for k in ("lib", "allow", "include", "define", "before")]
+        lists += [options.get(k, []) for k in ("pointer", "array", "variadic", "folders")]
+        texts = itertools.chain([options["name"]], *lists)
+        if not all(isinstance(x, list) for x in lists) or not all(isinstance(x, str) for x in texts):
+            raise TypeError("an option has the wrong type")
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:
+        fix = "pass the folder that `generate -o` wrote, or run generate again"
+        raise Failure("report.json not found or invalid", fix, [str(e)]) from e
     if not header.is_file():
         raise Failure("header not found", "run verify from the folder where you ran generate", [options["header"]])
     reader, lib = read(options, docs=False)
     done = module("verify").verify(folder, options["name"], reader, options["lib"], lib)
+    # Blood reads `libs` only to link, so ask here what it would say.
+    if bad := [x for x in options["lib"] if ".." in x or not re.fullmatch(r"[\w.+][\w.+-]*", x, re.ASCII)]:
+        raise Failure("Blood rejects a --lib", "generate again with the linker name, as z for -lz", bad, code=1)
     if a.link:
-        done["linked"] = module("verify").link(reader.header, reader.cflags, options["lib"], a.folders, lib)
+        folders = [*a.folders, *options.get("folders", [])]
+        done["linked"] = module("verify").link(reader.header, reader.cflags, options["lib"], folders, lib)
+    elif a.folders:
+        print("blood-bindgen: -L does nothing without --link", file=sys.stderr)
     return done
 
 
 def check(a) -> dict:
     pkg_config(a)
     return module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct)
+
+
+def say(stream, *lines: str) -> bool:
+    """False if nobody can read `stream`: it is closed or full."""
+    try:
+        print(*lines, sep="\n", file=stream, flush=True)
+    except OSError:  # Python would complain again when it flushes at exit
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+        return False
+    return True
 
 
 def main(argv=None):
@@ -173,6 +213,7 @@ def main(argv=None):
             },
         )
     if "error" in result:
-        print(f"blood-bindgen: {result['error']}. {result['fix']}", *result["details"], sep="\n", file=sys.stderr)
-    print(json.dumps(result))
+        say(sys.stderr, f"blood-bindgen: {result['error']}. {result['fix']}", *result["details"])
+    if not say(sys.stdout, json.dumps(result)):
+        code = code or 2
     sys.exit(code)

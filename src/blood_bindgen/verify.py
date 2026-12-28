@@ -63,22 +63,41 @@ MISSING = re.compile(
 )  # GNU ld and gold, lld, Apple's
 
 
+def weak(program: str, flags: list[str]) -> dict[str, str]:
+    """What `program` declares weak, and `__thread` if it is: the linker takes it as 0 if no library has it."""
+    ir = probes.clang(*flags, "-S", "-emit-llvm", "-o", "-", "-x", "c", "-", source=program).stdout
+    name = rf'@"?(?:\\01{"_" if target.apple() else ""})?([\w.$]+)'  # \01: a name from __asm__
+    declared = re.compile(rf"^(?:declare extern_weak [^@]*{name}|{name}\S* = extern_weak (thread_local)?)", re.M)
+    return {m[1] or m[2]: "__thread " if m[3] else "" for m in declared.finditer(ir)}
+
+
 def link(header: str, cflags: list[str], libs: list[str], folders: list[str], lib: Library) -> int:
     """Link a program that uses the address of every function, as Blood would only do for those that are called."""
     names = list(dict.fromkeys(f.symbol if f.body else f.variadic or f.name for f in lib.functions))
     undefine = "".join(f"#undef {n}\n" for n in names)
     table = ", ".join(f"(void *){n}" for n in names)
     program = f"{wrap.definitions(header, lib.functions)}{undefine}void *bindgen_table[] = {{{table}}};\n"
-    program += "#undef main\nint main(void) { return !bindgen_table[0]; }\n"
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
         given = [*(f"-L{pathlib.Path(p).absolute()}" for p in folders), *(f"-l{x}" for x in libs)]
-        arguments = [*cflags, "-x", "c", "-", "-x", "none", "-o", f"{tmp}/linked", *given]
+        flags = [*target.codegen_flags(), *cflags]  # Blood's, which the wrappers may need
+        wanted = {n for f in lib.functions for n in (f.symbol, f.name, f.variadic, f.variable)}
+        # A second file, which the header cannot change: it has `main`, and asks for each weak symbol.
+        prefix = "_" if target.apple() else ""
+        found = [(n, thread) for n, thread in weak(program, flags).items() if n in wanted]
+        strong = "".join(
+            f'extern {thread}char bindgen_{i}[] __asm__("{prefix}{n}");\n' for i, (n, thread) in enumerate(found)
+        )
+        uses = "".join(f"to[{i}] = bindgen_{i}; " for i in range(len(found)))
+        strong += f"void bindgen_strong(void **to) {{ {uses}}}\nint main(void) {{ return 0; }}\n"
+        pathlib.Path(tmp, "main.i").write_text(strong)
+        second = ["-x", "cpp-output", f"{tmp}/main.i"]  # no -include of the user gets in
+        arguments = [*flags, "-x", "c", "-", *second, "-x", "none", "-o", f"{tmp}/linked", *given]
         r = probes.clang(*arguments, source=program, env={**os.environ, "LC_ALL": "C"})
     if not r.returncode:
         return len(names)
     if absent := sorted({a or b for a, b in MISSING.findall(r.stderr)}):
         more = [f"and {len(absent) - 20} more"] if len(absent) > 20 else []
-        fix = "pass the header of the installed version, or generate again with the right --lib"
+        fix = "pass the header of the installed version, or generate again with each --lib that it needs"
         raise Failure("the library does not have some functions", fix, absent[:20] + more, code=1)
     fix = "install the library, pass its folder with -L, or generate again with the right --lib"
     raise Failure("the library could not be linked", fix, r.stderr.strip().splitlines()[-10:], code=1)
