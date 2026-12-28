@@ -83,9 +83,12 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         given = [*(f"-L{pathlib.Path(p).absolute()}" for p in folders), *(f"-l{x}" for x in libs)]
         flags = [*target.codegen_flags(), *cflags]  # Blood's, which the wrappers may need
         wanted = {n for f in lib.functions for n in (f.symbol, f.name, f.variadic, f.variable)}
-        # A second file, which the header cannot change: it has `main`, and asks for each weak symbol.
+        # A second file, which the header cannot change: it has `main`, and asks strongly for every symbol.
         prefix = "_" if target.apple() else ""
-        found = [(n, thread) for n, thread in weak(program, flags).items() if n in wanted]
+        weak_syms = weak(program, flags)
+        direct = dict.fromkeys(f.symbol for f in lib.functions if not f.body and f.symbol != "main")
+        vars_weak = [(n, thread) for n, thread in weak_syms.items() if n in wanted and n not in direct]
+        found = [*((n, "") for n in direct), *vars_weak]
         strong = "".join(
             f'extern {thread}char bindgen_{i}[] __asm__("{prefix}{n}");\n' for i, (n, thread) in enumerate(found)
         )
