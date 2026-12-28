@@ -373,6 +373,7 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
     # Add the note after filtering so three deprecated functions do not lose it as a build marker.
     for key in sorted(deprecated):
         doc = found.get(key, "")
-        if "Deprecated:" not in doc and "Deprecated." not in doc.splitlines():
-            found[key] = f"{doc}\nDeprecated." if doc else "Deprecated."
+        if "Deprecated:" in doc or any(line.startswith("Deprecated.") for line in doc.splitlines()):
+            continue
+        found[key] = f"{doc}\nDeprecated." if doc else "Deprecated."
     return found

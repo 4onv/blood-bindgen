@@ -148,6 +148,14 @@ CASES = {
         "/* Deprecated. */\nvoid old(void) __attribute__((deprecated));\n",
         {"old": "Deprecated."},
     ),
+    "deprecated_with_replacement": (
+        "/* Deprecated. Use draw2 instead. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Deprecated. Use draw2 instead."},
+    ),
+    "deprecated_inline_label": (
+        "/* Draw a line. Deprecated: use draw2 instead. */\nvoid old(void) __attribute__((deprecated));\n",
+        {"old": "Draw a line. Deprecated: use draw2 instead."},
+    ),
     "deprecated_with_note": (
         "/** Draws. @deprecated use new. */\nvoid old(void) __attribute__((deprecated));\n",
         {"old": "Draws.\nDeprecated: use new."},
