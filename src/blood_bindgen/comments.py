@@ -139,6 +139,16 @@ class Source:
         comma = rest.find(b",") if b"," in closers else -1
         if comma >= 0 and re.match(rb"\s*/[/*]", self.data[end + comma + 1 : end + len(rest)]):
             found = comma
+        if found >= 0 and rest[found] == ord("}"):
+            brace = end + found
+            for start, stop, text in self.on.get(line, ()):
+                if (
+                    end <= start < stop <= brace
+                    and TRAILING_ONLY.match(text)
+                    and not self.data[end:start].strip()
+                    and not self.data[stop:brace].strip()
+                ):
+                    return [text], line
         if found >= 0:
             end += found + 1
         elif closers and not rest.strip():

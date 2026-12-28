@@ -21,6 +21,7 @@
 - `check` suggests a similar name for a symbol that the header does not have. By @Anshieee.
 - `generate` translates the Doxygen commands in the middle of a line, such as `\since 1.2`. By @gravion-ux.
 - `generate` keeps comments such as `Count of registered functions.` By @ZZ-ux16.
+- `generate` keeps a trailing Doxygen comment on the final enumerator before the closing brace.
 
 ## 0.3.0
 

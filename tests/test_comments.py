@@ -57,6 +57,10 @@ CASES = {
         {"B": "of B"},
     ),
     "one_line_enum": ("/* The actions. A, B. */\nenum e { A, B, C };\n\nint x;\n", {}),
+    "comment_before_enum_closer": (
+        "enum one { A1, /**< first */ B1 /**< second */ }; /* A choice. */\n",
+        {"A1": "first", "B1": "second"},
+    ),
     "enumerators_on_a_line": ("enum e {\n /* The first two */\n A, B,\n\n C\n};\n", {}),
     "macro_fields": (
         "#define COMMON int a; int b\nstruct s {\n /* shared */\n COMMON;\n};\n",
