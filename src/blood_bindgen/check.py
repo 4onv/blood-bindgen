@@ -938,12 +938,12 @@ def non_c_enumerators(reader: Reader, ours: list[source.Constant]):
     """Compare global enumerators without invoking the C-only constant probes."""
     values = {}
     for enum in reader.top:
-        if (
-            enum.kind != K.ENUM_DECL
-            or not enum.is_definition()
-            or enum.is_scoped_enum()
-            or enum.semantic_parent.kind != K.TRANSLATION_UNIT
-        ):
+        if enum.kind != K.ENUM_DECL or not enum.is_definition() or enum.is_scoped_enum():
+            continue
+        scope = enum.semantic_parent  # `extern "C"` is not a scope: its enumerators are global
+        while scope.kind in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL):
+            scope = scope.semantic_parent
+        if scope.kind != K.TRANSLATION_UNIT:
             continue
         t = enum.enum_type.get_canonical()
         width = INTS.get(t.kind)

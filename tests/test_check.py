@@ -947,6 +947,8 @@ def test_enumerators_of_a_cpp_file(suffix, tmp_path):
         "enum class Scoped { SCOPED = 5 };\n"
         "struct Owner { enum { MEMBER = 5 }; };\n"
         "namespace other { enum { NAMESPACED = 5 }; }\n"
+        'extern "C" { enum { LINKED = 5 }; }\n'
+        'namespace other { extern "C" { enum { NS_LINKED = 5 }; } }\n'
         "#define MACRO 5\n"
         'extern "C" int g(int a);\n'
     )
@@ -955,11 +957,12 @@ def test_enumerators_of_a_cpp_file(suffix, tmp_path):
         "const EXPRESSION: i32 = 3 + 4\nconst HUGE: u64 = 18446744073709551615\n"
         "const SCOPED: i32 = 6\nconst MEMBER: i32 = 6\n"
         "const NAMESPACED: i32 = 6\nconst MACRO: i32 = 6\n"
+        "const LINKED: i32 = 6\nconst NS_LINKED: i32 = 6\n"
         "const SHADOWED: i32 = 9\nconst INCLUDED: i32 = 6\n" + one("fn g(a: i32) -> i32")
     )
     code, out, _ = cli("check", f"x.{suffix}", "x.blood", cwd=tmp_path)
     assert code == 1, out
-    assert [e["constant"] for e in out["incorrect"]] == ["LIMIT"], out
+    assert [e["constant"] for e in out["incorrect"]] == ["LIMIT", "LINKED"], out
     assert out["incorrect"][0]["differences"] == ["Blood has 6, C has 5"], out
     assert [e["constant"] for e in out["correct"] if "constant" in e] == ["NEGATIVE", "HUGE"], out
     assert [e["constant"] for e in out["unchecked"]] == ["EXPRESSION"], out

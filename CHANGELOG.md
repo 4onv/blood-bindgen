@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check` compares the enumerators of a top-level `extern "C"` enum in C++ and Objective-C files. By @FuzzyLogic112.
+
 ## 0.4.0
 
 - A GitHub Action runs `check` and marks what is wrong in the pull request.
