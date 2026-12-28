@@ -15,10 +15,13 @@ def test_parts_of_a_struct_must_hold_its_data():
     assert not abi.same(("void", ["i32"]), ("void", ["i64"]))  # not a struct
 
 
-@pytest.mark.parametrize("registers, right", [(5, False), (6, True)])
-def test_a_small_struct_may_be_spelled_in_two_ways_only_on_the_stack(registers, right):
+@pytest.mark.parametrize("registers, need, right", [(5, (8, 0), False), (6, (8, 0), True), (6, (8, 8), False)])
+def test_a_small_struct_may_be_spelled_in_two_ways_only_on_the_stack(registers, need, right):
+    """A struct of over eight bytes, or what is no struct, is never one integer there."""
     before = ["i32"] * registers
-    assert abi.same(("void", [*before, "ptr byval align 8"]), ("void", [*before, "i64"])) == right
+    needs = ((0, 0), [(0, 0)] * registers + [need])
+    assert abi.same(("void", [*before, "ptr byval align 8"]), ("void", [*before, "i64"]), needs) == right
+    assert not abi.same(("void", [*before, "ptr byval align 8"]), ("void", [*before, "i64"]))  # no struct
 
 
 def test_how_arm64_clang_spells_what_blood_does():

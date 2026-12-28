@@ -1,9 +1,12 @@
 """Constants: C receives each one from Blood and compares it, and `verify` rejects a changed one."""
 
 import json
+import threading
 
 import pytest
 from test_cli import blood_test, cli, edit, needs_blood
+
+from blood_bindgen import probes
 
 HEADER = r"""
 typedef unsigned char byte;
@@ -105,3 +108,28 @@ def test_constants_have_what_c_code_gets(tmp_path, monkeypatch):
     assert "DAY" in (tmp_path / "out/report.json").read_text()
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert code == 0, out
+
+
+@pytest.mark.parametrize("task", ["rejection reasons", "second reading"])
+def test_clang_runs_at_the_same_time(task, tmp_path, monkeypatch):
+    """Each run of clang reads the whole header: one after another, they are most of the time of a large one."""
+    both = threading.Barrier(2, timeout=30)
+    (tmp_path / "two.h").write_text('#define TYPE int\n#define NUMBER 1\n#define TEXT "x"\n')
+    compiled, compiling = probes.compile_constants, probes.compiling
+
+    def meet(run, waits, *args, **kwargs):
+        if waits:
+            both.wait()  # raises if the other run has to wait for this one to end
+        return run(*args, **kwargs)
+
+    if task == "rejection reasons":
+        monkeypatch.setattr(probes, "compiling", lambda *a: meet(compiling, a[3] in first_tests, *a))
+        first_tests = {test for _, test in probes.REASONS[:2]}
+    else:  # the second NUMBER and the first STRING
+        monkeypatch.setattr(
+            probes,
+            "compile_constants",
+            lambda *a, **k: meet(compiled, (a[3] == "BINDGEN_STRING") != ("moved" in k), *a, **k),
+        )
+    values, rejected = probes.evaluate_constants(str(tmp_path / "two.h"), [], ["TYPE", "NUMBER", "TEXT"])
+    assert [c.name for c in values] == ["NUMBER", "TEXT"] and rejected == {"TYPE": "type"}

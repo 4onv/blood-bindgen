@@ -1,9 +1,10 @@
 """Where the members of a C record are, in C and in the Blood struct that stands for it."""
 
 from clang.cindex import CursorKind as K
+from clang.cindex import TypeKind as T
 
 from . import names, target
-from .ctype import Skip, anonymous
+from .ctype import ARRAY_TYPES, Skip, anonymous, transparent, typedef_aligned
 from .model import Address, Array, Member, Record, Scalar, Storage, has_storage
 
 
@@ -105,16 +106,23 @@ def union_fields(structs, t, named):
     if not fields:
         raise Skip("empty union")
     size, widest = max(f.type.get_size() for f, *_ in named), max(extent(structs, x)[1] for _, x in fields)
-    if (t.get_size(), t.get_align()) != (round_up(size, widest), widest):
+    if (t.get_size(), t.get_align()) != (round_up(size, widest), widest) or typedef_aligned(t):
         raise Skip("packed or aligned union")
     by_value = not any(has_storage(structs, x) for _, x in fields)
     if by_value and not target.arm() and t.get_size() <= 16 and drops_bytes(structs, [x for _, x in fields]):
         raise Skip("clang loses bytes of this union when it is passed by value")
+    # Only an integer or pointer of its own size, and not under 4 bytes, goes as the union does.
+    first = named[0][0].type.get_canonical()
+    alike = first.kind not in (*ARRAY_TYPES, T.RECORD) and first.get_size() == t.get_size() >= 4
+    if by_value and not alike and transparent(t):
+        raise Skip("transparent union that C passes as its first member")
     return fields
 
 
 def struct_fields(structs, t, named):
     size, align = t.get_size(), t.get_align()
+    if typedef_aligned(t):
+        raise Skip("packed or aligned struct")
     plain, others, end, widest = [], [], 0, 1  # plain and others: (offset in bytes or bits, ...)
     bitfields = packed = shifted = False
     for f, field, offset, value in named:

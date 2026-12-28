@@ -5,6 +5,7 @@ import pathlib
 import re
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 from .model import Array, Constant, Failure, Member, Record, Storage, has_storage, holds
 
@@ -44,15 +45,14 @@ VARIABLE = r"^@bindgen_constants\.bindgen_{}(\d+) = internal (?:global|constant)
 
 def evaluate_constants(header: str, cflags: list[str], names: list[str]):
     """Returns ([Constant], {rejected_name: why}). clang computes every value and its type."""
-    values, found = {}, {}
-    for macro in ("BINDGEN_NUMBER", "BINDGEN_STRING"):
-        found[macro] = compile_constants(header, cflags, [n for n in names if n not in values], macro)
-        values |= found[macro]
-    # A second time, as if from another file, line and day: `__LINE__` and friends are not constants.
-    moved = set()
-    for macro, first in found.items():
-        again = compile_constants(header, cflags, list(first), macro, moved=True)
-        moved |= {n for n, c in first.items() if again.get(n) != c}
+    values, checks = {}, []
+    with ThreadPoolExecutor() as pool:  # each run of clang reads the whole header again
+        for macro in ("BINDGEN_NUMBER", "BINDGEN_STRING"):
+            first = compile_constants(header, cflags, [n for n in names if n not in values], macro)
+            values |= first
+            # A second time, as if from another file, line and day: `__LINE__` and friends are not constants.
+            checks.append((first, pool.submit(compile_constants, header, cflags, list(first), macro, moved=True)))
+        moved = {n for first, again in checks for n, c in first.items() if again.result().get(n) != c}
     rejected = rejection_reasons(header, cflags, [n for n in names if n not in values])
     rejected |= dict.fromkeys([n for n in names if n in moved], "depends on where it is used")
     return [values[n] for n in names if n in values and n not in moved], rejected
@@ -158,10 +158,12 @@ def defined(header: str, cflags: list[str], names: list[str]) -> set[str]:
 
 
 def rejection_reasons(header: str, cflags: list[str], names: list[str]) -> dict[str, str]:
+    with ThreadPoolExecutor() as pool:  # all tests at once, on all names: the first of REASONS still wins
+        passed = list(pool.map(lambda reason: compiling(header, cflags, names, reason[1]), REASONS))
     reasons = {}
-    for why, test in REASONS:
-        left = [n for n in names if n not in reasons]
-        reasons |= dict.fromkeys(compiling(header, cflags, left, test), why)
+    for (why, _), found in zip(REASONS, passed, strict=True):
+        for n in found:
+            reasons.setdefault(n, why)
     return {n: reasons.get(n, "not a value") for n in names}
 
 
