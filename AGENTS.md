@@ -39,7 +39,7 @@ If a function is missing, look for its name in `report.json`:
 | `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
 | `name that is not ASCII` | Write the value in your code, under another name; for a struct, write C functions that read and write it |
 | `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
-| `static variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
+| `static variable`, `register variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
 | `a macro replaces the name`, `the wrapper symbol is taken` | With `--wrap`: write a C function with another name |
 | `the header defines NAME, which wrappers.c would define again` | Move the definition to a C file of the library, or write the C functions yourself |
 | `the pointer would outlive the call`, `the name is taken` | With `--wrap`: there is no `set_NAME`; write it in C |

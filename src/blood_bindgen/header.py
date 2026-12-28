@@ -542,12 +542,19 @@ class Reader:
                 element, sizes = innermost(t)
             if not re.fullmatch(r"\w+", c.spelling, re.ASCII):
                 raise Skip("symbol that Blood cannot write")
+            if t.kind == T.VOID:  # `extern void _end;` only has an address
+                raise Skip(f"type {t.spelling}")
+            if c.storage_class == cindex.StorageClass.REGISTER:  # a setter would write the register itself
+                raise Skip("register variable")
             const = read_only(c.type) if element else t.is_const_qualified()
             value = First(const, fixed(self.pointee(element))) if element else self.result(c.type)
             # Every C file has its own copy of a static one, and an address in it may be of that copy.
             fixed_value = const and (isinstance(value, CString) or not pointers.holds_pointer(t))
             if c.storage_class == cindex.StorageClass.STATIC and not fixed_value:
                 raise Skip("static variable")
+            # The library does not export a hidden one.
+            if c.storage_class != cindex.StorageClass.STATIC and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
+                raise Skip("hidden symbol")
             self.lib.functions.append(wrap.getter(self.package, c, value, sizes))
         except Skip as e:
             self.skip(c.spelling, "variable", e)
