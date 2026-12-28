@@ -39,6 +39,7 @@ EXPECTED = {
     "curl": ("curl/curl.h", "hello from the server\n"),
     "jansson": ("jansson.h", 'Pedro Páramo, 1955\nRayuela, 1963\n{"title":"2666","year":2004}\n'),
     "libuv": ("uv.h", "the timer fired 3 times\n"),
+    "lua": ("lua5.4/lua.h", "area(6, 7) = 42\nerror: [string \"error('no more paper')\"]:1: no more paper\n"),
     "sodium": ("sodium.h", SIGNED),
     "sqlite": ("sqlite3.h", "Rayuela, 1963\nPedro Páramo, 1955\n3 rows, 24 bytes of titles\n"),
     "zlib": ("zlib.h", "18890 -> 4495 -> 18890 bytes\nbad input: -3\n"),
