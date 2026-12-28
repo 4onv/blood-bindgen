@@ -97,7 +97,7 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         strong += f"void bindgen_strong(void **to) {{ {uses}}}\nint main(void) {{ {call} }}\n"
         pathlib.Path(tmp, "main.i").write_text(strong)
         second = ["-x", "cpp-output", f"{tmp}/main.i"]  # no -include of the user gets in
-        arguments = [*flags, "-x", "c", "-", *second, "-x", "none", "-o", f"{tmp}/linked", *given]
+        arguments = [*flags, *second, "-x", "c", "-", "-x", "none", "-o", f"{tmp}/linked", *given]
         r = probes.clang(*arguments, source=program, env={**os.environ, "LC_ALL": "C"})
     if not r.returncode:
         return len(names)

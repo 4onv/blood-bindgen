@@ -96,7 +96,7 @@ def test_link_does_not_trust_a_weak_declaration(tmp_path):
     assert cli(*generate, cwd=tmp_path)[0] == 0
     code, out, _ = cli("verify", "out", "--link", "-L", "lib", cwd=tmp_path)
     gone = ["attribute", "by_pragma", "per_thread", "renamed_v2", "variable"]
-    assert (code, out.get("details")) == (1, gone), out
+    assert (code, out.get("details")) == (1, gone), (out, (tmp_path / "out/report.json").read_text())
     library(
         tmp_path / "lib",
         "int there(void) { return 0; }\nint attribute(void) { return 0; }\nint by_pragma(void) { return 0; }\n"
