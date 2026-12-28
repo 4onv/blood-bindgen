@@ -53,8 +53,9 @@ from .model import (
 cindex.c_interop_string.value = property(
     lambda s: None if (v := c_char_p.value.__get__(s)) is None else v.decode(errors="replace")
 )
-# libclang knows types that its Python bindings do not, such as _Float16 (32) and __bf16 (39): reading one would raise.
-for number in range(32, 40):
+# libclang knows types that its Python bindings do not, such as _Float16 (32), __bf16 (39) and what an Objective-C `id`
+# points to (161): reading one would raise.
+for number in (*range(32, 40), *range(161, 164)):
     with contextlib.suppress(ValueError):  # the bindings have it
         T(number)
 
@@ -85,7 +86,7 @@ def balanced(name: str, definitions: dict, known: dict) -> bool:
 
 
 # Files that `check` reads as another language than C, for their `extern "C"` functions.
-LANGUAGES = {x: "c++" for x in (".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx")}
+LANGUAGES = {x: "c++" for x in (".C", ".c++", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx")}
 LANGUAGES |= {".mm": "objective-c++", ".m": "objective-c"}
 
 # What `--variadic` takes, as (Param.how, type). C promotes the narrower types, so no function gets one there.
@@ -139,7 +140,8 @@ class Reader:
         for h in before:
             self.cflags += ["-include", h]
         self.lib = Library()
-        self.language = LANGUAGES.get(os.path.splitext(self.header)[1].lower(), "c")
+        suffix = os.path.splitext(self.header)[1]
+        self.language = LANGUAGES.get(suffix) or LANGUAGES.get(suffix.lower(), "c")  # `.C` is C++, and `.c` is C
         self.tu = self.parse()
         self.top = list(self.global_scope(self.tu.cursor))
         self.typedefs: dict[str, str] = {}  # struct USR -> typedef name

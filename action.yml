@@ -20,6 +20,7 @@ runs:
         BINDINGS: ${{ inputs.bindings }}
         ARGS: ${{ inputs.args }}
       run: |
-        python3 -m venv "$RUNNER_TEMP/blood-bindgen"
+        # Without -I and -P, Python would import a json.py in the folder of the repository.
+        python3 -I -m venv "$RUNNER_TEMP/blood-bindgen"
         "$RUNNER_TEMP/blood-bindgen/bin/pip" install --quiet "$GITHUB_ACTION_PATH"
         "$RUNNER_TEMP/blood-bindgen/bin/python" "$GITHUB_ACTION_PATH/.github/action/annotate.py"

@@ -1,19 +1,21 @@
 """Read the `extern service` and `struct` declarations of Blood files that we did not generate."""
 
 import bisect
+import collections
 import contextlib
 import itertools
+import math
 import re
 import struct as struct_
 from dataclasses import dataclass, field
 
 TOKEN = re.compile(
-    r"""(//[^\n]*)"""
-    r"""|(r(?P<pounds>\#*)"[\s\S]*?"(?P=pounds)|"(?:\\.|[^"\\])*"|'(?:\\.[^'\n]*|[^'\\\n])')"""
-    r"""|(->|@?(?:r\#)?[A-Za-z_]\w*(?:\.(?:r\#)?[A-Za-z_]\w*)*|\d\w*|\S)"""
+    r"""(//[^\r\n]*)"""
+    r"""|r(?P<pounds>\#*)"[\s\S]*?"(?P=pounds)|'(?:\\.[^'\n]*|[^'\\\n])'"""
+    r"""|->|@?(?:r\#)?[A-Za-z_]\w*(?:\.(?:r\#)?[A-Za-z_]\w*)*|\d\w*|\S"""
 )
-# Names that a namespace in front turns into the name of another type.
-BUILTIN = re.compile(r"[iu](8|16|32|64)|f32|f64|bool|C(Long|Size|Ssize|Off|ULong|Str|Fn)|(Mut)?Ptr|Option")
+# Names with a meaning of their own here: a struct of the file with one of them goes by its full name.
+BUILTIN = re.compile(r"[iu](8|16|32|64)|f32|f64|bool|C(Long|Size|Ssize|Off|ULong|Str|Fn)|(Mut)?Ptr|Option|Ctx")
 
 
 class Unreadable(Exception):
@@ -55,6 +57,7 @@ class Struct:
     fields: list
     problem: str = ""
     at: tuple = field(default=(), compare=False)  # the same struct in two files is still the same
+    private: bool = False  # a field is `priv`, as in every handle that Blood passes by value in an Option
 
 
 @dataclass
@@ -65,12 +68,35 @@ class Constant:
     at: tuple
 
 
+def lex(text: str, at: int = 0, depth: float = math.inf):
+    """(start, end) of every token but comments, up to the `}` that ends `depth` blocks."""
+    while depth and (m := TOKEN.search(text, at)):
+        at = string_end(text, m.start()) if m[0] == '"' else m.end()
+        depth += (m[0] == "{") - (m[0] == "}")
+        if not m[1]:
+            yield m.start(), at
+
+
+def string_end(text: str, start: int) -> int:
+    """The end of a string literal: a `${...}` in it holds code, which may hold more strings."""
+    quote = '"""' if text.startswith('"""', start) else '"'
+    stop = quote if text[start - 1 : start] == "b" else rf"{quote}|\$\{{"
+    piece, at = re.compile(rf"(?:\\.|\$\$|(?!{stop})[^\\])*+({stop})", re.S), start + len(quote)
+    while m := piece.match(text, at):
+        at = m.end()
+        if m[1] == quote:
+            return at
+        at = max((end for _, end in lex(text, at, 1)), default=at)
+    return len(text)
+
+
 class Tokens:
-    def __init__(self, text: str, namespaces: set = frozenset(), file: int = 0):
-        self.namespaces = namespaces  # of the files read together
-        found = [m for m in TOKEN.finditer(text) if not m[1]]
-        self.items = [m[2] or m[4] for m in found]
-        self.offsets = [m.start() for m in found]
+    def __init__(self, text: str, labels: dict | None = None, file: int = 0, space: str = ""):
+        self.labels = labels or {}  # of the files read together
+        self.space = space  # the namespace, with a dot in front
+        found = list(lex(text))
+        self.items = [text[start:end] for start, end in found]
+        self.offsets = [start for start, _ in found]
         self.lines = [m.start() for m in re.finditer("\n", text)]
         self.file = file
         self.at = 0
@@ -96,12 +122,12 @@ class Tokens:
         return True
 
     def block(self) -> list[str]:
-        """The tokens up to the bracket that closes the one just taken."""
+        """The tokens up to the bracket that closes the one just taken, without a comma at the end."""
         start, depth = self.at, 1
         while depth:
             token = self.take()
             depth += (token in ("(", "[", "{")) - (token in (")", "]", "}"))
-        return self.items[start : self.at - 1]
+        return self.items[start : self.at - 1 - (self.items[self.at - 2] == ",")]
 
     def value(self):
         """Skip the default of a field, up to a comma, the end or the next field, which may only be on a new line."""
@@ -122,7 +148,7 @@ class Tokens:
         if token == "[":
             element, length = self.type(), None
             if self.accept(";"):
-                number = re.fullmatch(r"(\d+)(?:[iu](?:8|16|32|64))?", self.peek().replace("_", ""))
+                number = re.fullmatch(r"(\d{1,20})(?:[iu](?:8|16|32|64))?", self.peek().replace("_", ""))
                 if not number:
                     raise Unreadable(f"array length {self.peek()}")
                 length = int(number[1])
@@ -149,22 +175,41 @@ class Tokens:
             while not self.accept(">"):
                 args.append(self.type())
                 self.accept(",")
-        name = token.removeprefix("std.ffi.")
-        space = name.rpartition(".")[0]  # `gui.Rect` is not our `Rect` unless a file is in `gui`
-        if not space or any(f".{n}".endswith(f".{space}") for n in self.namespaces):
-            name = unqualified(name)
-        return Type(name, tuple(args))
+        name = token.replace("r#", "")
+        near, far = f"{self.space}.{name}", f".{name}"  # Blood looks in the namespace, and then from the root
+        if near in self.labels or far in self.labels:
+            return Type(self.labels.get(near) or self.labels[far], tuple(args))
+        name = name.removeprefix("std.ffi.")  # or a type of a file that was not given
+        return Type(rootless(near) if name in self.labels else name, tuple(args))
 
 
-def unqualified(name: str) -> str:
-    """`ui.engine.Rect` is the struct `Rect` of another namespace, but `other.i32` is not `i32`."""
-    last = name.rsplit(".")[-1].removeprefix("r#")
-    return name if BUILTIN.fullmatch(last) else last
+def last(name: str) -> str:
+    return name.rpartition(".")[2]
+
+
+def rootless(full: str) -> str:
+    """`a.Rect` for `.a.Rect`, but `.Rect` stays, so that it is no other `Rect`."""
+    return full[1:] if "." in full[1:] else full
+
+
+def labels(texts: list[str]) -> dict[str, str]:
+    """`.a.Rect` -> `Rect`, or `a.Rect` if another namespace has a `Rect` too. Each result is a key as well."""
+    found = {}
+    for text in texts:
+        space = ""
+        for kind, name in itertools.pairwise(Tokens(text).items):
+            if kind == "namespace":
+                space = f".{name}".replace("r#", "")
+            elif kind in ("struct", "enum", "type"):
+                found[f"{space}.{name}".replace("r#", "")] = last(name.replace("r#", ""))
+    count = collections.Counter(found.values())
+    found = {f: rootless(f) if count[x] > 1 or BUILTIN.fullmatch(x) else x for f, x in found.items()}
+    return found | {x: x for x in found.values()}
 
 
 def quoted(token: str) -> str | None:
-    """The text of a string literal, plain or raw."""
-    m = re.fullmatch(r'(?:r(\#*))?"(.*)"(?(1)\1)', token, re.S)
+    """The text of a string literal, plain or raw, but not of a `\"""` block."""
+    m = re.fullmatch(r'(?!""")(?:r(\#*))?"(.*)"(?(1)\1)', token, re.S)
     return m[2] if m else None
 
 
@@ -175,11 +220,11 @@ def function(t: Tokens, service: str, symbol: str) -> Function:
         t.take("(")
         while not t.accept(")"):
             flat = False
-            while t.peek().startswith("@"):
-                flat |= t.take() == "@ptr"
             if t.accept("."):
                 t.take("."), t.take(".")
                 f.fixed = len(f.params)
+            while t.peek().startswith("@"):
+                flat |= t.take() == "@ptr"
             mode = t.take() if t.peek() in ("mut", "move") else ""
             parameter = t.take().removeprefix("r#")
             t.take(":")
@@ -195,8 +240,8 @@ def function(t: Tokens, service: str, symbol: str) -> Function:
     while t.peek() not in ("", "fn", "pub", "priv", "}") and not t.peek().startswith("@"):
         token = t.take()
         f.fails |= token == "fails"
-        if token == "=" and quoted(t.peek()) is not None:
-            f.symbol, f.by_attribute = quoted(t.take()), False
+        if token == "=":
+            f.symbol, f.by_attribute = quoted(t.take()) or "", False
         elif token in ("{", "(", "["):
             t.block()
     return f
@@ -207,8 +252,8 @@ INDIRECT = "@indirect calls a function pointer, not a symbol"
 
 def off_linux(inside: list[str]) -> bool:
     """Whether `@target(...)` leaves Linux out."""
-    systems = [inside[i + 2] for i, x in enumerate(inside[:-2]) if x == "os"]
-    return bool(systems) and '"linux"' not in systems
+    systems = [quoted(inside[i + 2]) for i, x in enumerate(inside[:-2]) if x == "os"]
+    return bool(systems) and "linux" not in systems
 
 
 def service(t: Tokens, name: str) -> list[Function]:
@@ -246,12 +291,12 @@ def struct(t: Tokens, name: str, layout: str) -> Struct:
     if not t.accept("{"):
         s.problem = "not a struct with named fields"
         return s
-    body = Tokens("", t.namespaces)
+    body = Tokens("", t.labels, space=t.space)
     body.items = [*t.block(), "}"]
     try:
         while not body.accept("}"):
             while body.peek() in ("pub", "priv"):
-                body.take()
+                s.private |= body.take() == "priv"
             field = body.take().removeprefix("r#")
             body.take(":")
             s.fields.append((field, body.type()))
@@ -265,9 +310,9 @@ def struct(t: Tokens, name: str, layout: str) -> Struct:
 
 def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct]]:
     functions, structs = [], {}
-    spaces = {b for x in texts for a, b in itertools.pairwise(Tokens(x).items) if a == "namespace"}
+    names = labels(texts)
     for i, text in enumerate(texts):
-        t = Tokens(text, spaces, i)
+        t = Tokens(text, names, i)
         try:
             declarations(t, functions, structs)
         except Unreadable as e:
@@ -291,8 +336,12 @@ def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct
             if t.accept("("):
                 t.block()
             continue
-        if token == "extern" and t.accept("service"):
+        if token == "namespace":
+            t.space = f".{t.take()}".replace("r#", "")
+        elif token == "extern" and t.accept("service"):
             name = t.take()
+            if t.accept("default"):  # its layer
+                t.take()
             t.take("{")
             found = service(t, name)
             for f in found:
@@ -300,7 +349,8 @@ def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct
             functions += [] if "off" in seen else found
         elif token == "struct" and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
             at = t.place()
-            s = struct(t, unqualified(t.take()), layout)
+            name = f"{t.space}.{t.take()}".replace("r#", "")
+            s = struct(t, t.labels.get(name, name), layout)
             s.at = at
             if "@align" in seen:
                 s.problem = "@align changes its layout"
@@ -326,8 +376,9 @@ def literal(tokens: list[str]) -> int | float | str | None:
         return int(text == "true")
     if number := NUMBER.fullmatch(text):
         digits = number[2].replace("_", "")
-        decimal = not digits.lower().startswith(("0x", "0b")) and (number[3] or number[4])
-        return (-1 if number[1] else 1) * (float(digits) if decimal else int(digits, 0 if digits[:1] == "0" else 10))
+        base = {"0x": 16, "0b": 2}.get(digits[:2].lower(), 10)  # `010` is ten
+        decimal = base == 10 and (number[3] or number[4])
+        return (-1 if number[1] else 1) * (float(digits) if decimal else int(digits, base))
     if bits := re.fullmatch(r"std\.f(32|64)\.from_bits\(0x([\da-f_]+)(?:u32|u64)?\)", text):  # as `generate` writes it
         size = int(bits[1]) // 8
         return struct_.unpack({4: "<f", 8: "<d"}[size], int(bits[2].replace("_", ""), 16).to_bytes(size, "little"))[0]
@@ -339,6 +390,20 @@ def literal(tokens: list[str]) -> int | float | str | None:
     return ESCAPE.sub(lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else PLAIN[m[3]] if m[3] else "$", inside)
 
 
+FORMATS = dict(zip(("i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64"), "bBhHiIqQfd", strict=True))
+
+
+def typed(tokens: list[str], kind: str) -> int | float | str | None:
+    """The literal as its type holds it: an f32 is rounded, and None is a number out of range or of another type."""
+    try:
+        value = literal(tokens)
+        if kind in FORMATS:
+            return struct_.unpack(FORMATS[kind], struct_.pack(FORMATS[kind], value))[0]
+    except (struct_.error, ValueError, OverflowError):
+        return None
+    return value if kind in ("", "bool") or isinstance(value, str) else None
+
+
 def constants(texts: list[str]) -> list[Constant]:
     """The `const NAME: TYPE = VALUE` that are not inside a function."""
     found = []
@@ -347,8 +412,10 @@ def constants(texts: list[str]) -> list[Constant]:
         while t.peek():
             token = t.take()
             depth += (token in ("(", "[", "{")) - (token in (")", "]", "}"))
-            if depth or token in (")", "]", "}", "pub", "priv"):
-                off |= token == "os" and off_linux(t.items[t.at - 1 : t.at + 2])  # in `@target(os: "macos")`
+            if token == "@target" and not depth and t.accept("("):
+                off |= off_linux(t.block())
+            elif depth or token in (")", "]", "}", "pub", "priv"):
+                continue
             elif token == "const":
                 with contextlib.suppress(Unreadable):  # of a type that no constant of C has, such as a tuple
                     constant(t, text, found, off)
@@ -366,6 +433,8 @@ def constant(t: Tokens, text: str, found: list[Constant], off: bool):
         if t.accept("=") and t.peek() and not off:
             end = text.find("\n", t.offsets[t.at])
             stop = bisect.bisect_left(t.offsets, end) if end >= 0 else len(t.items)
-            found.append(Constant(name, kind, literal(t.items[t.at : stop]), at))
+            if stop < len(t.items) and re.match(r"[^\w@]", t.items[stop]):  # `| 2` on the next line goes on
+                stop += 1
+            found.append(Constant(name, kind, typed(t.items[t.at : stop], kind), at))
     finally:
         t.at = start  # so that the brackets are counted

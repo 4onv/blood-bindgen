@@ -21,14 +21,23 @@ def name(entry: dict) -> str:
     return entry.get("function") or entry.get("struct") or entry["constant"]
 
 
+def fail(text: str, code: int = 2):
+    print(f"::error::{escape(text)}")
+    sys.exit(code)
+
+
 def main():
-    bindings, options = (shlex.split(os.environ[name]) for name in ("BINDINGS", "ARGS"))
-    command = [sys.executable, "-m", "blood_bindgen", "check", os.environ["HEADER"], *bindings, *options]
+    try:
+        bindings, options = (shlex.split(os.environ[name]) for name in ("BINDINGS", "ARGS"))
+    except ValueError as e:
+        fail(f"usage error. {e} in `bindings` or `args`. Quote a name with a quote or a backslash in it")
+    command = [sys.executable, "-P", "-m", "blood_bindgen", "check", os.environ["HEADER"], *bindings, *options]
     r = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    if not r.stdout.startswith("{"):  # `--help`, or libclang crashed
+        fail(f"blood-bindgen check gave no result (exit code {r.returncode})")
     out = json.loads(r.stdout)
     if "error" in out:
-        print(f"::error::{escape('. '.join([out['error'], *out['details'], out['fix']]))}")
-        sys.exit(r.returncode)
+        fail(". ".join([out["error"], *out["details"], out["fix"]]), r.returncode)
     for entry in out["incorrect"]:
         print(annotation("error", entry, f"{name(entry)}: {'; '.join(entry['differences'])}"))
     for entry in out["unchecked"]:

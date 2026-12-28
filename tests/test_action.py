@@ -5,7 +5,8 @@ import pathlib
 import subprocess
 import sys
 
-STEP = pathlib.Path(__file__).parent.parent / ".github/action/annotate.py"
+ROOT = pathlib.Path(__file__).parent.parent
+STEP = ROOT / ".github/action/annotate.py"
 
 
 def step(folder, bindings, args=""):
@@ -31,3 +32,19 @@ def test_an_error_is_shown(tmp_path):
     (tmp_path / "x.h").write_text("int f(int a);\n")
     code, lines = step(tmp_path, "nothing.blood")
     assert code == 2 and lines[0].startswith("::error::bindings not found. "), lines
+
+
+def test_a_call_without_a_result_is_an_error(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\n")
+    for bindings, args, message in (("it's.blood", "", "No closing quotation"), ("x.blood", "--help", "no result")):
+        code, lines = step(tmp_path, bindings, args)
+        assert code == 2 and lines[0].startswith("::error::") and message in lines[0], lines
+
+
+def test_python_files_of_the_repository_are_not_imported(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\n")
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n}\n")
+    (tmp_path / "subprocess.py").write_text("raise SystemExit('imported')\n")
+    assert step(tmp_path, "x.blood") == (0, ["1 correct, 0 incorrect, 0 unchecked"])
+    venv = next(line for line in (ROOT / "action.yml").read_text().splitlines() if "-m venv" in line)
+    subprocess.run(["bash", "-c", venv], cwd=tmp_path, env={**os.environ, "RUNNER_TEMP": str(tmp_path)}, check=True)

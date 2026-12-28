@@ -100,6 +100,6 @@ a `str`: pass `std.ffi.CStr.from_str(X)?`, with `std.mem.Arena` provided.
 Functions are found by their symbol. A struct is paired with the C struct that the signatures put in its place, or else
 by an equal or similar name: confirm a guess with `--struct Blood=C`. `not_stated` lists what was not compared. `check`
 does not see `--wrap` symbols. It leaves `unchecked` a function that `fails`, and one with a type such as `gui.Rect`
-if no file given has `namespace gui`.
+that no file given declares. If two namespaces have a `Rect`, the report says `gui.Rect`, and so does `--struct`.
 
 To change blood-bindgen itself, read [CONTRIBUTING.md](CONTRIBUTING.md).
