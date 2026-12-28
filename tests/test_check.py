@@ -453,6 +453,15 @@ def test_verdict(c, blood, name, kind, tmp_path):
 
 
 FUNCTIONS = [
+    ("void f(double (*x)[2]);", "fn f(x: Option<MutPtr<[f64; 2]>>)", "correct"),
+    ("void f(double (*x)[2]);", "fn f(x: MutPtr<[f64; 3]>)", "incorrect"),
+    ("void f(double (*x)[2]);", "fn f(x: MutPtr<[f32; 2]>)", "incorrect"),
+    ("void f(int (*x)[3][4]);", "fn f(x: MutPtr<[[i32; 4]; 3]>)", "correct"),
+    ("void f(int (*x)[3][4]);", "fn f(x: MutPtr<[[i32; 3]; 4]>)", "incorrect"),
+    ("const double (*f(void))[2];", "fn f() -> Option<Ptr<[f64; 2]>>", "correct"),
+    ("const double (*f(void))[2];", "fn f() -> Option<MutPtr<[f64; 2]>>", "unchecked"),  # it could write
+    ("void f(double (*x)[2]);", "fn f(x: Ptr<[f64; 2]>)", "unchecked"),  # C could write
+    ("void f(double (*x)[2]);", "fn f(x: MutPtr<f64>)", "unchecked"),
     ("struct one { unsigned n; }; struct one f(struct one x);", "fn f(x: u32) -> u32", "correct"),
     ("struct one1 { float n; }; void f(struct one1 x);", "fn f(x: i32)", "incorrect"),
     ("struct one2 { unsigned n; }; void f(struct one2 x);", "fn f(x: u64)", "incorrect"),

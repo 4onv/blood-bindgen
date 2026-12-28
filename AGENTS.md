@@ -75,9 +75,9 @@ is not a correct one.
 C does not say what a pointer means. It stays C's, `Ptr<T>` or `MutPtr<T>`, if C may keep it: the function frees, is
 a `set`, returns an object, takes a callback or a `T **`, or writes a struct with pointers (text: only if it frees, or
 has a callback too). So does a struct that C returns, that starts a longer one (like `sockaddr`), lists functions,
-holds pointers C writes, or is a `key`. The rest is lent for the call: numbers as a slice, a struct as one (a slice if
-plural or counted), `T **` as one output (not if plural, or if a count is next to it and `T` is no
-struct). A mutable `void *` needs a count next to it.
+holds pointers C writes, or is a `key`, and a pointer to an array such as `double (*)[2]`. The rest is lent for the
+call: numbers as a slice, a struct as one (a slice if plural or counted), `T **` as one output (not if plural, or if a
+count is next to it and `T` is no struct). A mutable `void *` needs a count next to it.
 
 ### Structs and names
 

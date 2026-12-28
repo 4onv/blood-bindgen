@@ -61,3 +61,18 @@ vorbis vorbis/codec.h
 webp webp/decode.h
 yaml yaml.h
 zip zip.h
+cjson cjson/cJSON.h
+fontconfig fontconfig/fontconfig.h
+gbm gbm.h
+harfbuzz harfbuzz/hb.h --allow hb_*
+lcms lcms2.h
+input libinput.h
+magic magic.h
+samplerate samplerate.h
+ssh libssh/libssh.h
+ssh2 libssh2.h
+uring liburing.h
+mpfr mpfr.h
+mpv mpv/client.h
+turbojpeg turbojpeg.h
+xkbcommon xkbcommon/xkbcommon.h

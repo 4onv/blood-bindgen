@@ -10,4 +10,6 @@ sudo apt-get install -y clang pkg-config \
   libopenal-dev libopus-dev libpcap-dev libpcre2-dev libpng-dev libreadline-dev libsdl2-dev libseccomp-dev \
   libsndfile1-dev libsodium-dev libsqlite3-dev libssl-dev libsystemd-dev libtiff-dev libudev-dev libusb-1.0-0-dev \
   libuv1-dev libvorbis-dev libvulkan-dev libwebp-dev libx11-dev libxcb1-dev libyaml-dev libzip-dev libzstd-dev \
-  portaudio19-dev uuid-dev zlib1g-dev
+  portaudio19-dev uuid-dev zlib1g-dev \
+  libcjson-dev libfontconfig-dev libgbm-dev libharfbuzz-dev liblcms2-dev libinput-dev libmagic-dev libsamplerate0-dev \
+  libssh-dev libssh2-1-dev liburing-dev libmpfr-dev libmpv-dev libturbojpeg0-dev libxkbcommon-dev

@@ -29,13 +29,15 @@ def arguments(argv):
     many = {"action": "append", "default": []}  # an option that can be repeated
 
     def preprocessor(p):
-        p.add_argument("-I", dest="include", **many, metavar="DIR")
-        p.add_argument("-D", dest="define", **many, metavar="X")
+        p.add_argument("-I", dest="include", **many, metavar="DIR", help="look for included headers there (repeatable)")
+        p.add_argument(
+            "-D", dest="define", **many, metavar="X", help="define a macro, as NAME or NAME=VALUE (repeatable)"
+        )
         p.add_argument("--include", dest="before", **many, metavar="HEADER", help="include it first (repeatable)")
         p.add_argument("--pkg-config", **many, metavar="NAME", help="take the flags of pkg-config (repeatable)")
 
     g = commands.add_parser("generate", help="write a Blood package for a C header")
-    g.add_argument("header")
+    g.add_argument("header", help="the C header")
     g.add_argument("--name", required=True, help="Blood namespace of the package")
     g.add_argument("--lib", **many, help="library to link (repeatable)")
     g.add_argument("--allow", **many, metavar="GLOB", help="bind only matching names, from any header (repeatable)")
@@ -46,13 +48,13 @@ def arguments(argv):
     calls = many | {"metavar": "FUNCTION=TYPE,..."}
     g.add_argument("--variadic", **calls, help="bind a variadic function for these arguments (repeatable)")
     g.add_argument("--wrap", action="store_true", help="add C wrappers for static inline functions, variables, ...")
-    g.add_argument("-o", dest="out", required=True, metavar="DIR")
+    g.add_argument("-o", dest="out", required=True, metavar="DIR", help="folder of the package to write")
     v = commands.add_parser("verify", help="check a generated package against the C header")
-    v.add_argument("dir")
+    v.add_argument("dir", help="the folder that `generate -o` wrote")
     v.add_argument("--link", action="store_true", help="also check that the installed library has the functions")
-    v.add_argument("-L", dest="folders", **many, metavar="DIR", help="where --link looks for the library")
+    v.add_argument("-L", dest="folders", **many, metavar="DIR", help="where --link looks for the library (repeatable)")
     c = commands.add_parser("check", help="compare hand-written Blood declarations with the C header")
-    c.add_argument("header")
+    c.add_argument("header", help='the C header, or a C++ or Objective-C file with `extern "C"` functions')
     c.add_argument("bindings", nargs="+", metavar="BINDINGS", help="a Blood file, or a folder with them")
     preprocessor(c)
     c.add_argument("--struct", **many, metavar="BLOOD=C", help="pair two structs (repeatable)")

@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from blood_bindgen.cli import Parser, arguments
+
 HEADER = """
 #define ANSWER 42
 #define GREETING "hi"
@@ -537,3 +539,28 @@ def test_a_long_run_of_line_comments_is_fast(tmp_path):
     start = time.monotonic()
     assert cli("generate", tmp_path / "x.h", "--name", "x", "-o", tmp_path / "out")[0] == 0
     assert time.monotonic() - start < 20
+
+
+@pytest.mark.parametrize("command", ["generate", "verify", "check"])
+def test_help_describes_every_argument(command, monkeypatch):
+    """Of each subcommand, whatever argparse knows about it."""
+    seen, add = [], Parser.add_argument
+
+    def record(self, *names, **options):
+        seen.append((self.prog, names, options))
+        return add(self, *names, **options)
+
+    monkeypatch.setattr(Parser, "add_argument", record)
+    with pytest.raises(SystemExit):
+        arguments([command, "--help"])
+    mine = [(names, options) for prog, names, options in seen if prog == f"blood-bindgen {command}"]
+    assert len(mine) > 2  # `-h` is one
+    for names, options in mine:
+        assert options.get("help"), names
+        assert (options.get("action") == "append") == ("repeatable" in options["help"]), names
+
+
+def test_a_missing_header_suggests_pkg_config(tmp_path):
+    (tmp_path / "x.h").write_text('#include "not/there.h"\n')
+    code, out, _ = cli("generate", tmp_path / "x.h", "--name", "x", "-o", tmp_path / "out")
+    assert code == 2 and "-I" in out["fix"] and "--pkg-config" in out["fix"], out
