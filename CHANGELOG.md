@@ -26,6 +26,7 @@
 - A second C comment on the same line no longer replaces the documentation above a declaration. By @shi1720.
 - `generate` keeps a trailing Doxygen comment on the final enumerator before the closing brace. By @AnkitPandit120.
 - A pragma in the header that makes errors of warnings no longer stops `generate` and `check`. By @Anshieee.
+- `check` compares the global enumerators of C++ and Objective-C files, also those in `extern "C"`. By @FuzzyLogic112.
 
 ## 0.4.0
 

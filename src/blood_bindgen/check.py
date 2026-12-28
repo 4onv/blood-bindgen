@@ -12,9 +12,20 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import blood, comments, layout, probes, source, target
-from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, innermost, is_va_list, read_only
+from .ctype import (
+    ARRAY_TYPES,
+    CHARS,
+    FIXED,
+    FUNCTION_TYPES,
+    INTS,
+    Skip,
+    anonymous,
+    innermost,
+    is_va_list,
+    read_only,
+)
 from .header import Reader
-from .model import Failure, Record, Storage, has_storage
+from .model import Constant, Failure, Record, Storage, has_storage
 from .source import Type
 
 # Blood scalar -> (class, size, signed). Sizes are those of std.mem.size_of on the supported platforms.
@@ -1106,10 +1117,49 @@ def number(c) -> int | float | bytes:
     return struct.unpack(size, c.value.to_bytes(struct.calcsize(size), "little"))[0]
 
 
+def non_c_enumerators(reader: Reader, ours: list[source.Constant]):
+    """Compare global enumerators without invoking the C-only constant probes."""
+    values = {}
+    for enum in reader.top:
+        if enum.kind != K.ENUM_DECL or not enum.is_definition() or enum.is_scoped_enum():
+            continue
+        scope = enum.semantic_parent  # `extern "C"` is not a scope: its enumerators are global
+        while scope.kind in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL):
+            scope = scope.semantic_parent
+        if scope.kind != K.TRANSLATION_UNIT:
+            continue
+        t = enum.enum_type.get_canonical()
+        width = INTS.get(t.kind)
+        if not width:
+            continue
+        bits = 1 if width == "bool" else 8 * t.get_size()
+        for e in enum.get_children():
+            # Names from an included header or shadowed by a macro are not compared in this first version.
+            if e.kind != K.ENUM_CONSTANT_DECL or not reader.allowed(e) or e.spelling in reader.lib.macros:
+                continue
+            value = e.enum_value % (1 << bits)
+            if width.startswith(("i", "long")) and value >> (bits - 1):
+                value -= 1 << bits
+            values[e.spelling] = Constant(e.spelling, FIXED.get(width, width), value)
+    for c in ours:
+        if c.name not in values:
+            continue
+        theirs = values[c.name]
+        if c.value is None:
+            yield c, "unchecked", {"why": "the value in Blood is not a literal"}
+        elif same_value(c, theirs):
+            yield c, "correct", {}
+        else:
+            yield c, "incorrect", {"differences": [f"Blood has {c.value!r}, C has {shown(theirs)}"]}
+
+
 def constants(reader: Reader, ours: list[source.Constant]):
     """(constant, kind, more of its entry) of each that has the name of a macro or an enumerator."""
     wanted, theirs = {c.name for c in ours}, {}
-    if reader.language != "c" or not wanted:
+    if not wanted:
+        return
+    if reader.language != "c":
+        yield from non_c_enumerators(reader, ours)
         return
     for c in reader.top:
         macro = c.kind == K.MACRO_DEFINITION and c.spelling in wanted and c.location.file
