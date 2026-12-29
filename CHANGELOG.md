@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` allows underscores in decimal float exponents like `1e+1_0` (by @wakashegepromax).
 - `generate` leaves out Doxygen `@internal` ... `@endinternal` notes (by @chiragdhunna).
 - `check` resolves `const` declarations that reference earlier scalar constants in declaration order (by
   @nikhiljangid120).
