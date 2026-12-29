@@ -2,21 +2,17 @@
 
 Focused on making `blood-bindgen check` and `generate` reliable enough for Blood projects to run in CI.
 
-## v0.5.0 (next release)
+## v0.5.0
 
-Already in `main`:
-- Expanded `check` coverage: C-like `@repr(<int>)` enums, shift/`as`-cast/bitwise constant expressions, C++/Objective-C constants and enumerators, stricter unchecked diagnostics.
+Released in `main` (pending final `macos` / `latest-blood` run and tag):
+- Expanded `check` coverage: C-like `@repr(<int>)` enums, shift/`as`-cast/bitwise/octal/multiplicative constant expressions, C++/Objective-C constants and enumerators, stricter unchecked diagnostics.
 - Expanded Doxygen translation and deprecation markers across structs, fields, enumerators, and constants.
 - `--exclude GLOB` for `generate`, `--dry-run`, `--std`, and parallel verification probes.
-
-Remaining for `v0.5.0`:
-- [ ] Finish open `check` constant evaluation fixes (#128 byte/char literals).
-- [ ] Complete `check` CLI ergonomics (#98 `--only GLOB`, #113 `--exclude GLOB`, #118 `--quiet`, #100 `--format text`).
-- [x] Improve GitHub Action reporting (#95 `GITHUB_STEP_SUMMARY` table, #112 `warn-on-unchecked`).
-- [ ] Green `macos` and `latest-blood` workflow runs on `main`, tag `v0.5.0`, publish to PyPI.
+- GitHub Action reporting: `GITHUB_STEP_SUMMARY` Markdown table (#95) and `warn-on-unchecked` input (#112).
 
 ## v0.6.0
 
+- Remaining `check` constant evaluation improvements (#134 unary `+` floats, #135 boolean-to-int casts) and human-readable `--format text` output (#100).
 - Broader `check` accuracy on real-world Blood shims (fewer false `unchecked` entries across C/C++/Obj-C headers).
 - Clearer action diagnostics so teams can adopt `blood-bindgen` incrementally (fail on `incorrect`, warn on `unchecked`).
 - Additional real-world library tests and `examples/` covering callback-heavy C libraries.

@@ -1,6 +1,9 @@
 **What changes, and why**
 
+Closes #
+
+- [ ] Claimed on the issue before opening this PR (avoids duplicate work).
 - [ ] A test fails without this change.
-- [ ] `pytest -rs` passes with Blood installed.
+- [ ] `pytest -rs` passes with Blood installed (or say which tests could not run locally).
 - [ ] `ruff check .` and `ruff format --check .` pass.
 - [ ] `CHANGELOG.md` says what a user will notice.

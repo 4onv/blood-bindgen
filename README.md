@@ -186,11 +186,12 @@ In GitHub Actions, this checks the bindings on each push, and marks what is wron
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: DiegoCraft26/blood-bindgen@v0.4.0
+- uses: DiegoCraft26/blood-bindgen@v0.5.0
   with:
     header: native/shim.h  # or the .c or .cpp file
     bindings: src
     args: -I native
+    warn-on-unchecked: "true"  # optional: emit ::warning annotations
 ```
 
 It needs no Blood: only clang, which the Ubuntu and macOS machines of GitHub have.

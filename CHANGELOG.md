@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.0
+
 - On PyPI: `pip install blood-bindgen`.
 - `generate` binds pointers to fixed-size arrays, such as `fftw_complex *`: 50 more functions in FFTW. `check` compares
   their length and type.

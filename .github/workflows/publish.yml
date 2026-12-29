@@ -1,5 +1,5 @@
 name: publish
-# By hand, from the tag of a release: gh workflow run publish --ref v0.4.0
+# By hand, from the tag of a release: gh workflow run publish --ref v0.5.0
 on: workflow_dispatch
 
 permissions:
