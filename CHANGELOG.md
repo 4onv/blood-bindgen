@@ -48,7 +48,8 @@
 - A pragma in the header that makes errors of warnings no longer stops `generate` and `check`. By @Anshieee.
 - `check` compares the global enumerators of C++ and Objective-C files, also those in `extern "C"`. By @FuzzyLogic112.
 - `check` compares C-like Blood `@repr(<int>)` enums against C enums (in signatures, structs, and `--struct`),
-  compares shift constants like `1 << 3` and `as`-cast integer constants like `-1 as u32`, reports duplicate `--struct`
+  compares shift constants like `1 << 3`, octal literals like `0o755` (by @Alexander683), multiplicative integer
+  expressions (`*`, `/`, `%`), and `as`-cast integer constants like `-1 as u32`, reports duplicate `--struct`
   pairs separately from invalid syntax, reports enums without an integer `@repr` as enums instead of undeclared types,
   and notes when a missing function symbol is a variable or macro in the header. By @Alexander683.
 - `check --struct` identifies which side (Blood or C) is unknown and suggests a close match, and
