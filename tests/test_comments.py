@@ -255,6 +255,27 @@ CASES = {
         "/** Adds.\n * @code\n * add(1);\n */\nint add(int a);\n",
         {"add": "Adds.\n```c\nadd(1);\n```"},
     ),
+    "verbatim": (
+        "/** Example layout:\n * @verbatim\n * [header][payload]\n"
+        " *   @param length \\ref packet\n * @endcode\n * @endverbatim\n * @see parse\n */\n"
+        "int parse_packet(void);\n",
+        {
+            "parse_packet": "Example layout:\n```\n[header][payload]\n"
+            "  @param length \\ref packet\n@endcode\n```\nSee also: parse"
+        },
+    ),
+    "verbatim_on_a_line": (
+        "/** Layout \\verbatim @b bytes \\endverbatim after \\c data. */\nint f(void);\n",
+        {"f": "Layout\n```\n@b bytes\n```\nafter `data`."},
+    ),
+    "verbatim_without_end": (
+        "/** Layout:\n * @verbatim\n * @b raw\n */\nint f(void);\n",
+        {"f": "Layout:\n```\n@b raw\n```"},
+    ),
+    "verbatim_marker_in_code": (
+        "/** Example.\n * @code{.cpp}\n * @verbatim raw @endverbatim\n * @endcode\n */\nint f(void);\n",
+        {"f": "Example.\n```cpp\n@verbatim raw @endverbatim\n```"},
+    ),
     "ref": (
         '/** Same as @ref draw, see \\ref drawing_guide "the guide" '
         "or @ref ns::other(). Not a@ref b. */\nint f(void);\n",
