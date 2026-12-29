@@ -3,7 +3,7 @@
 The most useful contribution is a C header that blood-bindgen gets wrong.
 
 To write code, take a [good first issue](https://github.com/DiegoCraft26/blood-bindgen/labels/good%20first%20issue) or one
-with [help wanted](https://github.com/DiegoCraft26/blood-bindgen/labels/help%20wanted). Say in the issue that you are
+with [help wanted](https://github.com/DiegoCraft26/blood-bindgen/labels/help%20wanted) (see [ROADMAP.md](ROADMAP.md) for current priorities). Say in the issue that you are
 working on it. Each one has the smallest case, what should happen and where the code is. If something is not clear, ask
 there, or open a draft pull request.
 

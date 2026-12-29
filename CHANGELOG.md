@@ -12,7 +12,8 @@
   outside quotes and `@code` blocks (by @zhuzihao0912-ui), `@p`/`@c`/`@a` wrap member accesses like `ctx->fd` and
   `@pre`/`@post`/`@throws`/`@exception`/`@bug`/`@todo` become section lines (by @fredtedt), `@verbatim` blocks become
   plain Markdown fences (by @ketpatil77), `@li`/`\li` become bullet items (by @rcodiamoutou05-bot), `@par` becomes bold
-  headings (by @codewithshreyasshetty), and `@link ... @endlink` becomes inline text/code (by @Alexander683).
+  headings (by @codewithshreyasshetty), `@n` becomes a real line break outside quotes and emails (by @Alexander683),
+  and `@link ... @endlink` becomes inline text/code (by @Alexander683).
 - `generate` marks deprecated structs, fields, enumerators and constants, as it does with functions.
 - `--help` describes every option, and the error for a missing header mentions `--pkg-config`.
 - The tests cover 15 more libraries, such as HarfBuzz, libssh and mpv.
