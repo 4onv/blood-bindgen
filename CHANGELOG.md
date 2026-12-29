@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The GitHub Action marks allowed unchecked entries in `GITHUB_STEP_SUMMARY` (by @nikhiljangid120).
+- `check` ignores trailing semicolons on `const` declarations (by @a83554350-ship-it).
 - `check` evaluates parenthesized floating-point constants like `(1.5)` and `-(1.5)` (by @Alexander683).
 - `check --format text` marks entries allowed by `--allow-unchecked` as `unchecked, allowed` (by @nikhiljangid120).
 - `check` reports clearer slice/`@ptr` mismatch diagnostics and keeps later parameters aligned (by @Alexander683).
