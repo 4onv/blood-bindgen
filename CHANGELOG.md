@@ -9,9 +9,9 @@
   is left out, `@param [in]` works with the space (by @imanhaikal), `@details`, `@remark`/`@remarks`,
   `@attention`, and `@result` become section lines (by @Alexander683), `@param` handles parameter lists and `...`
   (by @Sinan2114), `\b`/`\em`/`@e` become bold and italics (by @sarthakshetty94), `\n` becomes a real line break
-  outside quotes and `@code` blocks (by @zhuzihao0912-ui), and `@p`/`@c`/`@a` wrap member accesses like `ctx->fd`
-  (by @fredtedt).
-- `generate` translates Doxygen `@verbatim` blocks to plain Markdown fences without translating the tags inside them.
+  outside quotes and `@code` blocks (by @zhuzihao0912-ui), `@p`/`@c`/`@a` wrap member accesses like `ctx->fd` and
+  `@pre`/`@post`/`@throws`/`@exception`/`@bug`/`@todo` become section lines (by @fredtedt), `@verbatim` blocks become
+  plain Markdown fences (by @ketpatil77), and `@li`/`\li` become bullet items (by @rcodiamoutou05-bot).
 - `generate` marks deprecated structs, fields, enumerators and constants, as it does with functions.
 - `--help` describes every option, and the error for a missing header mentions `--pkg-config`.
 - The tests cover 15 more libraries, such as HarfBuzz, libssh and mpv.
@@ -52,7 +52,9 @@
   `check --fail-on-unchecked` exits with status 1 when any declaration is `unchecked`. By @Sinan2114.
 - `check` evaluates combined bitwise/integer constant expressions (such as `(1 << 0) | (1 << 2)` and `~0u32`), and
   `generate --exclude GLOB` skips matching C declarations (overriding `--allow`). By @SARTH-SINGH.
-- The GitHub Action annotates standalone enum entries instead of raising `KeyError`. By @fredtedt.
+- The GitHub Action annotates standalone enum entries instead of raising `KeyError`, and `check` compares `usize` and
+  `isize` constants. By @fredtedt.
+- `generate --dry-run` prints the JSON summary without writing files or requiring `-o`. By @nentopro-eng.
 - `generate` binds matrix parameters such as `float m[4][4]` the same way as `float (*m)[4]`.
 
 ## 0.4.0
