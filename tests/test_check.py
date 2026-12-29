@@ -1082,6 +1082,11 @@ int f(void);
         ("FIRST: i32 = -1", "correct"),
         ("SECOND: i32 = 1", "incorrect"),
         ("BIG: i32 = 1048576", "correct"),
+        ("BIG: i32 = 1 << 20", "correct"),
+        ("BIG: u32 = 1u32 << 20", "correct"),
+        ("BIG: i32 = 1 << 19", "incorrect"),
+        ("BIG: i32 = 1 << 31", "unchecked"),
+        ("BIG: i32 = 1 << 80", "unchecked"),
         ("INSIDE: u32 = 8", "incorrect"),
         ("WHERE: i32 = 7", "unchecked"),
         ("BUFSIZ: i32 = 3", "unchecked"),  # from stdio.h

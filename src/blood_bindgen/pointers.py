@@ -140,7 +140,7 @@ def parameter(reader, function, i: int, near: bool, counted: bool, how: str | No
         return Param(name, "move" if c.kind == T.RECORD else "value", reader.value(t))
     const = read_only(t)
     p = p.get_canonical()
-    if c.kind in ARRAY_TYPES and p.kind not in (*INTS, T.ENUM, T.RECORD, T.POINTER):
+    if c.kind in ARRAY_TYPES and p.kind not in (*INTS, T.ENUM, T.RECORD, T.POINTER, T.CONSTANTARRAY):
         raise Skip("array parameter")
     if p.kind in FUNCTION_TYPES:
         return Param(name, "value", reader.callback(p))

@@ -42,8 +42,9 @@
 - A pragma in the header that makes errors of warnings no longer stops `generate` and `check`. By @Anshieee.
 - `check` compares the global enumerators of C++ and Objective-C files, also those in `extern "C"`. By @FuzzyLogic112.
 - `check` compares C-like Blood `@repr(<int>)` enums against C enums (in signatures, structs, and `--struct`),
-  reports enums without an integer `@repr` as enums instead of undeclared types, and notes when a missing function
-  symbol is a variable or macro in the header. By @Alexander683.
+  compares shift constants like `1 << 3`, reports enums without an integer `@repr` as enums instead of undeclared
+  types, and notes when a missing function symbol is a variable or macro in the header. By @Alexander683.
+- `generate` binds matrix parameters such as `float m[4][4]` the same way as `float (*m)[4]`.
 
 ## 0.4.0
 

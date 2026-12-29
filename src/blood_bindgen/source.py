@@ -443,6 +443,12 @@ def literal(tokens: list[str]) -> int | float | str | None:
         base = {"0x": 16, "0b": 2}.get(digits[:2].lower(), 10)  # `010` is ten
         decimal = base == 10 and (number[3] or number[4])
         return (-1 if number[1] else 1) * (float(digits) if decimal else int(digits, base))
+    if shift := re.fullmatch(
+        r"((?:0x[\da-f_]+|0b[01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64))?)<<(\d[\d_]*(?:[iu](?:8|16|32|64))?)", text, re.I
+    ):
+        left, right = literal([shift[1]]), literal([shift[2]])
+        if isinstance(left, int) and isinstance(right, int) and 0 <= right < 64:
+            return left << right
     if bits := re.fullmatch(r"std\.f(32|64)\.from_bits\(0x([\da-f_]+)(?:u32|u64)?\)", text):  # as `generate` writes it
         size = int(bits[1]) // 8
         return struct_.unpack({4: "<f", 8: "<d"}[size], int(bits[2].replace("_", ""), 16).to_bytes(size, "little"))[0]
