@@ -18,6 +18,7 @@
   @Alexander683).
 - The GitHub Action keeps its JSON format and failure options when `args` contains `--` (by @binaryguru101).
 - The GitHub Action no longer fails a passing check when `args` has `--format text` (by @Alexander683).
+- The Action reports errors when both `fail-on-unchecked` and `warn-on-unchecked` are enabled (by @binaryguru101).
 - With `fail-on-unchecked`, the Action marks each unchecked entry, and the step summary lists them (by @rajatkolhapure).
 
 ## 0.5.0
