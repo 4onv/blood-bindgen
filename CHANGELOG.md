@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check --format text` marks entries allowed by `--allow-unchecked` as `unchecked, allowed` (by @nikhiljangid120).
+- `check` reports clearer slice/`@ptr` mismatch diagnostics and keeps later parameters aligned (by @Alexander683).
 - `check` evaluates boolean constant expressions like `!false`, `true && false`, and `false || true` (by
   @nikhiljangid120).
 - `check` adds `--allow-unchecked GLOB` (repeatable) so `--fail-on-unchecked` can ignore expected unchecked entries
