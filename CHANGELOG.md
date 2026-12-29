@@ -6,7 +6,8 @@
 - `generate` binds pointers to fixed-size arrays, such as `fftw_complex *`: 50 more functions in FFTW. `check` compares
   their length and type.
 - `generate` translates more Doxygen: `@code` becomes a Markdown block, `@ref` and `@retval` become text, `@ingroup`
-  is left out, and `@param [in]` works with the space (by @imanhaikal).
+  is left out, `@param [in]` works with the space (by @imanhaikal), and `@details`, `@remark`/`@remarks`,
+  `@attention`, and `@result` become section lines (by @Alexander683).
 - `generate` marks deprecated structs, fields, enumerators and constants, as it does with functions.
 - `--help` describes every option, and the error for a missing header mentions `--pkg-config`.
 - The tests cover 15 more libraries, such as HarfBuzz, libssh and mpv.
@@ -40,8 +41,9 @@
 - `generate` keeps a trailing Doxygen comment on the final enumerator before the closing brace. By @AnkitPandit120.
 - A pragma in the header that makes errors of warnings no longer stops `generate` and `check`. By @Anshieee.
 - `check` compares the global enumerators of C++ and Objective-C files, also those in `extern "C"`. By @FuzzyLogic112.
-- `check` reports a Blood enum as an enum instead of saying it is not declared, and notes when a missing function symbol
-  is a variable or macro in the header. By @Alexander683.
+- `check` compares C-like Blood `@repr(<int>)` enums against C enums (in signatures, structs, and `--struct`),
+  reports enums without an integer `@repr` as enums instead of undeclared types, and notes when a missing function
+  symbol is a variable or macro in the header. By @Alexander683.
 
 ## 0.4.0
 
