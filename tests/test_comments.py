@@ -116,6 +116,10 @@ CASES = {
         "/** Returns \\b true if \\em valid, @e ready, or @b false. */\nint is_valid(void);\n",
         {"is_valid": "Returns **true** if *valid*, *ready*, or **false**."},
     ),
+    "doxygen_p_c_a_non_word": (
+        '/** Pass @p *size bytes, open with \\c "rb" or @c \'x\'. */\nint open_stream(int *size);\n',
+        {"open_stream": 'Pass `*size` bytes, open with `"rb"` or `\'x\'`.'},
+    ),
     "midline_deprecated": (
         "/** Divides. \\deprecated use div2 */\nint f(int a);\n",
         {"f": "Divides.\nDeprecated: use div2"},
