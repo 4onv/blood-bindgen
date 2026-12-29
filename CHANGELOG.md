@@ -46,7 +46,10 @@
 - `check` compares C-like Blood `@repr(<int>)` enums against C enums (in signatures, structs, and `--struct`),
   compares shift constants like `1 << 3`, reports enums without an integer `@repr` as enums instead of undeclared
   types, and notes when a missing function symbol is a variable or macro in the header. By @Alexander683.
-- `check --struct` identifies which side (Blood or C) is unknown and suggests a close match. By @Sinan2114.
+- `check --struct` identifies which side (Blood or C) is unknown and suggests a close match, and
+  `check --fail-on-unchecked` exits with status 1 when any declaration is `unchecked`. By @Sinan2114.
+- `check` evaluates combined bitwise/integer constant expressions (such as `(1 << 0) | (1 << 2)` and `~0u32`), and
+  `generate --exclude GLOB` skips matching C declarations (overriding `--allow`). By @SARTH-SINGH.
 - `generate` binds matrix parameters such as `float m[4][4]` the same way as `float (*m)[4]`.
 
 ## 0.4.0
