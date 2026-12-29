@@ -55,6 +55,7 @@ def arguments(argv):
     g.add_argument("--variadic", **calls, help="bind a variadic function for these arguments (repeatable)")
     g.add_argument("--wrap", action="store_true", help="add C wrappers for static inline functions, variables, ...")
     g.add_argument("--dry-run", action="store_true", help="inspect the JSON report without writing files")
+    g.add_argument("--std", help="language standard of HEADER, such as c23")
     g.add_argument("-o", dest="out", metavar="DIR", help="folder of the package to write")
     v = commands.add_parser("verify", help="check a generated package against the C header")
     v.add_argument("dir", help="the folder that `generate -o` wrote")
@@ -82,9 +83,8 @@ def read(options: dict, docs: bool = True):
     given = [options[k] for k in ("header", "allow", "include", "define", "before")]
     overrides = [options.get(k, []) for k in ("pointer", "array")]
     package = options["name"] if options.get("wrap") else None
-    reader = module("header").Reader(
-        *given, package, *overrides, options.get("variadic", []), options.get("exclude", [])
-    )
+    args = (*given, package, *overrides, options.get("variadic", []), options.get("exclude", []))
+    reader = module("check").Standard(options["std"], *args) if options.get("std") else module("header").Reader(*args)
     return reader, reader.read(docs)
 
 

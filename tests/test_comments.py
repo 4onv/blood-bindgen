@@ -340,6 +340,11 @@ CASES = {
         "/** Contact foo@net.org.@nKeep \"@n\" and '@n'. @note Care. */\nint f(void);\n",
         {"f": "Contact foo@net.org.\nKeep \"@n\" and '@n'.\nNote: Care."},
     ),
+    "doxygen_cond_and_parblock_markers_dropped": (
+        "/** Summary.\n * @cond INTERNAL\n * \\parblock\n"
+        " * Details.\n * @endparblock\n * \\endcond\n */\nint f(void);\n",
+        {"f": "Summary.\nDetails."},
+    ),
 }
 
 

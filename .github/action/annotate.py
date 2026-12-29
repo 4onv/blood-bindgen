@@ -62,6 +62,8 @@ def main():
     except ValueError as e:
         fail(f"usage error. {e} in `bindings` or `args`. Quote a name with a quote or a backslash in it")
     command = [sys.executable, "-P", "-m", "blood_bindgen", "check", os.environ["HEADER"], *bindings, *options]
+    if os.environ.get("FAIL_ON_UNCHECKED", "").strip().lower() == "true" and "--fail-on-unchecked" not in options:
+        command.append("--fail-on-unchecked")
     r = subprocess.run(command, stdout=subprocess.PIPE, text=True)
     if not r.stdout.startswith("{"):  # `--help`, or libclang crashed
         fail(f"blood-bindgen check gave no result (exit code {r.returncode})")
