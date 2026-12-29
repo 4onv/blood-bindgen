@@ -83,11 +83,12 @@ def test_link_looks_in_the_folders_of_pkg_config(tmp_path):
 
 @needs_blood
 def test_link_does_not_trust_a_weak_declaration(tmp_path):
+    asm = "_" if target.apple() else ""
     library(tmp_path / "lib", "int there(void) { return 0; }\n")
     (tmp_path / "demo.h").write_text(
         "int there(void);\n__attribute__((weak)) int attribute(void);\n"
         "int by_pragma(void);\n#pragma weak by_pragma\n"
-        'int renamed(void) __asm__("renamed_v2") __attribute__((weak));\n'
+        f'int renamed(void) __asm__("{asm}renamed_v2") __attribute__((weak));\n'
         "extern __attribute__((weak)) int variable;\n"
         "extern __thread __attribute__((weak)) int per_thread;\n"
         "struct extern_weak_s { int a; };\nstatic inline int zero(struct extern_weak_s s) { return s.a; }\n"
@@ -100,7 +101,7 @@ def test_link_does_not_trust_a_weak_declaration(tmp_path):
     library(
         tmp_path / "lib",
         "int there(void) { return 0; }\nint attribute(void) { return 0; }\nint by_pragma(void) { return 0; }\n"
-        'int renamed(void) __asm__("renamed_v2");\nint renamed(void) { return 0; }\nint variable;\n'
+        f'int renamed(void) __asm__("{asm}renamed_v2");\nint renamed(void) {{ return 0; }}\nint variable;\n'
         "__thread int per_thread;\n",
     )
     code, out, _ = cli("verify", "out", "--link", "-L", "lib", cwd=tmp_path)

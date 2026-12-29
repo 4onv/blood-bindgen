@@ -568,6 +568,9 @@ def test_what_a_function_gets_wrong(tmp_path):
 @pytest.mark.parametrize("arm, double", [(False, "incorrect"), (True, "unchecked")])
 def test_a_float_without_dots(tmp_path, monkeypatch, arm, double):
     """On arm64 Linux, only a `double` is where C looks for it."""
+    is_apple, args = target.apple(), target.libclang_args()
+    monkeypatch.setattr(target, "libclang_args", lambda: args)
+    monkeypatch.setattr(target, "symbol", lambda m: (m[1:] if m.startswith("_") else None) if is_apple else m)
     monkeypatch.setattr(target, "arm", lambda: arm)
     monkeypatch.setattr(target, "apple", lambda: False)
     (tmp_path / "x.h").write_text("void f(int x, ...);")
@@ -957,7 +960,7 @@ CALLBACK = 'fn f(x: i64)\n @c_symbol("cb"{}) fn cb() -> std.ffi.CFn<fn()>'
     [
         ("extern service S default S.Live { fn f(x: i64) }", ["S.f"]),
         ("@repr(C,) struct s { x: i64 }", ["s"]),
-        ('extern service S { @target(os: r"linux") fn f(x: i64) }', ["S.f"]),
+        (f'extern service S {{ @target(os: r"{"macos" if target.apple() else "linux"}") fn f(x: i64) }}', ["S.f"]),
         (one(CALLBACK.format(",")) + '@c_fn("cb") fn cb() {}', ["S.f"]),
         (one(CALLBACK.format("")) + '@c_fn("cb", signal_safe: true) fn cb() {}', ["S.f"]),
     ],
@@ -1405,19 +1408,22 @@ def test_unknown_symbol_names_variable_or_macro(tmp_path):
     assert reasons["L.add"] == "the header declares no function with the symbol add: it is a macro", out
 
 
+ASM = "_" if target.apple() else ""
+
+
 @pytest.mark.parametrize("file", ["x.h", "x.cpp"])
 @pytest.mark.parametrize(
     "header",
     [
-        'int f(void);\nint f(void) __asm__("g");\n',
-        'int f(void) __asm__("g");\nint f(void);\n',
-        "int f(void);\n#pragma redefine_extname f g\n",
-        "#pragma redefine_extname f g\nint f(void);\n",
+        f'int f(void);\nint f(void) __asm__("{ASM}g");\n',
+        f'int f(void) __asm__("{ASM}g");\nint f(void);\n',
+        f"int f(void);\n#pragma redefine_extname f {ASM}g\n",
+        f"#pragma redefine_extname f {ASM}g\nint f(void);\n",
     ],
 )
 def test_asm_renames_every_declaration_of_a_function(header, file, tmp_path):
     if file == "x.cpp":
-        if header.endswith("f g\n"):
+        if header.endswith(f"f {ASM}g\n"):
             pytest.skip("C++ does not apply the pragma to an earlier declaration as C does")
         header = f'extern "C" {{\n{header}}}\n'
     (tmp_path / file).write_text(header)
@@ -1429,7 +1435,7 @@ def test_asm_renames_every_declaration_of_a_function(header, file, tmp_path):
 
 def test_a_static_wrapper_does_not_hide_the_function_it_wraps(tmp_path):
     (tmp_path / "x.h").write_text(
-        'extern int real(int a) __asm__("f");\nstatic inline int f(int a) { return real(a); }\n'
+        f'extern int real(int a) __asm__("{ASM}f");\nstatic inline int f(int a) {{ return real(a); }}\n'
     )
     _, out = check(tmp_path, one("fn f(a: i32) -> i32"), tmp_path / "x.h")
     assert names(out["correct"]) == ["S.f"] and not out["incorrect"] + out["unchecked"], out
@@ -1464,7 +1470,7 @@ def test_std_of_another_language_is_an_error(file, std, tmp_path):
 @pytest.mark.parametrize("own", [True, False])
 @pytest.mark.parametrize("file", ["x.h", "x.cpp"])
 def test_another_name_for_a_symbol_does_not_hide_its_function(own, file, tmp_path):
-    lines = ["long f(long a);", 'int f_narrow(int a) __asm__("f");']
+    lines = ["long f(long a);", f'int f_narrow(int a) __asm__("{ASM}f");']
     header = "".join(f'extern "C" {x}\n' if file == "x.cpp" else f"{x}\n" for x in lines[:: 1 if own else -1])
     (tmp_path / file).write_text(header)
     _, out = check(tmp_path, one("fn f(a: i32) -> i32"), tmp_path / file)
@@ -1528,7 +1534,7 @@ def test_a_struct_of_one_cpp_character_is_passed_as_it(tmp_path):
 
 
 def test_a_typed_alias_of_a_variadic_function_is_compared_as_declared(tmp_path):
-    (tmp_path / "x.h").write_text('int f(const char *s, ...);\nint f_d(const char *s, double d) __asm__("f");\n')
+    (tmp_path / "x.h").write_text(f'int f(const char *s, ...);\nint f_d(const char *s, double d) __asm__("{ASM}f");\n')
     blood = one('fn f_d(s: std.ffi.CStr, d: f64) -> i32 = "f"')
     _, out = check(tmp_path, blood, tmp_path / "x.h")
     assert names(out["correct"]) == ["S.f_d"], out
@@ -1536,7 +1542,7 @@ def test_a_typed_alias_of_a_variadic_function_is_compared_as_declared(tmp_path):
 
 @needs_blood
 def test_verify_compares_an_alias_with_its_own_declaration(tmp_path):
-    (tmp_path / "x.h").write_text('long f(long a);\nint f_narrow(int a) __asm__("f");\n')
+    (tmp_path / "x.h").write_text(f'long f(long a);\nint f_narrow(int a) __asm__("{ASM}f");\n')
     code, out, _ = cli("generate", "x.h", "--name", "x", "--allow", "f_*", "-o", "out", cwd=tmp_path)
     assert code == 0, out
     code, out, _ = cli("verify", "out", cwd=tmp_path)
@@ -1625,7 +1631,7 @@ def test_cpp_that_cannot_evaluate_constants(tmp_path):
 @pytest.mark.parametrize("file", ["x.h", "x.cpp"])
 @pytest.mark.parametrize("first", [True, False])
 def test_two_types_for_one_asm_symbol_are_not_correct(file, first, tmp_path):
-    lines = ['int a(int x) __asm__("f");', 'long b(long x) __asm__("f");'][:: 1 if first else -1]
+    lines = [f'int a(int x) __asm__("{ASM}f");', f'long b(long x) __asm__("{ASM}f");'][:: 1 if first else -1]
     (tmp_path / file).write_text("".join(f"{x}\n" for x in lines))
     _, out = check(tmp_path, one('fn f(x: i32) -> i32\n    fn a(x: i32) -> i32 = "f"'), tmp_path / file)
     assert (names(out["correct"]), names(out["unchecked"])) == (["S.a"], ["S.f"]), out
@@ -1634,14 +1640,14 @@ def test_two_types_for_one_asm_symbol_are_not_correct(file, first, tmp_path):
 
 def test_one_name_in_two_namespaces_for_one_asm_symbol(tmp_path):
     (tmp_path / "x.cpp").write_text(
-        'namespace p { int g(int) __asm__("f"); }\nnamespace q { long g(long) __asm__("f"); }\n'
+        f'namespace p {{ int g(int) __asm__("{ASM}f"); }}\nnamespace q {{ long g(long) __asm__("{ASM}f"); }}\n'
     )
     _, out = check(tmp_path, one('fn g(x: i32) -> i32 = "f"'), tmp_path / "x.cpp")
     assert names(out["unchecked"]) == ["S.g"] and not out["correct"], out
 
 
 def test_one_type_twice_for_one_asm_symbol(tmp_path):
-    (tmp_path / "x.cpp").write_text('int a(int) __asm__("f");\nint b(int y) noexcept __asm__("f");\n')
+    (tmp_path / "x.cpp").write_text(f'int a(int) __asm__("{ASM}f");\nint b(int y) noexcept __asm__("{ASM}f");\n')
     _, out = check(tmp_path, one("fn f(x: i32) -> i32"), tmp_path / "x.cpp")
     assert names(out["correct"]) == ["S.f"], out
 
@@ -1664,7 +1670,7 @@ def test_a_macro_that_opens_a_bracket_does_not_reach_the_next_constant(tmp_path)
 
 
 def test_a_static_alias_does_not_compete_for_its_symbol(tmp_path):
-    (tmp_path / "x.h").write_text('int a(int) __asm__("f");\nstatic long b(long) __asm__("f");\n')
+    (tmp_path / "x.h").write_text(f'int a(int) __asm__("{ASM}f");\nstatic long b(long) __asm__("{ASM}f");\n')
     _, out = check(tmp_path, one("fn f(a: i32) -> i32"), tmp_path / "x.h")
     assert names(out["correct"]) == ["S.f"], out
 
