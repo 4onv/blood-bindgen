@@ -26,6 +26,36 @@ def fail(text: str, code: int = 2):
     sys.exit(code)
 
 
+def md_cell(text: str) -> str:
+    return text.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+
+
+def write_summary(out: dict):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    lines = [
+        "### blood-bindgen check",
+        "",
+        "| Status | Count |",
+        "| --- | ---: |",
+        *(f"| {k} | {len(out[k])} |" for k in ("correct", "incorrect", "unchecked")),
+    ]
+    if out["incorrect"]:
+        lines += [
+            "",
+            "| Declaration | Location | Differences |",
+            "| --- | --- | --- |",
+            *(
+                f"| `{md_cell(name(entry))}` | `{md_cell(os.path.relpath(entry['file']))}:{entry['line']}` "
+                f"| {md_cell('; '.join(entry['differences']))} |"
+                for entry in out["incorrect"]
+            ),
+        ]
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def main():
     try:
         bindings, options = (shlex.split(os.environ[name]) for name in ("BINDINGS", "ARGS"))
@@ -38,10 +68,15 @@ def main():
     out = json.loads(r.stdout)
     if "error" in out:
         fail(". ".join([out["error"], *out["details"], out["fix"]]), r.returncode)
+    warn_on_unchecked = os.environ.get("WARN_ON_UNCHECKED", "").strip().lower() == "true"
     for entry in out["incorrect"]:
         print(annotation("error", entry, f"{name(entry)}: {'; '.join(entry['differences'])}"))
     for entry in out["unchecked"]:
-        print(f"not checked: {name(entry)} ({entry['file']}:{entry['line']}): {entry['why']}")
+        if warn_on_unchecked:
+            print(annotation("warning", entry, f"{name(entry)}: {entry['why']}"))
+        else:
+            print(f"not checked: {name(entry)} ({entry['file']}:{entry['line']}): {entry['why']}")
+    write_summary(out)
     print(", ".join(f"{len(out[k])} {k}" for k in ("correct", "incorrect", "unchecked")))
     sys.exit(r.returncode)
 

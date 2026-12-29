@@ -9,8 +9,8 @@ ROOT = pathlib.Path(__file__).parent.parent
 STEP = ROOT / ".github/action/annotate.py"
 
 
-def step(folder, bindings, args=""):
-    env = {**os.environ, "HEADER": "x.h", "BINDINGS": bindings, "ARGS": args}
+def step(folder, bindings, args="", extra_env=None):
+    env = {**os.environ, "HEADER": "x.h", "BINDINGS": bindings, "ARGS": args, **(extra_env or {})}
     r = subprocess.run([sys.executable, STEP], cwd=folder, env=env, capture_output=True, text=True)
     return r.returncode, r.stdout.splitlines()
 
@@ -59,3 +59,40 @@ def test_python_files_of_the_repository_are_not_imported(tmp_path):
     assert step(tmp_path, "x.blood") == (0, ["1 correct, 0 incorrect, 0 unchecked"])
     venv = next(line for line in (ROOT / "action.yml").read_text().splitlines() if "-m venv" in line)
     subprocess.run(["bash", "-c", venv], cwd=tmp_path, env={**os.environ, "RUNNER_TEMP": str(tmp_path)}, check=True)
+
+
+def test_step_summary_is_written_when_configured(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\nint g(int a);\n")
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n    fn g(a: i32) -> i32\n}\n")
+    ok_summary = tmp_path / "ok.md"
+    code, _ = step(tmp_path, "x.blood", extra_env={"GITHUB_STEP_SUMMARY": str(ok_summary)})
+    assert code == 0
+    ok_text = ok_summary.read_text()
+    assert "| correct | 2 |" in ok_text
+    assert "| incorrect | 0 |" in ok_text
+    assert "| unchecked | 0 |" in ok_text
+    assert "| Declaration |" not in ok_text
+
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i64) -> i32\n    fn h()\n}\n")
+    fail_summary = tmp_path / "fail.md"
+    code, _ = step(tmp_path, "x.blood", extra_env={"GITHUB_STEP_SUMMARY": str(fail_summary)})
+    assert code == 1
+    fail_text = fail_summary.read_text()
+    assert "| correct | 0 |" in fail_text
+    assert "| incorrect | 1 |" in fail_text
+    assert "| unchecked | 1 |" in fail_text
+    assert "`L.f`" in fail_text and "`x.blood:2`" in fail_text
+
+
+def test_warn_on_unchecked_emits_warning_annotations(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\n")
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n    fn h()\n}\n")
+    code, lines = step(tmp_path, "x.blood")
+    assert code == 0
+    assert lines[0].startswith("not checked: L.h ")
+    assert not any(line.startswith("::warning ") for line in lines)
+
+    code, lines = step(tmp_path, "x.blood", extra_env={"WARN_ON_UNCHECKED": "TRUE"})
+    assert code == 0
+    assert lines[0].startswith("::warning file=x.blood,line=3::L.h: "), lines
+    assert lines[1] == "1 correct, 0 incorrect, 1 unchecked"

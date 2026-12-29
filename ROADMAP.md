@@ -12,7 +12,7 @@ Already in `main`:
 Remaining for `v0.5.0`:
 - [ ] Finish open `check` constant evaluation fixes (#128 byte/char literals).
 - [ ] Complete `check` CLI ergonomics (#98 `--only GLOB`, #113 `--exclude GLOB`, #118 `--quiet`, #100 `--format text`).
-- [ ] Improve GitHub Action reporting (#95 `GITHUB_STEP_SUMMARY` table, #112 `warn-on-unchecked`).
+- [x] Improve GitHub Action reporting (#95 `GITHUB_STEP_SUMMARY` table, #112 `warn-on-unchecked`).
 - [ ] Green `macos` and `latest-blood` workflow runs on `main`, tag `v0.5.0`, publish to PyPI.
 
 ## v0.6.0

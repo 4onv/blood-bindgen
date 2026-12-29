@@ -11,6 +11,9 @@ inputs:
   args:
     description: More options of `blood-bindgen check`, such as `-I include -D NAME`
     default: ""
+  warn-on-unchecked:
+    description: Emit warning annotations for unchecked declarations when set to "true"
+    default: "false"
 runs:
   using: composite
   steps:
@@ -19,6 +22,7 @@ runs:
         HEADER: ${{ inputs.header }}
         BINDINGS: ${{ inputs.bindings }}
         ARGS: ${{ inputs.args }}
+        WARN_ON_UNCHECKED: ${{ inputs.warn-on-unchecked }}
       run: |
         # Without -I and -P, Python would import a json.py in the folder of the repository.
         python3 -I -m venv "$RUNNER_TEMP/blood-bindgen"

@@ -31,7 +31,8 @@
 - Examples for `expat` (XML parsing with `@c_fn` callbacks) and `libpng` (writing and reading a PNG).
 - `check` validates types after `...` in variadic functions, checks non-copyable C++ structs, `static`/`hidden`/unavailable
   declarations, Objective-C object pointers, constant types, and ambiguous struct names across namespaces; the GitHub
-  Action isolates Python with `-I`/`-P` and reports malformed arguments cleanly.
+  Action isolates Python with `-I`/`-P`, reports malformed arguments cleanly, writes a Markdown table to
+  `GITHUB_STEP_SUMMARY`, and supports `warn-on-unchecked` to emit `::warning` annotations.
 - `--pkg-config` supports spaced flags (`-I`, `-D`, `-l`, `-include`), non-ASCII paths, user `-D` precedence, and passes
   `-L` folders to `verify --link`; `verify --link` catches missing weak symbols, compiles wrappers with Blood's target
   flags, and handles headers that declare `main`.
