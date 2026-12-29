@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates `==` and `!=` between boolean constants. An unsupported operand of `&&` or `||` now leaves the
+  expression unchecked even when the other operand determines the result (by @mmelika).
 - `check` allows underscores in decimal float exponents like `1e+1_0` (by @wakashegepromax).
 - `generate` leaves out Doxygen `@internal` ... `@endinternal` notes (by @chiragdhunna).
 - `check` resolves `const` declarations that reference earlier scalar constants in declaration order (by
