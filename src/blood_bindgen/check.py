@@ -1134,7 +1134,8 @@ class Checker:
             self.value(inner, pointee)
         elif c.kind in ARRAY_TYPES:
             # Such as `int sizes[4]`: a pointer to the first element, but the header may promise more.
-            if not self.strict or inner.name not in ("Ptr", "MutPtr") or len(inner.args) != 1:
+            pointer = inner.name in ("Ptr", "MutPtr") and len(inner.args) == 1
+            if not (self.strict or pointee.kind == T.CONSTANTARRAY) or not pointer:
                 raise Unknown(f"C array parameter {c.spelling}")
             self.target(inner.args[0], c.element_type)
             if (inner.name == "MutPtr") == const:
