@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The GitHub Action no longer fails a passing check when `args` has `--format text` (by @Alexander683).
+- With `fail-on-unchecked`, the Action marks each unchecked entry, and the step summary lists them (by @rajatkolhapure).
 
 ## 0.5.0
 
