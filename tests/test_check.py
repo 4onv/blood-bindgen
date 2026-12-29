@@ -1113,6 +1113,9 @@ int f(void);
         ("LIMIT: Few = 5", "unchecked"),  # `type Few = u8 where self < 9`
         ("MASK: u32 = 4_294_967_295", "correct"),
         ("RATIO: f32 = 1.5", "correct"),
+        ("RATIO: f32 = +1.5", "correct"),
+        ("RATIO: f32 = 0x1.8p0", "correct"),
+        ("RATIO: f32 = 0x1p4", "incorrect"),
         ("RATIO: f32 = 1.25", "incorrect"),
         ("RATIO: f64 = 1e300", "incorrect"),
         ("RATIO: f32 = std.f32.from_bits(0x3ff8000000000000)", "unchecked"),

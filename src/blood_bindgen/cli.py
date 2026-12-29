@@ -67,6 +67,7 @@ def arguments(argv):
     preprocessor(c)
     c.add_argument("--struct", **many, metavar="BLOOD=C", help="pair two structs (repeatable)")
     c.add_argument("--fail-on-unchecked", action="store_true", help="fail if any declaration is unchecked")
+    c.add_argument("--format", choices=("json", "text"), default="json", help="output format (default: json)")
     c.add_argument("--std", help="language standard of HEADER, such as c++20 or c23")
     return parser.parse_args(argv)
 
@@ -216,10 +217,24 @@ def say(stream, *lines: str) -> bool:
     return True
 
 
+def format_check_text(report: dict) -> list[str]:
+    def entry_name(entry: dict) -> str:
+        return entry.get("function") or entry.get("struct") or entry.get("enum") or entry["constant"]
+
+    lines = [
+        *(f"{e['file']}:{e['line']}: {entry_name(e)}: {'; '.join(e['differences'])}" for e in report["incorrect"]),
+        *(f"{e['file']}:{e['line']}: {entry_name(e)}: unchecked ({e['why']})" for e in report["unchecked"]),
+        ", ".join(f"{len(report[k])} {k}" for k in ("correct", "incorrect", "unchecked")),
+    ]
+    return lines
+
+
 def main(argv=None):
     code = 0
+    fmt = "json"
     try:
         a = arguments(argv)
+        fmt = getattr(a, "format", "json")
         result = {"generate": generate, "verify": verify, "check": check}[a.command](a)
         code = 1 if a.command == "check" and not result["ok"] else 0
     except Failure as e:
@@ -240,6 +255,7 @@ def main(argv=None):
         )
     if "error" in result:
         say(sys.stderr, f"blood-bindgen: {result['error']}. {result['fix']}", *result["details"])
-    if not say(sys.stdout, json.dumps(result)):
+    out_lines = format_check_text(result) if fmt == "text" and "error" not in result else [json.dumps(result)]
+    if not say(sys.stdout, *out_lines):
         code = code or 2
     sys.exit(code)

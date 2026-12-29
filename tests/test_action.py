@@ -105,3 +105,28 @@ def test_fail_on_unchecked_exits_nonzero(tmp_path):
     code, lines = step(tmp_path, "x.blood", extra_env={"FAIL_ON_UNCHECKED": "true"})
     assert code == 1
     assert lines[-1] == "1 correct, 0 incorrect, 1 unchecked"
+
+
+def test_check_format_text_and_default_json(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\nint g(int a);\n")
+    (tmp_path / "x.blood").write_text(
+        "extern service L {\n    fn f(a: i32) -> i32\n    fn g(a: i64) -> i32\n    fn h()\n}\n"
+    )
+    r_json = subprocess.run(
+        [sys.executable, "-m", "blood_bindgen", "check", "x.h", "x.blood"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert r_json.returncode == 1 and r_json.stdout.startswith("{")
+    r_text = subprocess.run(
+        [sys.executable, "-m", "blood_bindgen", "check", "x.h", "x.blood", "--format", "text"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert r_text.returncode == 1
+    lines = r_text.stdout.splitlines()
+    assert lines[0] == "x.blood:3: L.g: a: Blood has i64, C has int"
+    assert lines[1].startswith("x.blood:4: L.h: unchecked (")
+    assert lines[2] == "1 correct, 1 incorrect, 1 unchecked"

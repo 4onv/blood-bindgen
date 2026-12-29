@@ -4,6 +4,12 @@
 
 ## 0.5.0
 
+- `check` adds `--format text` for human-readable output (default remains `json`), evaluates hexadecimal float
+  constants like `0x1.8p0`, fixes unary `+` sign handling on literals (by @nentopro-eng and fixed for `+`), evaluates
+  boolean-to-integer casts like `true as i32` (by @Alexander683), translates `@version`/`@author`/`@date`/`@copyright`/
+  `@invariant` tags (by @Alexander683), drops `@cond`/`@endcond`/`@parblock`/`@endparblock` wrappers and `@class`
+  metadata comments (by @nentopro-eng), and `generate` accepts `--std`.
+- GitHub Action adds `fail-on-unchecked` input (default `"false"`).
 - On PyPI: `pip install blood-bindgen`.
 - `generate` binds pointers to fixed-size arrays, such as `fftw_complex *`: 50 more functions in FFTW. `check` compares
   their length and type.
