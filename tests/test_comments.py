@@ -593,6 +593,23 @@ def test_doxygen_display_math_blocks(prefix):
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_latex_math_env_blocks(prefix):
+    block = [f"{prefix}f{{eqnarray*}}{{", r"x &= 1 \\", f"{prefix}f}}"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([f"{prefix}f{{align}}{{ x = 1 {prefix}f}}", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f{{align}}{{x=1{prefix}f}}", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f{{align}}{{", "x = 1", "Kept."]) == [
+        f"{prefix}f{{align}}{{",
+        "x = 1",
+        "Kept.",
+    ]
+    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, fence]
+        assert comments.translated([*example, *block]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
 @pytest.mark.parametrize(
     ("tag", "body"),
     [
