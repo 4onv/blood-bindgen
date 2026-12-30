@@ -869,7 +869,12 @@ def _replace_num_calls(text: str) -> str:
             result = max(nums[1], min(nums[2], nums[0]))
         return _format_element(ty, result)
 
-    return _NUM_CALL.sub(repl, text)
+    for _ in range(16):
+        replaced = _NUM_CALL.sub(repl, text)
+        if replaced == text:
+            return text
+        text = replaced
+    return text
 
 
 _INT_TOKEN = re.compile(
