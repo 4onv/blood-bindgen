@@ -1599,14 +1599,11 @@ def _eval_to_float(tokens: list[str]) -> float | None:
 
 def _eval_float_to_bits(tokens: list[str]) -> tuple[int, str] | None:
     """Evaluate `<float-expr>.to_bits()` returning `(bits, target_int_type)` for typed `f32`/`f64` receivers."""
-    if len(tokens) < 5 or tokens[-4] != "." or tokens[-3] != "to_bits":
+    joined = "".join(tokens)
+    match = re.fullmatch(r"(.+)\.to_bits\(\s*\)", joined)
+    if match is None:
         return None
-    if tokens[-2] != "(" or tokens[-1] != ")":
-        return None
-    recv_tokens = tokens[:-4]
-    if not recv_tokens:
-        return None
-    recv = _eval_float_expr_typed("".join(recv_tokens))
+    recv = _eval_float_expr_typed(match[1])
     if recv is None or recv[1] not in ("f32", "f64"):
         return None
     val, suffix = recv
@@ -1639,7 +1636,18 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
     """Return the token list of the chosen arm of a constant `match` (bool or typed integer)."""
     if not tokens or tokens[0] != "match" or "{" not in tokens:
         return None
-    open_idx = tokens.index("{")
+    open_idx, depth = None, 0
+    for i in range(1, len(tokens)):
+        tok = tokens[i]
+        if tok in ("(", "["):
+            depth += 1
+        elif tok in (")", "]"):
+            depth -= 1
+        elif tok == "{" and depth == 0:
+            open_idx = i
+            break
+    if open_idx is None:
+        return None
     cond_tokens = tokens[1:open_idx]
     if not cond_tokens:
         return None
@@ -1656,6 +1664,10 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
         return None
     cond_text = _join_expr_tokens(cond_tokens)
     cond_bool = _eval_bool_expr(cond_text)
+    if cond_bool is None:
+        value = _value_tokens(cond_tokens)
+        if value is not None and value[1]:
+            cond_bool = value[0]
     cond_int: tuple[int, str | None] | None = None
     if cond_bool is None:
         cond_int = _eval_int_expr_typed(cond_text)
@@ -1775,7 +1787,10 @@ def _if_chosen(tokens: list[str]) -> list[str] | None:
     cond_tokens, then_tokens, else_tokens = parsed
     cond = _eval_bool_expr(_join_expr_tokens(cond_tokens))
     if cond is None:
-        return None
+        value = _value_tokens(cond_tokens)
+        if value is None:
+            return None
+        cond = value[0]
     return then_tokens if cond else else_tokens
 
 
