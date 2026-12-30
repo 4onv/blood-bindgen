@@ -650,3 +650,38 @@ def test_doxygen_visibility_markers_dropped_but_kept_in_code(prefix):
 def test_doxygen_visibility_markers_kept_in_markdown_fences(fence):
     example = [fence + "text", "@static", r"\private", "@protected", r"\public", fence]
     assert comments.translated(["@static", *example, r"\public"]) == example
+
+
+def test_without_diagrams_drops_xmlonly_and_manonly_blocks():
+    from blood_bindgen.comments import without_diagrams
+
+    lines = [
+        "Before",
+        "@xmlonly",
+        "<para>raw xml</para>",
+        "@endxmlonly",
+        "Middle",
+        r"\manonly",
+        ".TH FOO 3",
+        r"\endmanonly",
+        "After",
+        "```",
+        "@xmlonly",
+        "keep",
+        "@endxmlonly",
+        "```",
+        "@manonly",
+        "unmatched keeps following",
+    ]
+    assert without_diagrams(lines) == [
+        "Before",
+        "Middle",
+        "After",
+        "```",
+        "@xmlonly",
+        "keep",
+        "@endxmlonly",
+        "```",
+        "@manonly",
+        "unmatched keeps following",
+    ]
