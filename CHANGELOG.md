@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` evaluates `.exp()`, `.exp2()`, `.ln()`, `.log2()`, and `.log10()` on floating-point constants (by @j-w-i).
 - `check` evaluates `.cbrt()` and `.hypot()` on floating-point constants (by @j-w-i).
 - `check` evaluates `.to_bits()` on typed `f32`/`f64` constants (by @j-w-i).
 - `check` now leaves hexadecimal `from_bits` constants with mismatched suffixes or misplaced underscores unchecked,
