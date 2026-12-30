@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` applies the minus in `-1.5f64.abs()` before calling the method, matching Blood 0.0.25 (by @mmelika).
 - `action.yml` adds optional `only` and `exclude` inputs to pass `--only`/`--exclude` globs to `check` (by
   @nikhiljangid120).
 - `action.yml` adds an optional `summary` input to disable writing `GITHUB_STEP_SUMMARY` (by @nikhiljangid120).

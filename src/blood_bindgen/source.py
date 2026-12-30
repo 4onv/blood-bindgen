@@ -1075,16 +1075,18 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
     def parse_unary() -> float:
         nonlocal idx
         t = peek()
-        if t == "-":
-            idx += 1
-            return -parse_unary()
         if t == "+":
             idx += 1
             return parse_unary()
-        if t == "FLOAT":
-            val = toks[idx][1]
+        if t == "-":
             idx += 1
-            return parse_methods(narrow(val))  # type: ignore[arg-type]
+            # Blood folds the minus into a bare literal before calling its methods.
+            if peek() != "FLOAT":
+                return -parse_unary()
+        if peek() == "FLOAT":
+            val = narrow(toks[idx][1])  # type: ignore[arg-type]
+            idx += 1
+            return parse_methods(-val if t == "-" else val)
         if t == "(":
             idx += 1
             val = parse_add()
@@ -1110,7 +1112,6 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
         return res
 
     def parse_methods(val: float) -> float:
-        # Postfix binds tighter than unary minus: -1.5f64.abs() is -(1.5f64.abs()).
         nonlocal idx
         while peek() == "METHOD":
             name = toks[idx][1]
@@ -1467,12 +1468,14 @@ def _substitute_consts(items: list[str], env: dict[str, tuple[str, int | float]]
             ckind, cval = entry
             if ckind == "bool":
                 out.append("true" if cval else "false")
-            elif ckind in ("f32", "f64") and isinstance(cval, float) and math.isfinite(cval):
+            elif ckind in ("", "f32", "f64") and isinstance(cval, float) and math.isfinite(cval):
+                # Group the receiver so -X .abs() negates the result. Keep a leading minus
+                # as its own token for _parse_number when another constant aliases X.
                 val_s = f"{cval}{ckind}"
                 if val_s.startswith("-"):
-                    out.extend(["(", val_s, ")"])
+                    out.extend(["(", "-", val_s[1:], ")"])
                 else:
-                    out.append(val_s)
+                    out.extend(["(", val_s, ")"])
             elif isinstance(cval, int) and cval < 0:
                 out.extend(["(", str(cval), ")"])
             else:
