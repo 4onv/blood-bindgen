@@ -9,6 +9,7 @@ import re
 import struct as struct_
 import sys
 from dataclasses import dataclass, field
+from fractions import Fraction
 
 TOKEN = re.compile(
     r"""(//[^\r\n]*)"""
@@ -1036,9 +1037,10 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
             continue
         if ch == ".":
             m = re.match(
-                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|ln|log2|log10|"
+                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|ln|log2|log10|log1p|"
                 r"sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|"
-                r"fract|signum|min|max|hypot|copysign|clamp)\s*\(",
+                r"fract|signum|min|max|hypot|copysign|clamp|pow|rem_euclid|lerp|fma|smoothstep|"
+                r"to_(?:[iu](?:8|16|32|64|size)|f32|f64))\s*\(",
                 text[pos:],
             )
             if m is None:
@@ -1072,6 +1074,7 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
         return None
 
     idx = 0
+    converted: str | None = None
 
     def narrow(val: float) -> float:
         if expr_suffix == "f32":
@@ -1165,12 +1168,60 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                 return math.copysign(abs(rounded), val)
         return res
 
+    def fma_exact(a: float, b: float, c: float) -> float:
+        if math.isfinite(a) and math.isfinite(b) and math.isfinite(c):
+            return float(Fraction(a) * Fraction(b) + Fraction(c))
+        return a * b + c
+
     def parse_methods(val: float) -> float:
-        nonlocal idx
+        nonlocal idx, converted
         while peek() == "METHOD":
             name = toks[idx][1]
             idx += 1
-            if name == "clamp":
+            if name.startswith("to_") and (name[3:] in _INT_TYPES or name[3:] in ("f32", "f64")):
+                if peek() != ")":
+                    raise ValueError  # to_* conversions take no arguments
+                idx += 1
+                target = name[3:]
+                if target in ("f32", "f64"):
+                    if not allow_nonfinite and not math.isfinite(val):
+                        raise ValueError  # non-finite float conversion stays unchecked
+                    if target == "f32":
+                        try:
+                            val = struct_.unpack("<f", struct_.pack("<f", val))[0]
+                        except (struct_.error, OverflowError):
+                            raise ValueError from None
+                    converted = target
+                else:
+                    if not math.isfinite(val):
+                        raise ValueError  # NaN/inf float-to-int stays unchecked
+                    whole = math.trunc(val)
+                    bits, signed = _INT_TYPES[target]
+                    lo = -(1 << (bits - 1)) if signed else 0
+                    hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+                    if not (lo <= whole <= hi):
+                        raise ValueError  # out of range float-to-int stays unchecked
+                    val = whole
+                    converted = target
+            elif name in ("lerp", "fma", "smoothstep"):
+                first = parse_add()
+                if peek() != ",":
+                    raise ValueError
+                idx += 1
+                second = parse_add()
+                if peek() != ")" or not math.isfinite(first) or not math.isfinite(second):
+                    raise ValueError
+                idx += 1
+                if name == "lerp":
+                    val = narrow(val + (first - val) * second)
+                elif name == "fma":
+                    val = narrow(fma_exact(val, first, second))
+                else:
+                    if first == val:
+                        raise ValueError  # equal edges stay unchecked
+                    t = max(0.0, min(1.0, (second - val) / (first - val)))
+                    val = narrow(t * t * (3.0 - 2.0 * t))
+            elif name == "clamp":
                 lo = parse_add()
                 if peek() != ",":
                     raise ValueError
@@ -1180,7 +1231,7 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                     raise ValueError
                 idx += 1
                 val = narrow(max(lo, min(hi, val)))
-            elif name in ("min", "max", "hypot", "copysign", "atan2"):
+            elif name in ("min", "max", "hypot", "copysign", "atan2", "pow", "rem_euclid"):
                 rhs = parse_add()
                 if peek() != ")":
                     raise ValueError
@@ -1191,6 +1242,29 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                     val = narrow(math.atan2(val, rhs))
                 elif name == "copysign":
                     val = narrow(math.copysign(val, rhs))
+                elif name == "pow":
+                    try:
+                        val = narrow(math.pow(val, rhs))
+                    except ValueError:
+                        if allow_nonfinite:
+                            val = math.nan
+                        else:
+                            raise
+                    except OverflowError:
+                        if allow_nonfinite:
+                            val = math.inf
+                        else:
+                            raise
+                elif name == "rem_euclid":
+                    if rhs == 0.0:
+                        if allow_nonfinite:
+                            val = math.nan
+                            continue
+                        raise ValueError
+                    r = math.fmod(val, rhs)
+                    if r < 0.0:
+                        r += abs(rhs)
+                    val = narrow(r)
                 else:
                     val = narrow(min(val, rhs) if name == "min" else max(val, rhs))
             else:
@@ -1226,6 +1300,13 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                     except OverflowError:
                         val = math.copysign(math.inf, val) if name == "sinh" else math.inf
                     val = narrow(val)
+                elif name == "log1p":
+                    if val == -1.0 or val < -1.0:
+                        if allow_nonfinite:
+                            val = -math.inf if val == -1.0 else math.nan
+                            continue
+                        raise ValueError
+                    val = narrow(math.log1p(val))
                 elif name in ("ln", "log2", "log10"):
                     if val <= 0.0:
                         if allow_nonfinite:
@@ -1261,7 +1342,7 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
         result = parse_add()
     except ValueError:
         return None
-    return (result, expr_suffix) if idx == len(toks) else None
+    return (result, converted or expr_suffix) if idx == len(toks) else None
 
 
 def _eval_float_expr(text: str) -> float | None:

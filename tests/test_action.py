@@ -292,3 +292,33 @@ def test_only_and_exclude_inputs_and_separator(tmp_path):
 
     code_bad, lines_bad = step(tmp_path, "x.blood", extra_env={"ONLY": '"L.f'})
     assert code_bad == 2 and any("only" in line for line in lines_bad), lines_bad
+
+
+def test_step_summary_normalizes_crlf_and_escapes_pipes(tmp_path):
+    """md_cell turns CRLF into one space (matching cli._md_cell) and still escapes pipes."""
+    pkg = tmp_path / "pkg" / "blood_bindgen"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "__main__.py").write_text(
+        "import json, sys\n"
+        "print(json.dumps({\n"
+        '    "ok": False,\n'
+        '    "correct": [],\n'
+        '    "incorrect": [{"file": "x.blood", "line": 2, "function": "a|b", '
+        '"differences": ["a\\r\\nb", "c\\rd", "e\\nf", "p|\\r\\nq"]}],\n'
+        '    "unchecked": [{"file": "x.blood", "line": 3, "constant": "C", '
+        '"why": "macro\\r\\nnot scalar | raw"}],\n'
+        "}))\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    summary = tmp_path / "summary.md"
+    code, _ = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"PYTHONPATH": str(tmp_path / "pkg"), "GITHUB_STEP_SUMMARY": str(summary)},
+    )
+    assert code == 1
+    lines = summary.read_text(encoding="utf-8").splitlines()
+    assert r"| `a\|b` | `x.blood:2` | a b; c d; e f; p\| q |" in lines, lines
+    assert r"| `C` | `x.blood:3` | macro not scalar \| raw |" in lines, lines
