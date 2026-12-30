@@ -3000,10 +3000,9 @@ def test_check_const_if_else_expressions(tmp_path):
             "BOOL_BRANCH",
             "REF_FLAG",
             "REF_IF",
-            "TRAILING",
         ],
         ["WRONG"],
-        ["NO_ELSE", "BAD_COND", "BAD_BRANCH", "ELSE_IF_NO_ELSE"],
+        ["NO_ELSE", "BAD_COND", "BAD_BRANCH", "TRAILING", "ELSE_IF_NO_ELSE"],
     ), out
 
 
@@ -3670,6 +3669,22 @@ def test_mixed_numeric_conversion_constants(kind, expr, expected):
     ],
 )
 def test_mixed_numeric_conversion_parenthesized_edge_cases(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("f64", "(1i32 + 2i32).to_f64() + 1.0f64", 4.0),
+        ("f64", "(1i32 + 2i32).to_f64()", 3.0),
+        ("f32", "(1i32 + 2i32).to_f32() * 2.0f32", 6.0),
+        ("bool", "(1i32 + 1i32).to_f64() == 2.0f64", 1),
+        ("f64", "(-5i32 + 1i32).to_f64() + 2.0f64", -2.0),
+        ("f64", "(5i32).to_f64() + 2.0f64", 7.0),
+    ],
+)
+def test_parenthesized_integer_expression_conversions(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
 

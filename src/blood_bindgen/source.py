@@ -508,6 +508,7 @@ def _replace_std_constants(text: str) -> str:
     return _STD_FLOAT_CONST.sub(float_const, text)
 
 
+_INT_EXPR_TO_FLOAT_CALL = re.compile(r"\(\s*([^()]+?)\s*\)\s*\.\s*to_(f32|f64)\s*\(\s*\)")
 _INT_TO_FLOAT_CALL = re.compile(
     r"(\(?\s*([-+]?\s*(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64|size)))\s*\)?)"
     r"\s*\.\s*to_(f32|f64)\s*\(\s*\)"
@@ -519,8 +520,29 @@ _FLOAT_TO_INT_CALL = re.compile(
 )
 
 
+def _int_value_to_float_token(val: int, target: str) -> str | None:
+    try:
+        fval = float(val)
+        if target == "f32":
+            fval = struct_.unpack("<f", struct_.pack("<f", fval))[0]
+        if not math.isfinite(fval):
+            return None
+    except (struct_.error, OverflowError, ValueError):
+        return None
+    return f"{fval!r}{target}"
+
+
 def _replace_int_to_float(text: str) -> str:
-    """Rewrite `N.to_f32()` / `N.to_f64()` integer conversions into typed float literals."""
+    """Rewrite int-to-float conversions (literals or parenthesized int expressions) into typed float literals."""
+
+    def expr_repl(m: re.Match) -> str:
+        res = _eval_int_expr_typed(m[1].strip())
+        if res is None or res[1] is None:
+            return m[0]
+        tok = _int_value_to_float_token(res[0], m[2])
+        return tok if tok is not None else m[0]
+
+    text = _INT_EXPR_TO_FLOAT_CALL.sub(expr_repl, text)
 
     def repl(m: re.Match) -> str:
         lit, target = m[2].strip(), m[3]
@@ -538,14 +560,10 @@ def _replace_int_to_float(text: str) -> str:
             hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
             if not (lo <= val <= hi):
                 return m[0]
-            fval = float(val)
-            if target == "f32":
-                fval = struct_.unpack("<f", struct_.pack("<f", fval))[0]
-            if not math.isfinite(fval):
-                return m[0]
-        except (struct_.error, OverflowError, ValueError):
+        except ValueError:
             return m[0]
-        return f"{fval!r}{target}"
+        tok = _int_value_to_float_token(val, target)
+        return tok if tok is not None else m[0]
 
     return _INT_TO_FLOAT_CALL.sub(repl, text)
 
