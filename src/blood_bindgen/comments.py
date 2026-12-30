@@ -411,7 +411,7 @@ def without_diagrams(lines: list[str]) -> list[str]:
         if re.match(r"\s*[@\\]image\b", line):
             continue
         if match := re.match(
-            r"\s*[@\\](startdot|dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b", line
+            r"\s*[@\\](startdot|dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b", line
         ):
             tag = "dot" if match[1] == "startdot" else match[1]
             starts[tag] = len(out)

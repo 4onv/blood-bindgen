@@ -778,3 +778,22 @@ def test_translated_prose_drops_qualifier_raisevalue_vhdlflow():
         "@qualifiers keep",
         "End",
     ]
+
+
+def test_without_diagrams_drops_secreflist_blocks():
+    from blood_bindgen.comments import without_diagrams
+
+    lines = [
+        "Before",
+        "@secreflist",
+        "item",
+        "@endsecreflist",
+        "Mid",
+        r"\secreflist",
+        "x",
+        r"\endsecreflist",
+        "After",
+        "@secreflist",
+        "unmatched",
+    ]
+    assert without_diagrams(lines) == ["Before", "Mid", "After", "@secreflist", "unmatched"]
