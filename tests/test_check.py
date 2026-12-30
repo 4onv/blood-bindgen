@@ -2328,8 +2328,13 @@ def test_float_remainder_constants(kind, expr, expected):
         ("f64", "1.9f64.floor()", 1.0),
         ("f64", "1.1f64.ceil()", 2.0),
         ("f64", "(-1.9f64).ceil()", -1.0),
-        ("f64", "-1.9f64.ceil()", -2.0),  # postfix binds tighter than unary minus
-        ("f64", "-1.5f64.abs()", -1.5),  # postfix binds tighter than unary minus
+        ("f64", "-1.9f64.ceil()", -1.0),
+        ("f64", "-(1.9f64).ceil()", -2.0),
+        ("f64", "-1.5f64.abs()", 1.5),
+        ("f64", "-(1.5f64).abs()", -1.5),
+        ("f64", "1.0f64 - 1.5f64.abs()", -0.5),
+        ("f64", "1.0f64 - -1.5f64.abs()", -0.5),
+        ("f64", "2.0f64 * -1.5f64.abs()", 3.0),
         ("f64", "(-1.2f64).floor().abs()", 2.0),  # chaining
         ("f32", "(-1.5f32).abs()", 1.5),
         ("f64", "1.0 + 2.9f64.floor()", 3.0),
@@ -2346,7 +2351,8 @@ def test_float_remainder_constants(kind, expr, expected):
         ("f64", "(-1.9f64).trunc()", -1.0),
         ("f64", "4.0f64.sqrt()", 2.0),
         ("f64", "0.0f64.sqrt()", 0.0),
-        ("f64", "-4.0f64.sqrt()", -2.0),  # postfix binds tighter than unary minus
+        ("f64", "-4.0f64.sqrt()", None),
+        ("f64", "-(4.0f64).sqrt()", -2.0),
         ("f64", "(-4.0f64).sqrt()", None),  # negative sqrt is NaN -> unchecked
         ("f32", "2.0f32.sqrt()", 1.4142135381698608),  # f32 narrowing
         ("f64", "(-2.5f64).round().abs().sqrt().trunc()", 1.0),  # chaining
@@ -2361,6 +2367,31 @@ def test_float_method_constants(kind, expr, expected):
     assert constant.value == expected
 
 
+def test_float_method_signed_receivers():
+    constants = source.constants(
+        [
+            "const X: f64 = 1.5f64;\n"
+            "const NAME: f64 = -X .abs();\n"
+            "const LITERAL: f64 = - 1.5f64.abs();\n"
+            "const DOMAIN: bool = -4.0f64.sqrt().is_nan();\n"
+        ]
+    )
+    assert [c.value for c in constants] == [1.5, -1.5, 1.5, 1]
+
+
+def test_float_method_on_signed_alias():
+    constants = source.constants(
+        [
+            "const X: f64 = -1.5f64;\n"
+            "const A: f64 = X;\n"
+            "const C: f64 = A .ceil();\n"
+            "const B: f64 = -X;\n"
+            "const D: f64 = B .ceil();\n"
+        ]
+    )
+    assert [c.value for c in constants] == [-1.5, -1.5, -1.0, 1.5, 2.0]
+
+
 @pytest.mark.parametrize(
     "kind, expr, expected",
     [
@@ -2368,7 +2399,8 @@ def test_float_method_constants(kind, expr, expected):
         ("f64", "1.0f64.max(2.0f64)", 2.0),
         ("f64", "2.5f64.min(-3.5f64)", -3.5),
         ("f64", "(-2.5f64).max(-3.5f64)", -2.5),
-        ("f64", "-1.0f64.max(2.0f64)", -2.0),  # postfix binds tighter than unary minus
+        ("f64", "-1.0f64.max(2.0f64)", 2.0),
+        ("f64", "-(1.0f64).max(2.0f64)", -2.0),
         ("f64", "(-1.0f64).max(2.0f64)", 2.0),
         ("f64", "1.0f64.min(2.0f64 + 3.0f64).max(0.5f64)", 1.0),  # expression arg and chaining
         ("f64", "1.0f64.max(2.0f64.min(1.5f64))", 1.5),  # nested
@@ -3259,6 +3291,7 @@ def test_check_float_exp_and_log(tmp_path):
         ("f64", "0.0f64.sin()", 0.0),
         ("f32", "0.5f32.sin()", 0.4794255495071411),
         ("f64", "-(0.0f64).cos()", -1.0),
+        ("f64", "-0.0f64.cos()", 1.0),
         ("f32", "(-0.0f32).cos()", 1.0),
         ("f32", "0.0f32.tan()", 0.0),
         ("f64", "0.5f64.tan()", math.tan(0.5)),
@@ -3270,6 +3303,11 @@ def test_check_float_exp_and_log(tmp_path):
         ("f64", "(-0.0f64).atan2(-1.0f64)", -math.pi),
         ("f32", "0.0f32.sinh().cosh()", 1.0),
         ("f64", "-(0.0f64).cosh()", -1.0),
+        ("f64", "-1.0f64.cosh()", math.cosh(1.0)),
+        ("f64", "(-1.0f64).cosh()", math.cosh(1.0)),
+        ("f64", "-(1.0f64).cosh()", -math.cosh(1.0)),
+        ("f32", "-0.0f32.cosh()", 1.0),
+        ("f32", "-(0.0f32).cosh()", -1.0),
         ("f64", "0.5f64.tanh()", math.tanh(0.5)),
         ("f64", "2.0f64.asin()", None),
         ("f32", "(-2.0f32).acos()", None),
