@@ -20,6 +20,9 @@ inputs:
   allow-unchecked:
     description: Space-separated globs of unchecked declarations to allow (passed as --allow-unchecked)
     default: ""
+  summary:
+    description: Append a Markdown summary table to GITHUB_STEP_SUMMARY when set to "true"
+    default: "true"
 runs:
   using: composite
   steps:
@@ -31,6 +34,7 @@ runs:
         WARN_ON_UNCHECKED: ${{ inputs.warn-on-unchecked }}
         FAIL_ON_UNCHECKED: ${{ inputs.fail-on-unchecked }}
         ALLOW_UNCHECKED: ${{ inputs.allow-unchecked }}
+        SUMMARY: ${{ inputs.summary }}
       run: |
         # Without -I and -P, Python would import a json.py in the folder of the repository.
         python3 -I -m venv "$RUNNER_TEMP/blood-bindgen"
