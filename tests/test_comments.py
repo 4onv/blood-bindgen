@@ -734,3 +734,22 @@ def test_translated_prose_drops_callgraph_directives():
         "Done.",
     ]
     assert translated_prose(lines) == ["Summary.", "@callgrapher stays", "Done."]
+
+
+def test_without_diagrams_drops_startdot_blocks():
+    from blood_bindgen.comments import without_diagrams
+
+    lines = [
+        "Before",
+        "@startdot",
+        "digraph{}",
+        "@enddot",
+        "Mid",
+        r"\startdot",
+        "g",
+        r"\enddot",
+        "After",
+        "@startdot",
+        "unmatched",
+    ]
+    assert without_diagrams(lines) == ["Before", "Mid", "After", "@startdot", "unmatched"]
