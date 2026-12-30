@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `generate` omits Doxygen `@rtfonly` and `@docbookonly` blocks from docs while keeping them in code examples.
 - `generate` omits Doxygen `@htmlonly` and `@latexonly` blocks from docs while keeping them in code examples.
 - `action.yml` adds an optional `allow-unchecked` input to pass `--allow-unchecked` globs to `check`.
 - `generate` drops Doxygen `@hideinitializer`, `@showinitializer`, `@nosubgrouping`, and `@tableofcontents` markers.

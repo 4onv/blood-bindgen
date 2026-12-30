@@ -553,7 +553,15 @@ def test_diagrams_inside_markdown_examples(fence):
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
-@pytest.mark.parametrize(("tag", "body"), [("htmlonly", "<b>raw</b>"), ("latexonly", r"\alpha")])
+@pytest.mark.parametrize(
+    ("tag", "body"),
+    [
+        ("htmlonly", "<b>raw</b>"),
+        ("latexonly", r"\alpha"),
+        ("rtfonly", r"{\b raw}"),
+        ("docbookonly", "<emphasis>raw</emphasis>"),
+    ],
+)
 def test_doxygen_raw_formats(prefix, tag, body):
     block = [f"{prefix}{tag}", body, f"{prefix}end{tag}"]
     assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
@@ -568,7 +576,8 @@ def test_doxygen_raw_formats_require_matching_end():
     lines = ["@htmlonly", "Still public.", "@endlatexonly", "More docs."]
     assert comments.translated(lines) == lines
     assert comments.translated([*lines, r"\latexonly", "raw", r"\endlatexonly"]) == lines
-    assert comments.translated(["@latexonly", "Summary."]) == ["@latexonly", "Summary."]
+    for tag in ("latexonly", "rtfonly", "docbookonly"):
+        assert comments.translated([f"@{tag}", "Summary."]) == [f"@{tag}", "Summary."]
     assert comments.translated(["@htmlonly", "@dot", "digraph {}", "@enddot", "@endhtmlonly", "After."]) == ["After."]
 
 
