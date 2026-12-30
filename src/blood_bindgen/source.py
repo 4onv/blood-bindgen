@@ -607,6 +607,48 @@ def _replace_float_to_int(text: str) -> str:
     return _FLOAT_TO_INT_CALL.sub(repl, text)
 
 
+_PAREN_TO_BITS_CALL = re.compile(r"\(\s*([^()]+?)\s*\)\s*\.\s*to_bits\s*\(\s*\)")
+_FLOAT_TO_BITS_CALL = re.compile(
+    r"((?:std\.)?f(?:32|64)\.(?:MIN_POSITIVE|NEG_INFINITY|INFINITY|EPSILON|MAX|MIN|TAU|PI|E|NAN)|"
+    r"[-+]?(?:0x[\da-fA-F_]+(?:\.[\da-fA-F_]*)?p[-+]?\d+|\d[\d_]*(?:\.\d[\d_]*)?(?:e[-+]?\d[\d_]*)?f(?:32|64)))"
+    r"\s*\.\s*to_bits\s*\(\s*\)"
+)
+
+
+def _bits_token(val: float, suffix: str) -> str | None:
+    try:
+        if suffix == "f32":
+            bits = struct_.unpack("<I", struct_.pack("<f", val))[0]
+            return f"{bits}u32"
+        bits = struct_.unpack("<Q", struct_.pack("<d", val))[0]
+        return f"{bits}u64"
+    except (struct_.error, OverflowError):
+        return None
+
+
+def _replace_float_to_bits(text: str) -> str:
+    """Rewrite `.to_bits()` float expressions into typed unsigned integer literals for int contexts."""
+    text = _normalize_float_expr(text)
+
+    def paren_repl(m: re.Match) -> str:
+        recv = _eval_float_expr_typed(_normalize_float_expr(m[1].strip()), allow_nonfinite=True)
+        if recv is None or recv[1] not in ("f32", "f64"):
+            return m[0]
+        tok = _bits_token(recv[0], recv[1])
+        return tok if tok is not None else m[0]
+
+    text = _PAREN_TO_BITS_CALL.sub(paren_repl, text)
+
+    def repl(m: re.Match) -> str:
+        recv = _eval_float_expr_typed(_normalize_float_expr(m[1].strip()), allow_nonfinite=True)
+        if recv is None or recv[1] not in ("f32", "f64"):
+            return m[0]
+        tok = _bits_token(recv[0], recv[1])
+        return tok if tok is not None else m[0]
+
+    return _FLOAT_TO_BITS_CALL.sub(repl, text)
+
+
 _INT_TOKEN = re.compile(
     r"\s*(<<|>>|[|&^+\-*/%~()]|\.\s*[A-Za-z_]\w*|\b(?:as|true|false)\b|\b(?:[iu](?:8|16|32|64|size))\b"
     r"|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:([iu])(8|16|32|64|size))?)"
@@ -659,7 +701,7 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
-    text = _replace_float_to_int(_replace_std_constants(text))
+    text = _replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text)))
     pos, n = 0, len(text)
     toks: list[tuple[str, int | str | None, str | None]] = []
     while pos < n:
