@@ -65,6 +65,11 @@ TITLED = {
     "todo": "Todo:",
     "see": "See also:",
     "sa": "See also:",
+    "authors": "Authors:",
+    "maintainer": "Maintainer:",
+    "important": "Important:",
+    "tip": "Tip:",
+    "caution": "Caution:",
     "seealso": "See also:",
 }
 FENCE = re.compile(r"(?<!\w)[@\\](?:(code)(?:\{\.?([\w+-]*)[^}\n]*\})?|(verbatim|endcode|endverbatim))(?!\w)")
@@ -365,7 +370,9 @@ def line_breaks(lines: list[str]) -> list[str]:
                 ch in ("\\", "@")
                 and not (ch == "@" and i and (line[i - 1].isalnum() or line[i - 1] == "_"))
                 and line[i + 1 : i + 2] == "n"
-                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping|oexcept|oreturn|ullptr)\b", line[i + 2 :])
+                and not re.match(
+                    r"(?:ote|ame|amespace|ewpage|osubgrouping|oop|oexcept|oreturn|ullptr)\b", line[i + 2 :]
+                )
             ):
                 parts, part, i = [*parts, part], "", i + 2
                 continue
@@ -410,7 +417,7 @@ def without_diagrams(lines: list[str]) -> list[str]:
             continue
         if match := re.match(MARKDOWN_FENCE, line):
             fence = match["fence"]
-        if re.match(r"\s*[@\\]image\b", line):
+        if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile)\b", line):
             continue
         if match := re.match(
             r"\s*[@\\](startdot|dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b", line
@@ -419,6 +426,8 @@ def without_diagrams(lines: list[str]) -> list[str]:
             starts[tag] = len(out)
         elif re.match(r"\s*[@\\]f\[", line):
             starts["f]"] = len(out)
+        elif re.match(r"\s*[@\\]startuml\b", line):
+            starts["uml"] = len(out)
         elif re.match(r"\s*[@\\]f\{[^}\s]+\}\{", line):
             starts["f}"] = len(out)
         out.append(line)
@@ -491,9 +500,14 @@ def translated_prose(lines: list[str]) -> list[str]:
         # Doxygen grouping/wrapper/metadata markers that carry no user-facing documentation.
         if re.match(
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
-            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|qualifier|raisevalue|vhdlflow|"
-            r"license|name|copydoc|cite|example|include|snippet|test|"
-            r"dontinclude|skip|skipline|until|static|private|protected|public|refitem|emoji)\b",
+            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|"
+            r"hidecallergraph|qualifier|raisevalue|vhdlflow|license|name|copydoc|cite|example|include|snippet|test|"
+            r"dontinclude|skip|skipline|until|static|private|protected|public|mainpage|page|subpage|def|fn|var|"
+            r"struct|typedef|enum|union|category|protocol|interface|property|dir|namespace|package|module|copybrief|"
+            r"copydetails|publicsection|protectedsection|privatesection|bibliography|line|verbinclude|htmlinclude|"
+            r"latexinclude|rtfinclude|docbookinclude|xmlinclude|maninclude|includelineno|snippetlineno|includedoc|"
+            r"snippetdoc|pure|override|final|abstract|sealed|newpage|addindex|noop|related|relatedalso|extends|"
+            r"implements|refitem|emoji)\b",
             line,
         ):
             continue
