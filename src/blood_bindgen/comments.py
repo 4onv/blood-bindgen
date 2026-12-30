@@ -395,7 +395,7 @@ def line_breaks(lines: list[str]) -> list[str]:
 
 
 def without_diagrams(lines: list[str]) -> list[str]:
-    """Drop images and complete Dot, MSC, and raw-format blocks, keeping text after an unmatched opener."""
+    """Drop images and complete Dot, MSC, math, and raw-format blocks, keeping text after an unmatched opener."""
     out: list[str] = []
     starts: dict[str, int] = {}
     fence = None
@@ -411,11 +411,18 @@ def without_diagrams(lines: list[str]) -> list[str]:
             continue
         if match := re.match(r"\s*[@\\](dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b", line):
             starts[match[1]] = len(out)
+        elif re.match(r"\s*[@\\]f\[", line):
+            starts["f]"] = len(out)
         out.append(line)
-        if starts and (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
-            start = starts[end[1]]
-            del out[start:]
-            starts = {tag: i for tag, i in starts.items() if i < start}
+        if starts:
+            if (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
+                start = starts[end[1]]
+                del out[start:]
+                starts = {tag: i for tag, i in starts.items() if i < start}
+            elif "f]" in starts and re.search(r"[@\\]f\]\s*$", line):
+                start = starts["f]"]
+                del out[start:]
+                starts = {tag: i for tag, i in starts.items() if i < start}
     return out
 
 

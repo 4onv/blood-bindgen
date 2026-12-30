@@ -565,6 +565,19 @@ def test_diagrams_inside_markdown_examples(fence):
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_display_math_blocks(prefix):
+    block = [f"{prefix}f[", "x^2 + y^2 = z^2", f"{prefix}f]"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([f"{prefix}f[ x^2 {prefix}f]", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f[x^2{prefix}f]", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f[", "x^2", "Kept."]) == [f"{prefix}f[", "x^2", "Kept."]
+    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, fence]
+        assert comments.translated([*example, *block]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
 @pytest.mark.parametrize(
     ("tag", "body"),
     [
