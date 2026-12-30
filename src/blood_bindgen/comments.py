@@ -409,7 +409,9 @@ def without_diagrams(lines: list[str]) -> list[str]:
             fence = match["fence"]
         if re.match(r"\s*[@\\]image\b", line):
             continue
-        if match := re.match(r"\s*[@\\](dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b", line):
+        if match := re.match(
+            r"\s*[@\\](dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b", line
+        ):
             starts[match[1]] = len(out)
         out.append(line)
         if starts and (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
