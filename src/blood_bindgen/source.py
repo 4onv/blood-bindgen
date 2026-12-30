@@ -508,6 +508,73 @@ def _replace_std_constants(text: str) -> str:
     return _STD_FLOAT_CONST.sub(float_const, text)
 
 
+_INT_TO_FLOAT_CALL = re.compile(
+    r"(?<![\w.])([-+]?(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64|size)))"
+    r"\s*\.\s*to_(f32|f64)\s*\(\s*\)"
+)
+_FLOAT_TO_INT_CALL = re.compile(
+    r"(\(?\s*([-+]?\s*(?:0x[\da-fA-F_]+(?:\.[\da-fA-F_]*)?p[-+]?\d+|"
+    r"\d[\d_]*(?:\.\d[\d_]*)?(?:e[-+]?\d[\d_]*)?f(?:32|64)))\s*\)?)"
+    r"\s*\.\s*to_([iu](?:8|16|32|64|size))\s*\(\s*\)"
+)
+
+
+def _replace_int_to_float(text: str) -> str:
+    """Rewrite `N.to_f32()` / `N.to_f64()` integer conversions into typed float literals."""
+
+    def repl(m: re.Match) -> str:
+        lit, target = m[1], m[2]
+        lm = re.fullmatch(r"([-+]?)(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)([iu](?:8|16|32|64|size))", lit)
+        if not lm:
+            return m[0]
+        sign, digits, ty = lm[1], lm[2], lm[3]
+        base = {"0x": 16, "0o": 8, "0b": 2}.get(digits[:2].lower(), 10)
+        try:
+            val = int(digits.replace("_", ""), base) * (-1 if sign == "-" else 1)
+            bits, signed = _INT_TYPES[ty]
+            lo = -(1 << (bits - 1)) if signed else 0
+            hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+            if not (lo <= val <= hi):
+                return m[0]
+            fval = float(val)
+            if target == "f32":
+                fval = struct_.unpack("<f", struct_.pack("<f", fval))[0]
+            if not math.isfinite(fval):
+                return m[0]
+        except (struct_.error, OverflowError, ValueError):
+            return m[0]
+        return f"{fval!r}{target}"
+
+    return _INT_TO_FLOAT_CALL.sub(repl, text)
+
+
+def _replace_float_to_int(text: str) -> str:
+    """Rewrite `F.to_<int>()` float conversions into typed integer literals."""
+    text = _normalize_float_expr(text)
+
+    def repl(m: re.Match) -> str:
+        lit, target = m[2].strip(), m[3]
+        suffix = "f32" if lit.lower().endswith("f32") else "f64" if lit.lower().endswith("f64") else None
+        digits = (lit[:-3] if suffix else lit).strip().replace(" ", "").replace("_", "")
+        try:
+            val = float.fromhex(digits) if "0x" in digits.lower() and "p" in digits.lower() else float(digits)
+            if suffix == "f32":
+                val = struct_.unpack("<f", struct_.pack("<f", val))[0]
+        except (struct_.error, OverflowError, ValueError):
+            return m[0]
+        if not math.isfinite(val):
+            return m[0]
+        whole = math.trunc(val)
+        bits, signed = _INT_TYPES[target]
+        lo = -(1 << (bits - 1)) if signed else 0
+        hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        if not (lo <= whole <= hi):
+            return m[0]
+        return f"{whole}{target}"
+
+    return _FLOAT_TO_INT_CALL.sub(repl, text)
+
+
 _INT_TOKEN = re.compile(
     r"\s*(<<|>>|[|&^+\-*/%~()]|\.\s*[A-Za-z_]\w*|\b(?:as|true|false)\b|\b(?:[iu](?:8|16|32|64|size))\b"
     r"|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:([iu])(8|16|32|64|size))?)"
@@ -560,7 +627,7 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
-    text = _replace_std_constants(text)
+    text = _replace_float_to_int(_replace_std_constants(text))
     pos, n = 0, len(text)
     toks: list[tuple[str, int | str | None, str | None]] = []
     while pos < n:
@@ -1027,7 +1094,7 @@ _TRIG_METHODS = {
 
 def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
     """Safely evaluate float arithmetic and const methods, preserving the literal suffix."""
-    text = _replace_std_constants(text)
+    text = _replace_int_to_float(_replace_std_constants(text))
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
     saw_float = False
@@ -1745,7 +1812,7 @@ def typed(tokens: list[str], kind: str) -> int | float | str | bytes | None:
         and tokens
         and tokens[0] != "if"
         and (typed_float := _eval_float_expr_typed("".join(tokens))) is not None
-        and typed_float[1] in ("f32", "f64")
+        and typed_float[1] is not None
         and typed_float[1] != kind
     ):
         return None

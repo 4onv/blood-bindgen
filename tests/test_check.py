@@ -3636,3 +3636,23 @@ def test_nonfinite_comparisons_match_and_block_constants(kind, expr, expected):
 def test_integer_match_and_unsigned_abs_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("f64", "5i32.to_f64() + 2.0f64", 7.0),
+        ("f32", "5i32.to_f32() + 2.0f32", 7.0),
+        ("bool", "3.9f64.to_i32() == 3i32", 1),
+        ("i32", "3.9f64.to_i32() + 1i32", 4),
+        ("u32", "3.9f64.to_u32() + 2u32", 5),
+        ("f64", "5i32.to_f64() * 2.0f64", 10.0),
+        ("bool", "5i32.to_f64() > 4.0f64", 1),
+        ("i32", "(-3.9f64).to_i32() + 1i32", -2),
+        ("i32", "3.9f64.to_u32() + 1i32", None),
+        ("f64", "3.9f64.to_i32() + 1.5f64", None),
+    ],
+)
+def test_mixed_numeric_conversion_constants(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
