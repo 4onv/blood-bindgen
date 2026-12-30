@@ -3764,3 +3764,19 @@ def test_std_float_to_bits_constants(kind, expr, expected):
 def test_nested_constructs_in_conditions_and_scrutinees(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("u64", "std.f64.NAN.to_bits()", 0x7FF8000000000000),
+        ("u64", "std.f64.INFINITY.to_bits()", 0x7FF0000000000000),
+        ("u64", "std.f64.NEG_INFINITY.to_bits()", 0xFFF0000000000000),
+        ("u32", "std.f32.NAN.to_bits()", 0x7FC00000),
+        ("u32", "std.f32.INFINITY.to_bits()", 0x7F800000),
+        ("u32", "std.f32.NEG_INFINITY.to_bits()", 0xFF800000),
+    ],
+)
+def test_nonfinite_float_to_bits_constants(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check` evaluates `.to_bits()` on non-finite float constants (`NAN`, `INFINITY`, `NEG_INFINITY`).
+
 ## 0.6.1
 
 - `check` evaluates `.to_bits()` on `std` float constants and parenthesized float expressions.
