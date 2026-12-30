@@ -612,3 +612,21 @@ def test_doxygen_snippet_control_markers_kept_in_markdown_fences(fence):
         fence,
     ]
     assert comments.translated(["@dontinclude outside.c", *example, r"\until outside"]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_visibility_markers_dropped_but_kept_in_code(prefix):
+    tags = [f"{prefix}static", f"{prefix}private", f"{prefix}protected", f"{prefix}public"]
+    assert comments.translated([*tags, f"{prefix}static_note kept", "Summary."]) == [
+        f"{prefix}static_note kept",
+        "Summary.",
+    ]
+    assert comments.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
+        ["Summary.", "```c", *tags, "```", "More docs."]
+    )
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+def test_doxygen_visibility_markers_kept_in_markdown_fences(fence):
+    example = [fence + "text", "@static", r"\private", "@protected", r"\public", fence]
+    assert comments.translated(["@static", *example, r"\public"]) == example
