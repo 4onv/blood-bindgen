@@ -417,10 +417,11 @@ def without_diagrams(lines: list[str]) -> list[str]:
             continue
         if match := re.match(MARKDOWN_FENCE, line):
             fence = match["fence"]
-        if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile)\b", line):
+        if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile|mermaidfile|plantumlfile)\b", line):
             continue
         if match := re.match(
-            r"\s*[@\\](startdot|dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b", line
+            r"\s*[@\\](startdot|dot|msc|mermaid|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b",
+            line,
         ):
             tag = "dot" if match[1] == "startdot" else match[1]
             starts[tag] = len(out)
@@ -507,7 +508,9 @@ def translated_prose(lines: list[str]) -> list[str]:
             r"copydetails|publicsection|protectedsection|privatesection|bibliography|line|verbinclude|htmlinclude|"
             r"latexinclude|rtfinclude|docbookinclude|xmlinclude|maninclude|includelineno|snippetlineno|includedoc|"
             r"snippetdoc|pure|override|final|abstract|sealed|newpage|addindex|noop|related|relatedalso|extends|"
-            r"implements|refitem|emoji)\b",
+            r"implements|refitem|emoji|relatesalso|concept|satisfies|verifies|requirement|showrefs|showrefby|"
+            r"hiderefs|hiderefby|includegraph|includedbygraph|hideincludegraph|hideincludedbygraph|directorygraph|"
+            r"hidedirectorygraph|groupgraph|hidegroupgraph|showenumvalues|hideenumvalues|showdate|fileinfo|lineinfo)\b",
             line,
         ):
             continue
@@ -524,6 +527,8 @@ def translated_prose(lines: list[str]) -> list[str]:
             line,
         )
         line = re.sub(r"^(\s*)[@\\]paragraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
+        line = re.sub(r"^(\s*)[@\\]subparagraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
+        line = re.sub(r"^(\s*)[@\\]subsubparagraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
         line = re.sub(
             r"^(\s*)[@\\](?:t?param|arg)(?:\s*\[[\w, ]+\])?\s+(\w+(?:,\w+)*|\.\.\.)\s+(?=\S)", r"\1`\2`: ", line
         )

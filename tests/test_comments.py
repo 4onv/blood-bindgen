@@ -967,3 +967,63 @@ def test_translated_prose_headings_subsubsubsection_and_paragraph():
         "##### Title",
         "###### Heading",
     ]
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["@", "\\"],
+)
+def test_more_doxygen_metadata_and_headings(prefix):
+    drop = [
+        f"{prefix}relatesalso Foo",
+        f"{prefix}concept MyConcept",
+        f"{prefix}satisfies C",
+        f"{prefix}verifies C",
+        f"{prefix}requirement R",
+        f"{prefix}showrefs",
+        f"{prefix}showrefby",
+        f"{prefix}hiderefs",
+        f"{prefix}hiderefby",
+        f"{prefix}includegraph",
+        f"{prefix}includedbygraph",
+        f"{prefix}hideincludegraph",
+        f"{prefix}hideincludedbygraph",
+        f"{prefix}directorygraph",
+        f"{prefix}hidedirectorygraph",
+        f"{prefix}groupgraph",
+        f"{prefix}hidegroupgraph",
+        f"{prefix}showenumvalues",
+        f"{prefix}hideenumvalues",
+        f"{prefix}showdate",
+        f"{prefix}fileinfo",
+        f"{prefix}lineinfo",
+    ]
+    keep = [f"{prefix}concepts kept", f"{prefix}showrefs_extra kept", f"{prefix}showdate_extra kept"]
+    assert comments.translated([*drop, *keep, "Summary."]) == [*keep, "Summary."]
+    assert comments.translated(
+        [
+            f"{prefix}subparagraph p Title",
+            f"{prefix}subsubparagraph s Title",
+        ]
+    ) == ["###### Title", "###### Title"]
+    assert comments.clean(["@code", *drop, "@endcode"]) == "\n".join(["```c", *drop, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *drop, fence]
+        assert comments.translated([*example, *drop]) == example
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["@", "\\"],
+)
+def test_mermaid_and_external_diagram_files(prefix):
+    block = [f"{prefix}mermaid", "graph TD", f"{prefix}endmermaid"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([f"{prefix}mermaid graph TD {prefix}endmermaid", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}mermaid", "graph TD", "Kept."]) == [f"{prefix}mermaid", "graph TD", "Kept."]
+    tags = [f"{prefix}mermaidfile a.mmd", f"{prefix}plantumlfile a.puml"]
+    assert comments.translated([*tags, "Summary."]) == ["Summary."]
+    assert comments.clean(["@code", *block, *tags, "@endcode"]) == "\n".join(["```c", *block, *tags, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, *tags, fence]
+        assert comments.translated([*example, *block, *tags]) == example
