@@ -509,7 +509,7 @@ def _replace_std_constants(text: str) -> str:
 
 
 _INT_TO_FLOAT_CALL = re.compile(
-    r"(?<![\w.])([-+]?(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64|size)))"
+    r"(\(?\s*([-+]?\s*(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64|size)))\s*\)?)"
     r"\s*\.\s*to_(f32|f64)\s*\(\s*\)"
 )
 _FLOAT_TO_INT_CALL = re.compile(
@@ -523,8 +523,10 @@ def _replace_int_to_float(text: str) -> str:
     """Rewrite `N.to_f32()` / `N.to_f64()` integer conversions into typed float literals."""
 
     def repl(m: re.Match) -> str:
-        lit, target = m[1], m[2]
-        lm = re.fullmatch(r"([-+]?)(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)([iu](?:8|16|32|64|size))", lit)
+        lit, target = m[2].strip(), m[3]
+        lm = re.fullmatch(
+            r"([-+]?)\s*(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)([iu](?:8|16|32|64|size))", lit
+        )
         if not lm:
             return m[0]
         sign, digits, ty = lm[1], lm[2], lm[3]

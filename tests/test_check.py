@@ -3656,3 +3656,18 @@ def test_integer_match_and_unsigned_abs_constants(kind, expr, expected):
 def test_mixed_numeric_conversion_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("bool", "(-5i32).to_f64() < 0.0f64", 1),
+        ("bool", "(- 5i32).to_f64() < 0.0f64", 1),
+        ("f64", "(-5i32).to_f64() + 2.0f64", -3.0),
+        ("bool", "5i32.to_f64() == 5.0f64", 1),
+        ("f64", "1i32.to_f64() - 5i32.to_f64()", -4.0),
+    ],
+)
+def test_mixed_numeric_conversion_parenthesized_edge_cases(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
