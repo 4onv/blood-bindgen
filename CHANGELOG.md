@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3
+
+- `check` evaluates fixed-size constant arrays and constant-index expressions like `A[0]`.
+- `check` evaluates constant struct literals and field access like `P.x`.
+- `check` evaluates constant-index access on inline array literals and tuple literals.
+- `check` evaluates `std.num.min`/`max`/`clamp` calls in constant expressions.
+- README documents the constant-evaluation coverage of `check` including arrays and structs.
+
 ## 0.6.2
 
 - `check` evaluates constant `match` over Blood enum variants (comma-separated or multi-line arms), including nested use.
