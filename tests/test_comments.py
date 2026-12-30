@@ -1049,3 +1049,26 @@ def test_remaining_doxygen_entity_and_graph_markers(prefix):
     for fence in ("```", "~~~"):
         example = [fence + "text", *tags, fence]
         assert comments.translated([*example, *tags]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_structural_and_conditional_directives(prefix):
+    tags = [
+        f"{prefix}class Foo",
+        f"{prefix}file foo.h",
+        f"{prefix}defgroup g Title",
+        f"{prefix}addtogroup g Title",
+        f"{prefix}weakgroup g Title",
+        f"{prefix}if DOXYGEN",
+        f"{prefix}ifnot DOXYGEN",
+        f"{prefix}elseif OTHER",
+        f"{prefix}else",
+        f"{prefix}endif",
+    ]
+    assert comments.translated([*tags, "content", "Summary."]) == ["content", "Summary."]
+    keep = [f"{prefix}classified stays", f"{prefix}filename stays", f"{prefix}ifx stays", f"{prefix}elsewhere stays"]
+    assert comments.translated([*tags, *keep]) == keep
+    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *tags, fence]
+        assert comments.translated([*example, *tags]) == example

@@ -512,7 +512,8 @@ def translated_prose(lines: list[str]) -> list[str]:
             r"hiderefs|hiderefby|includegraph|includedbygraph|hideincludegraph|hideincludedbygraph|directorygraph|"
             r"hidedirectorygraph|groupgraph|hidegroupgraph|showenumvalues|hideenumvalues|showdate|fileinfo|lineinfo|"
             r"record|field|idlexcept|collaborationgraph|hidecollaborationgraph|inheritancegraph|hideinheritancegraph|"
-            r"showinlinesource|hideinlinesource|xrefitem)\b",
+            r"showinlinesource|hideinlinesource|xrefitem|class|file|defgroup|addtogroup|weakgroup|"
+            r"if|ifnot|elseif|else|endif)\b",
             line,
         ):
             continue
