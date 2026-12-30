@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `check` evaluates nested `std.num.min`/`max`/`clamp` calls in constant expressions.
+- `check` evaluates constant `match` on string literals (with a wildcard arm).
+
 ## 0.6.3
 
 - `check` evaluates fixed-size constant arrays and constant-index expressions like `A[0]`.
