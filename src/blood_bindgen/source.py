@@ -508,6 +508,73 @@ def _replace_std_constants(text: str) -> str:
     return _STD_FLOAT_CONST.sub(float_const, text)
 
 
+_INT_TO_FLOAT_CALL = re.compile(
+    r"(?<![\w.])([-+]?(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64|size)))"
+    r"\s*\.\s*to_(f32|f64)\s*\(\s*\)"
+)
+_FLOAT_TO_INT_CALL = re.compile(
+    r"(\(?\s*([-+]?\s*(?:0x[\da-fA-F_]+(?:\.[\da-fA-F_]*)?p[-+]?\d+|"
+    r"\d[\d_]*(?:\.\d[\d_]*)?(?:e[-+]?\d[\d_]*)?f(?:32|64)))\s*\)?)"
+    r"\s*\.\s*to_([iu](?:8|16|32|64|size))\s*\(\s*\)"
+)
+
+
+def _replace_int_to_float(text: str) -> str:
+    """Rewrite `N.to_f32()` / `N.to_f64()` integer conversions into typed float literals."""
+
+    def repl(m: re.Match) -> str:
+        lit, target = m[1], m[2]
+        lm = re.fullmatch(r"([-+]?)(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)([iu](?:8|16|32|64|size))", lit)
+        if not lm:
+            return m[0]
+        sign, digits, ty = lm[1], lm[2], lm[3]
+        base = {"0x": 16, "0o": 8, "0b": 2}.get(digits[:2].lower(), 10)
+        try:
+            val = int(digits.replace("_", ""), base) * (-1 if sign == "-" else 1)
+            bits, signed = _INT_TYPES[ty]
+            lo = -(1 << (bits - 1)) if signed else 0
+            hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+            if not (lo <= val <= hi):
+                return m[0]
+            fval = float(val)
+            if target == "f32":
+                fval = struct_.unpack("<f", struct_.pack("<f", fval))[0]
+            if not math.isfinite(fval):
+                return m[0]
+        except (struct_.error, OverflowError, ValueError):
+            return m[0]
+        return f"{fval!r}{target}"
+
+    return _INT_TO_FLOAT_CALL.sub(repl, text)
+
+
+def _replace_float_to_int(text: str) -> str:
+    """Rewrite `F.to_<int>()` float conversions into typed integer literals."""
+    text = _normalize_float_expr(text)
+
+    def repl(m: re.Match) -> str:
+        lit, target = m[2].strip(), m[3]
+        suffix = "f32" if lit.lower().endswith("f32") else "f64" if lit.lower().endswith("f64") else None
+        digits = (lit[:-3] if suffix else lit).strip().replace(" ", "").replace("_", "")
+        try:
+            val = float.fromhex(digits) if "0x" in digits.lower() and "p" in digits.lower() else float(digits)
+            if suffix == "f32":
+                val = struct_.unpack("<f", struct_.pack("<f", val))[0]
+        except (struct_.error, OverflowError, ValueError):
+            return m[0]
+        if not math.isfinite(val):
+            return m[0]
+        whole = math.trunc(val)
+        bits, signed = _INT_TYPES[target]
+        lo = -(1 << (bits - 1)) if signed else 0
+        hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        if not (lo <= whole <= hi):
+            return m[0]
+        return f"{whole}{target}"
+
+    return _FLOAT_TO_INT_CALL.sub(repl, text)
+
+
 _INT_TOKEN = re.compile(
     r"\s*(<<|>>|[|&^+\-*/%~()]|\.\s*[A-Za-z_]\w*|\b(?:as|true|false)\b|\b(?:[iu](?:8|16|32|64|size))\b"
     r"|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:([iu])(8|16|32|64|size))?)"
@@ -560,7 +627,7 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
-    text = _replace_std_constants(text)
+    text = _replace_float_to_int(_replace_std_constants(text))
     pos, n = 0, len(text)
     toks: list[tuple[str, int | str | None, str | None]] = []
     while pos < n:
@@ -714,7 +781,7 @@ def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
             if peek() != "(":
                 raise ValueError  # expected `(` after method name
             idx += 1
-            if method == "abs":
+            if method in ("abs", "unsigned_abs"):
                 if peek() != ")":
                     raise ValueError  # abs() takes no arguments
                 idx += 1
@@ -723,10 +790,16 @@ def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
                 bits, signed = _INT_TYPES[ty]
                 if not signed:
                     raise ValueError
-                lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-                if not (lo < val <= hi):
-                    raise ValueError
-                val = abs(val)
+                if method == "unsigned_abs":
+                    if not (-(1 << (bits - 1)) <= val < (1 << (bits - 1))):
+                        raise ValueError
+                    val = abs(val)
+                    ty = "u" + ty[1:]
+                else:
+                    lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+                    if not (lo < val <= hi):
+                        raise ValueError
+                    val = abs(val)
             elif method in ("leading_zeros", "trailing_zeros", "popcount", "swap_bytes", "reverse_bits"):
                 if peek() != ")":
                     raise ValueError
@@ -1021,7 +1094,7 @@ _TRIG_METHODS = {
 
 def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
     """Safely evaluate float arithmetic and const methods, preserving the literal suffix."""
-    text = _replace_std_constants(text)
+    text = _replace_int_to_float(_replace_std_constants(text))
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
     saw_float = False
@@ -1537,7 +1610,7 @@ def _split_tokens(tokens: list[str], sep: str) -> list[list[str]] | None:
 
 
 def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
-    """Evaluate a constant `match <bool> { true => ..., false => ..., _ => ... }` expression."""
+    """Evaluate a constant `match` on a bool or typed integer, with exhaustive bool arms or a wildcard."""
     if not tokens or tokens[0] != "match" or "{" not in tokens:
         return None
     open_idx = tokens.index("{")
@@ -1555,9 +1628,13 @@ def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
                 break
     if close is None or close != len(tokens) - 1:
         return None
-    cond = _eval_bool_expr(_join_expr_tokens(cond_tokens))
-    if cond is None:
-        return None
+    cond_text = _join_expr_tokens(cond_tokens)
+    cond_bool = _eval_bool_expr(cond_text)
+    cond_int: tuple[int, str | None] | None = None
+    if cond_bool is None:
+        cond_int = _eval_int_expr_typed(cond_text)
+        if cond_int is None or cond_int[1] is None:
+            return None  # integer match requires a typed scrutinee
     arms = _split_tokens(tokens[open_idx + 1 : close], ",")
     if arms is None or not arms:
         return None
@@ -1565,7 +1642,7 @@ def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
         arms = arms[:-1]  # optional trailing comma
     if not arms or any(not arm for arm in arms):
         return None
-    cases: dict[bool | None, list[str]] = {}
+    cases: dict[object, list[str]] = {}
     for arm in arms:
         arrow = None
         depth = 0
@@ -1579,21 +1656,34 @@ def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
         if arrow is None or arrow == 0 or arrow + 2 >= len(arm) or depth != 0:
             return None
         pattern, expr = arm[:arrow], arm[arrow + 2 :]
-        if len(pattern) == 1 and pattern[0] in ("true", "false"):
-            key: bool | None = pattern[0] == "true"
-        elif pattern == ["_"]:
-            key = None
+        if cond_bool is not None:
+            if len(pattern) != 1 or pattern[0] not in ("true", "false", "_"):
+                return None
+            key: object = None if pattern == ["_"] else pattern[0] == "true"
         else:
-            return None
+            if pattern == ["_"]:
+                key = None
+            else:
+                pval = _eval_int_expr_typed(_join_expr_tokens(pattern))
+                if pval is None or pval[1] != cond_int[1]:
+                    return None
+                key = pval[0]
         if key in cases:
             return None  # duplicate or repeated wildcard arm
         cases[key] = expr
-    if bool(cond) in cases:
-        chosen = cases[bool(cond)]
-    elif None in cases:
-        chosen = cases[None]
+    if cond_bool is not None:
+        if cond_bool not in (True, False):
+            return None
+        if (True not in cases or False not in cases) and None not in cases:
+            return None  # non-exhaustive bool match
+        key = bool(cond_bool) if bool(cond_bool) in cases else None
     else:
-        return None  # non-exhaustive match
+        if None not in cases:
+            return None  # integer match needs a wildcard to be exhaustive
+        key = cond_int[0] if cond_int[0] in cases else None
+    chosen = cases.get(key)
+    if chosen is None:
+        return None
     return literal(chosen)
 
 
@@ -1722,7 +1812,7 @@ def typed(tokens: list[str], kind: str) -> int | float | str | bytes | None:
         and tokens
         and tokens[0] != "if"
         and (typed_float := _eval_float_expr_typed("".join(tokens))) is not None
-        and typed_float[1] in ("f32", "f64")
+        and typed_float[1] is not None
         and typed_float[1] != kind
     ):
         return None
