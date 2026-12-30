@@ -778,4 +778,3 @@ def test_translated_prose_drops_qualifier_raisevalue_vhdlflow():
         "@qualifiers keep",
         "End",
     ]
->>>>>>> upstream-main
