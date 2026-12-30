@@ -1603,7 +1603,7 @@ def _eval_float_to_bits(tokens: list[str]) -> tuple[int, str] | None:
     match = re.fullmatch(r"(.+)\.to_bits\(\s*\)", joined)
     if match is None:
         return None
-    recv = _eval_float_expr_typed(match[1])
+    recv = _eval_float_expr_typed(match[1], allow_nonfinite=True)
     if recv is None or recv[1] not in ("f32", "f64"):
         return None
     val, suffix = recv
