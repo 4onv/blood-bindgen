@@ -65,6 +65,7 @@ TITLED = {
     "todo": "Todo:",
     "see": "See also:",
     "sa": "See also:",
+    "seealso": "See also:",
 }
 FENCE = re.compile(r"(?<!\w)[@\\](?:(code)(?:\{\.?([\w+-]*)[^}\n]*\})?|(verbatim|endcode|endverbatim))(?!\w)")
 # Notes for the authors of the library: from `@internal` to `@endinternal`, or to the end of the comment.
@@ -364,7 +365,7 @@ def line_breaks(lines: list[str]) -> list[str]:
                 ch in ("\\", "@")
                 and not (ch == "@" and i and (line[i - 1].isalnum() or line[i - 1] == "_"))
                 and line[i + 1 : i + 2] == "n"
-                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping)\b", line[i + 2 :])
+                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping|oexcept|oreturn|ullptr)\b", line[i + 2 :])
             ):
                 parts, part, i = [*parts, part], "", i + 2
                 continue
@@ -397,7 +398,7 @@ def line_breaks(lines: list[str]) -> list[str]:
 
 
 def without_diagrams(lines: list[str]) -> list[str]:
-    """Drop images and complete Dot, MSC, and raw-format blocks, keeping text after an unmatched opener."""
+    """Drop images and complete Dot, MSC, math, and raw-format blocks, keeping text after an unmatched opener."""
     out: list[str] = []
     starts: dict[str, int] = {}
     fence = None
@@ -411,13 +412,29 @@ def without_diagrams(lines: list[str]) -> list[str]:
             fence = match["fence"]
         if re.match(r"\s*[@\\]image\b", line):
             continue
-        if match := re.match(r"\s*[@\\](dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b", line):
-            starts[match[1]] = len(out)
+        if match := re.match(
+            r"\s*[@\\](startdot|dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b", line
+        ):
+            tag = "dot" if match[1] == "startdot" else match[1]
+            starts[tag] = len(out)
+        elif re.match(r"\s*[@\\]f\[", line):
+            starts["f]"] = len(out)
+        elif re.match(r"\s*[@\\]f\{[^}\s]+\}\{", line):
+            starts["f}"] = len(out)
         out.append(line)
-        if starts and (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
-            start = starts[end[1]]
-            del out[start:]
-            starts = {tag: i for tag, i in starts.items() if i < start}
+        if starts:
+            if (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
+                start = starts[end[1]]
+                del out[start:]
+                starts = {tag: i for tag, i in starts.items() if i < start}
+            elif "f]" in starts and re.search(r"[@\\]f\]\s*$", line):
+                start = starts["f]"]
+                del out[start:]
+                starts = {tag: i for tag, i in starts.items() if i < start}
+            elif "f}" in starts and re.search(r"[@\\]f\}\s*$", line):
+                start = starts["f}"]
+                del out[start:]
+                starts = {tag: i for tag, i in starts.items() if i < start}
     return out
 
 
@@ -474,7 +491,7 @@ def translated_prose(lines: list[str]) -> list[str]:
         # Doxygen grouping/wrapper/metadata markers that carry no user-facing documentation.
         if re.match(
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
-            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|"
+            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|qualifier|raisevalue|vhdlflow|"
             r"license|name|copydoc|cite|example|include|snippet|test|"
             r"dontinclude|skip|skipline|until|static|private|protected|public)\b",
             line,
