@@ -30,6 +30,16 @@ def md_cell(text: str) -> str:
     return text.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
 
 
+def write_output(out: dict):
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    lines = [f"ok={'true' if out.get('ok') else 'false'}"]
+    lines += [f"{k}={len(out[k])}" for k in ("correct", "incorrect", "unchecked")]
+    with open(path, "a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
 def write_summary(out: dict):
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
@@ -73,9 +83,11 @@ def main():
         allow_unchecked = shlex.split(os.environ.get("ALLOW_UNCHECKED", ""))
         only = shlex.split(os.environ.get("ONLY", ""))
         exclude = shlex.split(os.environ.get("EXCLUDE", ""))
+        struct = shlex.split(os.environ.get("STRUCT", ""))
+        std = os.environ.get("STD", "").strip()
     except ValueError as e:
         fail(
-            f"usage error. {e} in `bindings`, `args`, `allow-unchecked`, `only`, or `exclude`. "
+            f"usage error. {e} in `bindings`, `args`, `allow-unchecked`, `only`, `exclude`, `struct`, or `std`. "
             "Quote a name with a quote or backslash"
         )
     # argparse treats everything after the separator as a binding path.
@@ -87,6 +99,10 @@ def main():
         flags.extend(["--only", pattern])
     for pattern in exclude:
         flags.extend(["--exclude", pattern])
+    for pair in struct:
+        flags.extend(["--struct", pair])
+    if std:
+        flags.extend(["--std", std])
     fail_on_unchecked = (
         os.environ.get("FAIL_ON_UNCHECKED", "").strip().lower() == "true" or "--fail-on-unchecked" in flags
     )
@@ -122,6 +138,7 @@ def main():
         else:
             label = "not checked (allowed)" if entry.get("allowed") else "not checked"
             print(f"{label}: {name(entry)} ({entry['file']}:{entry['line']}): {entry['why']}")
+    write_output(out)
     if os.environ.get("SUMMARY", "true").strip().lower() != "false":
         write_summary(out)
     print(", ".join(f"{len(out[k])} {k}" for k in ("correct", "incorrect", "unchecked")))

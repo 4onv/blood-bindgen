@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `action.yml` adds `std` and `struct` inputs to pass `--std` and repeatable `--struct` pairs to `check`.
+- `action.yml` exposes `ok`, `correct`, `incorrect`, and `unchecked` outputs and writes them to `GITHUB_OUTPUT`.
 - `check` applies the minus in `-1.5f64.abs()` before calling the method, matching Blood 0.0.25 (by @mmelika).
 - `action.yml` adds optional `only` and `exclude` inputs to pass `--only`/`--exclude` globs to `check` (by
   @nikhiljangid120).

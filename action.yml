@@ -29,10 +29,30 @@ inputs:
   exclude:
     description: Space-separated globs of declarations to exclude (passed as --exclude)
     default: ""
+  std:
+    description: Language standard of the header, such as c++20 or c23 (passed as --std)
+    default: ""
+  struct:
+    description: Space-separated BLOOD=C pairs to confirm a guessed struct pairing (passed as --struct)
+    default: ""
+outputs:
+  ok:
+    description: "'true' when the check passed, 'false' when it failed"
+    value: ${{ steps.check.outputs.ok }}
+  correct:
+    description: Number of correct declarations
+    value: ${{ steps.check.outputs.correct }}
+  incorrect:
+    description: Number of incorrect declarations
+    value: ${{ steps.check.outputs.incorrect }}
+  unchecked:
+    description: Number of unchecked declarations
+    value: ${{ steps.check.outputs.unchecked }}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: check
+      shell: bash
       env:
         HEADER: ${{ inputs.header }}
         BINDINGS: ${{ inputs.bindings }}
@@ -43,6 +63,8 @@ runs:
         SUMMARY: ${{ inputs.summary }}
         ONLY: ${{ inputs.only }}
         EXCLUDE: ${{ inputs.exclude }}
+        STD: ${{ inputs.std }}
+        STRUCT: ${{ inputs.struct }}
       run: |
         # Without -I and -P, Python would import a json.py in the folder of the repository.
         python3 -I -m venv "$RUNNER_TEMP/blood-bindgen"
