@@ -472,7 +472,8 @@ def translated_prose(lines: list[str]) -> list[str]:
         if re.match(
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
             r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|"
-            r"license|name|copydoc|cite|example|include|snippet|test)\b",
+            r"license|name|copydoc|cite|example|include|snippet|test|"
+            r"dontinclude|skip|skipline|until)\b",
             line,
         ):
             continue

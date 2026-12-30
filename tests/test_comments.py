@@ -581,3 +581,34 @@ def test_display_layout_markers_dropped_but_kept_in_code(prefix):
     ]
     assert comments.translated([*tags, "Summary."]) == ["Summary."]
     assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_snippet_control_markers_dropped_but_kept_in_code(prefix):
+    tags = [
+        f"{prefix}dontinclude foo.c",
+        f"{prefix}skip foo",
+        f"{prefix}skipline bar",
+        f"{prefix}until baz",
+    ]
+    assert comments.translated([*tags, f"{prefix}skipping kept", "Wait until ready.", "Summary."]) == [
+        f"{prefix}skipping kept",
+        "Wait until ready.",
+        "Summary.",
+    ]
+    assert comments.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
+        ["Summary.", "```c", *tags, "```", "More docs."]
+    )
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+def test_doxygen_snippet_control_markers_kept_in_markdown_fences(fence):
+    example = [
+        fence + "text",
+        "@dontinclude foo.c",
+        r"\skip foo",
+        "@skipline bar",
+        r"\until baz",
+        fence,
+    ]
+    assert comments.translated(["@dontinclude outside.c", *example, r"\until outside"]) == example
