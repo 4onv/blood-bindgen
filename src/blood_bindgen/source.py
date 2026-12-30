@@ -714,7 +714,7 @@ def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
             if peek() != "(":
                 raise ValueError  # expected `(` after method name
             idx += 1
-            if method == "abs":
+            if method in ("abs", "unsigned_abs"):
                 if peek() != ")":
                     raise ValueError  # abs() takes no arguments
                 idx += 1
@@ -723,10 +723,16 @@ def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
                 bits, signed = _INT_TYPES[ty]
                 if not signed:
                     raise ValueError
-                lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-                if not (lo < val <= hi):
-                    raise ValueError
-                val = abs(val)
+                if method == "unsigned_abs":
+                    if not (-(1 << (bits - 1)) <= val < (1 << (bits - 1))):
+                        raise ValueError
+                    val = abs(val)
+                    ty = "u" + ty[1:]
+                else:
+                    lo, hi = -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+                    if not (lo < val <= hi):
+                        raise ValueError
+                    val = abs(val)
             elif method in ("leading_zeros", "trailing_zeros", "popcount", "swap_bytes", "reverse_bits"):
                 if peek() != ")":
                     raise ValueError
@@ -1537,7 +1543,7 @@ def _split_tokens(tokens: list[str], sep: str) -> list[list[str]] | None:
 
 
 def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
-    """Evaluate a constant `match <bool> { true => ..., false => ..., _ => ... }` expression."""
+    """Evaluate a constant `match` on a bool or typed integer, with exhaustive bool arms or a wildcard."""
     if not tokens or tokens[0] != "match" or "{" not in tokens:
         return None
     open_idx = tokens.index("{")
@@ -1555,9 +1561,13 @@ def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
                 break
     if close is None or close != len(tokens) - 1:
         return None
-    cond = _eval_bool_expr(_join_expr_tokens(cond_tokens))
-    if cond is None:
-        return None
+    cond_text = _join_expr_tokens(cond_tokens)
+    cond_bool = _eval_bool_expr(cond_text)
+    cond_int: tuple[int, str | None] | None = None
+    if cond_bool is None:
+        cond_int = _eval_int_expr_typed(cond_text)
+        if cond_int is None or cond_int[1] is None:
+            return None  # integer match requires a typed scrutinee
     arms = _split_tokens(tokens[open_idx + 1 : close], ",")
     if arms is None or not arms:
         return None
@@ -1565,7 +1575,7 @@ def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
         arms = arms[:-1]  # optional trailing comma
     if not arms or any(not arm for arm in arms):
         return None
-    cases: dict[bool | None, list[str]] = {}
+    cases: dict[object, list[str]] = {}
     for arm in arms:
         arrow = None
         depth = 0
@@ -1579,21 +1589,34 @@ def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
         if arrow is None or arrow == 0 or arrow + 2 >= len(arm) or depth != 0:
             return None
         pattern, expr = arm[:arrow], arm[arrow + 2 :]
-        if len(pattern) == 1 and pattern[0] in ("true", "false"):
-            key: bool | None = pattern[0] == "true"
-        elif pattern == ["_"]:
-            key = None
+        if cond_bool is not None:
+            if len(pattern) != 1 or pattern[0] not in ("true", "false", "_"):
+                return None
+            key: object = None if pattern == ["_"] else pattern[0] == "true"
         else:
-            return None
+            if pattern == ["_"]:
+                key = None
+            else:
+                pval = _eval_int_expr_typed(_join_expr_tokens(pattern))
+                if pval is None or pval[1] != cond_int[1]:
+                    return None
+                key = pval[0]
         if key in cases:
             return None  # duplicate or repeated wildcard arm
         cases[key] = expr
-    if bool(cond) in cases:
-        chosen = cases[bool(cond)]
-    elif None in cases:
-        chosen = cases[None]
+    if cond_bool is not None:
+        if cond_bool not in (True, False):
+            return None
+        if (True not in cases or False not in cases) and None not in cases:
+            return None  # non-exhaustive bool match
+        key = bool(cond_bool) if bool(cond_bool) in cases else None
     else:
-        return None  # non-exhaustive match
+        if None not in cases:
+            return None  # integer match needs a wildcard to be exhaustive
+        key = cond_int[0] if cond_int[0] in cases else None
+    chosen = cases.get(key)
+    if chosen is None:
+        return None
     return literal(chosen)
 
 

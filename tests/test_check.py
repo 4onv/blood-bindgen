@@ -3593,9 +3593,10 @@ def test_std_constants_and_unqualified_from_bits(kind, expr, expected):
         ("i32", "match false { true => 1, _ => 9 }", 9),
         ("i32", "match 1i32 == 1i32 { true => 2, false => 3 }", 2),
         ("f64", "match true { true => 1.5, false => 2.5 }", 1.5),
-        ("i32", "match true { true => 1 }", 1),
+        ("i32", "match true { true => 1 }", None),
         ("i32", "match true { false => 0 }", None),
-        ("i32", "match true { true => 1,}", 1),
+        ("i32", "match true { false => 0 }", None),
+        ("i32", "match true { true => 1, false => 0,}", 1),
         ("i32", "match true { yes => 1, false => 0 }", None),
         ("i32", "{ let a = 2; a + 3 }", 5),
         ("i32", "{ let a = 2; let b = a * 3; a + b }", 8),
@@ -3608,5 +3609,30 @@ def test_std_constants_and_unqualified_from_bits(kind, expr, expected):
     ],
 )
 def test_nonfinite_comparisons_match_and_block_constants(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("i32", "match 2i32 { 1i32 => 10, 2i32 => 20, _ => 30 }", 20),
+        ("i32", "match -1i32 { -1i32 => 7, _ => 0 }", 7),
+        ("i32", "match 99i32 { 1i32 => 10, 2i32 => 20, _ => 30 }", 30),
+        ("u64", "match 4u64 { 4u64 => 9u64, _ => 0u64 }", 9),
+        ("i32", "match 2i32 { 1i32 => 10, 2i32 => 20 }", None),
+        ("i32", "match 2i64 { 2i32 => 1, _ => 0 }", None),
+        ("i32", "match 2i32 { 2i32 => 20, 2i32 => 30, _ => 0 }", None),
+        ("i32", "match 2i32 { _ => 3 }", 3),
+        ("i32", "match 2i32 { 1i32 => 10 }", None),
+        ("u32", "(-5i32).unsigned_abs()", 5),
+        ("u64", "(-5i64).unsigned_abs()", 5),
+        ("u32", "5i32.unsigned_abs()", 5),
+        ("u8", "(-128i8).unsigned_abs()", 128),
+        ("u32", "5u32.unsigned_abs()", None),
+        ("u32", "5i32.unsigned_abs(1)", None),
+    ],
+)
+def test_integer_match_and_unsigned_abs_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
