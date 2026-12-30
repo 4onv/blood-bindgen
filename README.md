@@ -189,8 +189,8 @@ C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Ma
 `check` compares the `extern service` declarations and `@repr(C)` structs of any Blood files with a C header. Pass
 every file that declares a type the services use, as [below](#your-own-types), or a folder with all of them.
 Constants with the name of a macro or an enumerator are compared by value. `check` evaluates constant expressions
-(arithmetic, comparisons, conversions, standard-library constants and methods, `match`/`if`/block expressions) so
-those values are compared too; expressions it cannot evaluate are reported in `unchecked`, never guessed. In place of
+(arithmetic, comparisons, conversions, standard-library constants and methods, `match`/`if`/block expressions,
+constant array indexing, and constant struct field access) so those values are compared too; expressions it cannot evaluate are reported in `unchecked`, never guessed. In place of
 a header, `check` also takes a C, C++ (`.cpp`) or Objective-C (`.mm`) file, for the `extern "C"` functions of a shim:
 pass the `-I` that its includes need. The JSON has three lists: `correct`, `incorrect` and `unchecked`, with reasons, files and lines. The exit code is
 1 only if something is incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a
