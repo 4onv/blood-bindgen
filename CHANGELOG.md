@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` evaluates constant `match` over Blood enum variants (comma-separated or multi-line arms), including nested use.
 - `check` evaluates `.to_bits()` inside integer arithmetic and comparisons.
 - `generate` drops Doxygen structural/conditional directives `@class`, `@file`, `@defgroup`, `@addtogroup`, `@weakgroup`, `@if`, `@ifnot`, `@elseif`, `@else`, and `@endif` lines.
 - `check` evaluates `.to_bits()` on non-finite float constants (`NAN`, `INFINITY`, `NEG_INFINITY`).

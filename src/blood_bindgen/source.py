@@ -1674,8 +1674,56 @@ def _split_tokens(tokens: list[str], sep: str) -> list[list[str]] | None:
     return parts
 
 
+_ENUM_CTX: tuple[dict[str, int], dict[str, str], dict[str, set[str]]] | None = None
+
+
+def _match_arms(tokens: list[str]) -> list[tuple[list[str], list[str]]] | None:
+    """Split the inside of a `match` brace into (pattern, expression) arms, with or without commas."""
+    arrows: list[int] = []
+    depth, i = 0, 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok in ("(", "[", "{"):
+            depth += 1
+        elif tok in (")", "]", "}"):
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and tok == "=" and i + 1 < len(tokens) and tokens[i + 1] == ">":
+            arrows.append(i)
+            i += 2
+            continue
+        i += 1
+    if depth != 0 or not arrows:
+        return None
+    starts: list[int] = []
+    for arrow in arrows:
+        if arrow == 0:
+            return None
+        last = arrow - 1
+        while last >= 0 and tokens[last] == ",":
+            last -= 1
+        if last < 0:
+            return None
+        start = last - 1 if last > 0 and tokens[last - 1] in ("-", "+") else last
+        starts.append(start)
+    arms: list[tuple[list[str], list[str]]] = []
+    for k, arrow in enumerate(arrows):
+        end = starts[k + 1] if k + 1 < len(arrows) else len(tokens)
+        if starts[k] >= arrow or end <= arrow + 2:
+            return None
+        pattern = tokens[starts[k] : arrow]
+        expr = tokens[arrow + 2 : end]
+        while expr and expr[-1] == ",":
+            expr = expr[:-1]
+        if not expr:
+            return None
+        arms.append((pattern, expr))
+    return arms
+
+
 def _match_chosen(tokens: list[str]) -> list[str] | None:
-    """Return the token list of the chosen arm of a constant `match` (bool or typed integer)."""
+    """Return the token list of the chosen arm of a constant `match` (bool, typed integer, or enum)."""
     if not tokens or tokens[0] != "match" or "{" not in tokens:
         return None
     open_idx, depth = None, 0
@@ -1711,55 +1759,54 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
         if value is not None and value[1]:
             cond_bool = value[0]
     cond_int: tuple[int, str | None] | None = None
+    cond_enum: tuple[str, str] | None = None
     if cond_bool is None:
         cond_int = _eval_int_expr_typed(cond_text)
         if cond_int is None or cond_int[1] is None:
-            return None  # integer match requires a typed scrutinee
-    arms = _split_tokens(tokens[open_idx + 1 : close], ",")
-    if arms is None or not arms:
-        return None
-    if arms and not arms[-1]:
-        arms = arms[:-1]  # optional trailing comma
-    if not arms or any(not arm for arm in arms):
+            if _ENUM_CTX is not None and len(cond_tokens) == 1 and cond_tokens[0] in _ENUM_CTX[1]:
+                variant = cond_tokens[0]
+                cond_enum = variant, _ENUM_CTX[1][variant]
+            else:
+                return None
+    arms = _match_arms(tokens[open_idx + 1 : close])
+    if arms is None:
         return None
     cases: dict[object, list[str]] = {}
-    for arm in arms:
-        arrow = None
-        depth = 0
-        for i, tok in enumerate(arm):
-            depth += (tok in ("(", "[", "{")) - (tok in (")", "]", "}"))
-            if depth == 0 and tok == "=" and i + 1 < len(arm) and arm[i + 1] == ">":
-                arrow = i
-                break
-            if depth < 0:
+    for pattern, expr in arms:
+        if pattern == ["_"]:
+            key: object = None
+        elif cond_bool is not None:
+            if len(pattern) != 1 or pattern[0] not in ("true", "false"):
                 return None
-        if arrow is None or arrow == 0 or arrow + 2 >= len(arm) or depth != 0:
-            return None
-        pattern, expr = arm[:arrow], arm[arrow + 2 :]
-        if cond_bool is not None:
-            if len(pattern) != 1 or pattern[0] not in ("true", "false", "_"):
+            key = pattern[0] == "true"
+        elif cond_enum is not None:
+            if len(pattern) != 1 or _ENUM_CTX is None or pattern[0] not in _ENUM_CTX[0]:
                 return None
-            key: object = None if pattern == ["_"] else pattern[0] == "true"
+            if _ENUM_CTX[1].get(pattern[0]) != cond_enum[1]:
+                return None
+            key = pattern[0]
         else:
-            if pattern == ["_"]:
-                key = None
-            else:
-                pval = _eval_int_expr_typed(_join_expr_tokens(pattern))
-                if pval is None or pval[1] != cond_int[1]:
-                    return None
-                key = pval[0]
+            pval = _eval_int_expr_typed(_join_expr_tokens(pattern))
+            if pval is None or pval[1] != cond_int[1]:
+                return None
+            key = pval[0]
         if key in cases:
-            return None  # duplicate or repeated wildcard arm
+            return None
         cases[key] = expr
     if cond_bool is not None:
         if cond_bool not in (True, False):
             return None
         if (True not in cases or False not in cases) and None not in cases:
-            return None  # non-exhaustive bool match
+            return None
         key = bool(cond_bool) if bool(cond_bool) in cases else None
+    elif cond_enum is not None:
+        variants = _ENUM_CTX[2].get(cond_enum[1], set()) if _ENUM_CTX is not None else set()
+        if None not in cases and not variants.issubset(cases):
+            return None
+        key = cond_enum[0] if cond_enum[0] in cases else None
     else:
         if None not in cases:
-            return None  # integer match needs a wildcard to be exhaustive
+            return None
         key = cond_int[0] if cond_int[0] in cases else None
     return cases.get(key)
 
@@ -2106,14 +2153,34 @@ def constants(texts: list[str]) -> list[Constant]:
     # so forward and cyclic references stay unchecked.
     env: dict[str, tuple[str, int | float]] = {}
     pending_by_idx = dict(pending)
-    for idx, c in enumerate(found):
-        if c.value is None and idx in pending_by_idx:
-            sub_items, changed = _substitute_consts(pending_by_idx[idx], env)
-            val = typed(sub_items, c.type) if changed else None
-            if val is not None:
-                c.value = val
-        if isinstance(c.value, (int, float)):
-            env[c.name] = (c.type, c.value)
+    global _ENUM_CTX
+    try:
+        enums = read(texts)[2]
+        variant_values: dict[str, int] = {}
+        variant_enum: dict[str, str] = {}
+        enum_variants: dict[str, set[str]] = {}
+        for enum in enums.values():
+            if enum.problem:
+                continue
+            variants = set()
+            for vname, value in enum.variants:
+                token = f"{enum.name}.{vname}"
+                variant_values[token] = value
+                variant_enum[token] = enum.name
+                variants.add(token)
+            enum_variants[enum.name] = variants
+        _ENUM_CTX = (variant_values, variant_enum, enum_variants)
+        for idx, c in enumerate(found):
+            if c.value is None and idx in pending_by_idx:
+                items = pending_by_idx[idx]
+                sub_items, changed = _substitute_consts(items, env)
+                val = typed(sub_items if changed else items, c.type)
+                if val is not None:
+                    c.value = val
+            if isinstance(c.value, (int, float)):
+                env[c.name] = (c.type, c.value)
+    finally:
+        _ENUM_CTX = None
     return found
 
 
