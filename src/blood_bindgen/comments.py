@@ -472,7 +472,7 @@ def translated_prose(lines: list[str]) -> list[str]:
         # Doxygen grouping/wrapper/metadata markers that carry no user-facing documentation.
         if re.match(
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
-            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|"
+            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|qualifier|raisevalue|vhdlflow|"
             r"license|name|copydoc|cite|example|include|snippet|test|"
             r"dontinclude|skip|skipline|until|static|private|protected|public)\b",
             line,
