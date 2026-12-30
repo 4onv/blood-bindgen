@@ -84,7 +84,7 @@ def arguments(argv):
     c.add_argument(
         "--format", choices=("json", "text", "markdown"), default="json", help="output format (default: json)"
     )
-    c.add_argument("-q", "--quiet", action="store_true", help="omit non-error output in text mode")
+    c.add_argument("-q", "--quiet", action="store_true", help="omit non-error output in text and Markdown modes")
     c.add_argument("--std", help="language standard of HEADER, such as c++20 or c23")
     return parser.parse_args(argv)
 
@@ -263,10 +263,14 @@ def say(stream, *lines: str) -> bool:
     return True
 
 
+def _visible_unchecked(report: dict, quiet: bool, fail_on_unchecked: bool) -> list[dict]:
+    if not quiet:
+        return report["unchecked"]
+    return [e for e in report["unchecked"] if not e.get("allowed")] if fail_on_unchecked else []
+
+
 def format_check_text(report: dict, *, quiet: bool = False, fail_on_unchecked: bool = False) -> list[str]:
-    unchecked = (
-        [e for e in report["unchecked"] if fail_on_unchecked and not e.get("allowed")] if quiet else report["unchecked"]
-    )
+    unchecked = _visible_unchecked(report, quiet, fail_on_unchecked)
     lines = [
         *(f"{e['file']}:{e['line']}: {entry_name(e)}: {'; '.join(e['differences'])}" for e in report["incorrect"]),
         *(
@@ -284,14 +288,18 @@ def _md_cell(text: str) -> str:
     return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
 
 
-def format_check_markdown(report: dict) -> list[str]:
-    lines = [
-        "### blood-bindgen check",
-        "",
-        "| Status | Count |",
-        "| --- | ---: |",
-        *(f"| {k} | {len(report[k])} |" for k in ("correct", "incorrect", "unchecked")),
-    ]
+def format_check_markdown(report: dict, *, quiet: bool = False, fail_on_unchecked: bool = False) -> list[str]:
+    unchecked = _visible_unchecked(report, quiet, fail_on_unchecked)
+    if quiet and not report["incorrect"] and not unchecked:
+        return []
+    lines = ["### blood-bindgen check"]
+    if not quiet:
+        lines += [
+            "",
+            "| Status | Count |",
+            "| --- | ---: |",
+            *(f"| {k} | {len(report[k])} |" for k in ("correct", "incorrect", "unchecked")),
+        ]
     if report["incorrect"]:
         lines += [
             "",
@@ -303,7 +311,7 @@ def format_check_markdown(report: dict) -> list[str]:
                 for e in report["incorrect"]
             ),
         ]
-    if report["unchecked"]:
+    if unchecked:
         lines += [
             "",
             "| Declaration | Location | Reason |",
@@ -311,7 +319,7 @@ def format_check_markdown(report: dict) -> list[str]:
             *(
                 f"| `{_md_cell(entry_name(e))}` | `{_md_cell(e['file'])}:{e['line']}` "
                 f"| {_md_cell(e['why'])}{' (allowed)' if e.get('allowed') else ''} |"
-                for e in report["unchecked"]
+                for e in unchecked
             ),
         ]
     return lines
@@ -350,7 +358,7 @@ def main(argv=None):
     if "error" not in result and fmt == "text":
         out_lines = format_check_text(result, quiet=quiet, fail_on_unchecked=fail_on_unchecked)
     elif "error" not in result and fmt == "markdown":
-        out_lines = format_check_markdown(result)
+        out_lines = format_check_markdown(result, quiet=quiet, fail_on_unchecked=fail_on_unchecked)
     else:
         out_lines = [json.dumps(result)]
     if out_lines and not say(sys.stdout, *out_lines):
