@@ -835,6 +835,43 @@ def _replace_inline_index(text: str) -> str:
     return _INLINE_TUPLE_INDEX.sub(tuple_repl, text)
 
 
+_NUM_CALL = re.compile(r"std\s*\.\s*num\s*\.\s*(min|max|clamp)\s*\(\s*([^()]+?)\s*\)")
+
+
+def _replace_num_calls(text: str) -> str:
+    def repl(m: re.Match) -> str:
+        name, args_text = m[1], m[2]
+        parts = []
+        depth, start = 0, 0
+        for i, ch in enumerate(args_text):
+            depth += (ch in "([{") - (ch in ")]}")
+            if ch == "," and depth == 0:
+                parts.append(args_text[start:i])
+                start = i + 1
+        parts.append(args_text[start:])
+        expected = 3 if name == "clamp" else 2
+        if len(parts) != expected:
+            return m[0]
+        values = [_eval_element(part) for part in parts]
+        if any(value is None for value in values):
+            return m[0]
+        if any(value[0] != values[0][0] or value[0] == "bool" for value in values if value is not None):
+            return m[0]
+        ty = values[0][0]
+        nums = [value[1] for value in values if value is not None]
+        if name == "min":
+            result = min(nums[0], nums[1])
+        elif name == "max":
+            result = max(nums[0], nums[1])
+        else:
+            if nums[1] > nums[2]:
+                return m[0]
+            result = max(nums[1], min(nums[2], nums[0]))
+        return _format_element(ty, result)
+
+    return _NUM_CALL.sub(repl, text)
+
+
 _INT_TOKEN = re.compile(
     r"\s*(<<|>>|[|&^+\-*/%~()]|\.\s*[A-Za-z_]\w*|\b(?:as|true|false)\b|\b(?:[iu](?:8|16|32|64|size))\b"
     r"|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:([iu])(8|16|32|64|size))?)"
@@ -887,9 +924,11 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
-    text = _replace_inline_index(
-        _replace_struct_field(
-            _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
+    text = _replace_num_calls(
+        _replace_inline_index(
+            _replace_struct_field(
+                _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
+            )
         )
     )
     pos, n = 0, len(text)
@@ -1358,7 +1397,7 @@ _TRIG_METHODS = {
 
 def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
     """Safely evaluate float arithmetic and const methods, preserving the literal suffix."""
-    text = _replace_int_to_float(_replace_std_constants(text))
+    text = _replace_num_calls(_replace_int_to_float(_replace_std_constants(text)))
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
     saw_float = False

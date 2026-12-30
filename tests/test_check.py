@@ -3877,3 +3877,19 @@ def test_const_struct_field_expressions(expr, expected):
 def test_inline_array_and_tuple_indexing(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("i32", "std.num.max(1i32, 2i32)", 2),
+        ("i32", "std.num.clamp(5i32, 0i32, 3i32)", 3),
+        ("f64", "std.num.min(1.5f64, 2.5f64)", 1.5),
+        ("i32", "std.num.min(1i32, 2i32) + 1i32", 2),
+        ("i32", "std.num.max(1i32, 2f32)", None),
+        ("i32", "std.num.max(1i32)", None),
+    ],
+)
+def test_std_num_constant_calls(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
