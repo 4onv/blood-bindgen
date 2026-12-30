@@ -1,6 +1,8 @@
 # blood-bindgen
 
 [![ci](https://github.com/DiegoCraft26/blood-bindgen/actions/workflows/ci.yml/badge.svg)](https://github.com/DiegoCraft26/blood-bindgen/actions/workflows/ci.yml)
+[![pypi](https://img.shields.io/pypi/v/blood-bindgen)](https://pypi.org/project/blood-bindgen/)
+[![license](https://img.shields.io/github/license/DiegoCraft26/blood-bindgen)](LICENSE)
 
 Call C libraries from [Blood](https://github.com/anomalyco/blood) without writing the bindings by hand, and find the
 mistakes in those that you did write.
