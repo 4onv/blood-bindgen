@@ -3722,3 +3722,16 @@ def test_nested_constant_match_if_block_expressions(kind, expr, expected):
 def test_parenthesized_float_expression_to_int_conversions(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("f64", "(match true { true => 2i32, false => 3i32 }).to_f64() + 1.0f64", 3.0),
+        ("f64", "(if true { 2i32 } else { 3i32 }).to_f64() + 1.0f64", 3.0),
+        ("i32", "(match true { true => 2i32, false => 3i32 }) + 1i32", 3),
+    ],
+)
+def test_construct_result_conversions_preserve_integer_suffix(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected

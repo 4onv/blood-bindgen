@@ -1868,7 +1868,13 @@ def _token_for(tokens: list[str]) -> str | None:
             else ""
         )
         return f"{value!r}{suffix}"
-    return str(value)
+    suffix = ""
+    for tok in reversed(tokens):
+        match = re.search(r"[iu](?:8|16|32|64|size)$", tok)
+        if match:
+            suffix = match.group(0)
+            break
+    return f"{value}{suffix}"
 
 
 def _replace_nested_const_exprs(tokens: list[str]) -> list[str]:
