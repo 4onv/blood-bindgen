@@ -246,3 +246,26 @@ def test_allow_unchecked_input_and_separator(tmp_path):
 
     code_bad, lines_bad = step(tmp_path, "x.blood", extra_env={"ALLOW_UNCHECKED": '"L.h'})
     assert code_bad == 2 and any("allow-unchecked" in line for line in lines_bad), lines_bad
+
+
+def test_only_and_exclude_inputs_and_separator(tmp_path):
+    """ONLY and EXCLUDE forward --only/--exclude globs before `--` and reject malformed quotes."""
+    (tmp_path / "x.h").write_text("int f(int a);\nint g(int a);\n")
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n    fn g(a: f32) -> i32\n}\n")
+    code, lines = step(
+        tmp_path,
+        "x.blood",
+        "--",
+        extra_env={"ONLY": "L.f"},
+    )
+    assert code == 0 and lines[-1] == "1 correct, 0 incorrect, 0 unchecked", lines
+
+    code_ex, lines_ex = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"ONLY": "L.*", "EXCLUDE": "L.g"},
+    )
+    assert code_ex == 0 and lines_ex[-1] == "1 correct, 0 incorrect, 0 unchecked", lines_ex
+
+    code_bad, lines_bad = step(tmp_path, "x.blood", extra_env={"ONLY": '"L.f'})
+    assert code_bad == 2 and any("only" in line for line in lines_bad), lines_bad
