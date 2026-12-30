@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check` evaluates parenthesized integer-to-float conversions in mixed constant expressions.
+
 ## 0.6.0
 
 - `check` evaluates constant `match` on typed integers, signed-integer `.unsigned_abs()`, and mixed int/float expressions after `.to_<type>()` conversions.
