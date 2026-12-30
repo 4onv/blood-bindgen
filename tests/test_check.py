@@ -3443,3 +3443,45 @@ def test_check_float_clamp_fract_signum_copysign(tmp_path):
         [e["constant"] for e in out["incorrect"]],
         [e["constant"] for e in out["unchecked"]],
     ) == (1, ["CL1", "FR1", "SG1", "CS1"], ["BAD"], ["INV"]), out
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("bool", "(0.0f64 / 0.0f64) != (0.0f64 / 0.0f64)", 1),
+        ("bool", "(0.0f64 / 0.0f64) == (0.0f64 / 0.0f64)", 0),
+        ("bool", "(0.0f64 / 0.0f64) < 0.0f64", 0),
+        ("bool", "(0.0f64 / 0.0f64) <= 0.0f64", 0),
+        ("bool", "(0.0f64 / 0.0f64) > 0.0f64", 0),
+        ("bool", "(0.0f64 / 0.0f64) >= 0.0f64", 0),
+        ("bool", "(0.0f32 / 0.0f32) != (0.0f32 / 0.0f32)", 1),
+        ("bool", "(0.0f32 / 0.0f32) == (0.0f32 / 0.0f32)", 0),
+        ("bool", "(-1.0f64 / 0.0f64) < 0.0f64", 1),
+        ("bool", "(1.0f64 / 0.0f64) > 1e300f64", 1),
+        ("bool", "(-1.0f32 / 0.0f32) < 0.0f32", 1),
+        ("bool", "(1.0f32 / 0.0f32) > 1e30f32", 1),
+        ("bool", "(1.0f64 / 0.0f64) > 1e300f32", None),
+        ("bool", "(0.0 / 0.0) != (0.0 / 0.0)", None),
+        ("i32", "match true { true => 1, false => 0 }", 1),
+        ("i32", "match false { true => 1, false => 0 }", 0),
+        ("i32", "match false { false => 5, true => 7 }", 5),
+        ("i32", "match false { true => 1, _ => 9 }", 9),
+        ("i32", "match 1i32 == 1i32 { true => 2, false => 3 }", 2),
+        ("f64", "match true { true => 1.5, false => 2.5 }", 1.5),
+        ("i32", "match true { true => 1 }", 1),
+        ("i32", "match true { false => 0 }", None),
+        ("i32", "match true { true => 1,}", 1),
+        ("i32", "match true { yes => 1, false => 0 }", None),
+        ("i32", "{ let a = 2; a + 3 }", 5),
+        ("i32", "{ let a = 2; let b = a * 3; a + b }", 8),
+        ("i32", "{ let a: i32 = 2; a + 3 }", 5),
+        ("f64", "{ let a: f64 = 1.5f64; a * 2.0f64 }", 3.0),
+        ("i32", "{ let a = 2; let b = a + 1; match b == 3 { true => 10, false => 20 } }", 10),
+        ("i32", "{ let mut a = 2; a + 3 }", None),
+        ("i32", "{ a = 2; a + 3 }", None),
+        ("i32", "{ let a = 2; }", None),
+    ],
+)
+def test_nonfinite_comparisons_match_and_block_constants(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
