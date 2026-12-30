@@ -205,8 +205,11 @@ In GitHub Actions, this checks the bindings on each push, and marks what is wron
     args: -I native
     warn-on-unchecked: "true"  # optional: emit ::warning annotations
     allow-unchecked: "L.legacy_*"  # optional: space-separated globs to allow
+    std: c23  # optional: language standard of the header
+    struct: "Color=enum color"  # optional: space-separated BLOOD=C pairs
 ```
 
+The step also writes `ok`, `correct`, `incorrect`, and `unchecked` to its outputs and to `GITHUB_OUTPUT`.
 It needs no Blood: only clang, which the Ubuntu and macOS machines of GitHub have.
 
 ## Your own types

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `action.yml` adds `std` and `struct` inputs to pass `--std` and repeatable `--struct` pairs to `check`.
+- `action.yml` exposes `ok`, `correct`, `incorrect`, and `unchecked` outputs and writes them to `GITHUB_OUTPUT`.
 <<<<<<< HEAD
 - `check` evaluates NaN and infinity comparisons on typed floating-point constants.
 - `check` evaluates constant `match` expressions on booleans and block expressions with local `let` bindings.
