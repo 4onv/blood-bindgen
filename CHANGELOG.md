@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` adds repeatable `--only GLOB` and `--exclude GLOB` filters (exclude overrides only) so a run can be
+  scoped to matching declarations, with a stderr warning for patterns that match nothing (by @shubham17290).
 - `check` evaluates `.abs()`, `.floor()`, and `.ceil()` on floating-point constants (by @gravion-ux).
 - `check` evaluates `.swap_bytes()`, `.reverse_bits()`, `.rotate_left()` and `.rotate_right()` on typed integer
   constants (by @mmelika).
