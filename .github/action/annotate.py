@@ -27,7 +27,7 @@ def fail(text: str, code: int = 2):
 
 
 def md_cell(text: str) -> str:
-    return text.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
 
 
 def write_output(out: dict):
