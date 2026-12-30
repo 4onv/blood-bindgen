@@ -823,3 +823,13 @@ def test_translated_prose_maps_throw_and_raises():
         "Throws: std::bad_alloc OOM",
         "Throws: ValueError bad",
     ]
+
+
+def test_translated_prose_translates_arg_alias():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@arg x value", r"\arg y other", "@argument stays"]) == [
+        "`x`: value",
+        "`y`: other",
+        "@argument stays",
+    ]
