@@ -113,7 +113,8 @@ def main():
         else:
             label = "not checked (allowed)" if entry.get("allowed") else "not checked"
             print(f"{label}: {name(entry)} ({entry['file']}:{entry['line']}): {entry['why']}")
-    write_summary(out)
+    if os.environ.get("SUMMARY", "true").strip().lower() != "false":
+        write_summary(out)
     print(", ".join(f"{len(out[k])} {k}" for k in ("correct", "incorrect", "unchecked")))
     sys.exit(r.returncode)
 
