@@ -935,6 +935,15 @@ def _eval_bool_expr(text: str) -> int | None:
                     break
             if wraps_all:
                 return parse_or(expr[1:-1])
+        if m := re.fullmatch(r"(.+?)\s*\.\s*(is_finite|is_infinite|is_nan)\s*\(\s*\)", expr):
+            recv = _eval_float_expr_typed(_normalize_float_expr(m[1]), allow_nonfinite=True)
+            if recv is not None:
+                val = recv[0]
+                if m[2] == "is_finite":
+                    return math.isfinite(val)
+                if m[2] == "is_infinite":
+                    return math.isinf(val)
+                return math.isnan(val)
         return eval_cmp(expr)
 
     try:
@@ -943,7 +952,7 @@ def _eval_bool_expr(text: str) -> int | None:
         return None
 
 
-def _eval_float_expr_typed(text: str) -> tuple[float, str | None] | None:
+def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
     """Safely evaluate float arithmetic, const methods (abs/floor/ceil/round/trunc/sqrt/min/max), and suffix."""
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
@@ -996,11 +1005,17 @@ def _eval_float_expr_typed(text: str) -> tuple[float, str | None] | None:
 
     def narrow(val: float) -> float:
         if expr_suffix == "f32":
+            if allow_nonfinite and not math.isfinite(val):
+                return val
             try:
                 val = struct_.unpack("<f", struct_.pack("<f", val))[0]
-            except (struct_.error, OverflowError):
+            except OverflowError:
+                if allow_nonfinite:
+                    return math.copysign(math.inf, val)
                 raise ValueError from None
-        if not math.isfinite(val):
+            except struct_.error:
+                raise ValueError from None
+        if not allow_nonfinite and not math.isfinite(val):
             raise ValueError
         return val
 
@@ -1026,8 +1041,17 @@ def _eval_float_expr_typed(text: str) -> tuple[float, str | None] | None:
             rhs = parse_unary()
             if op in ("/", "%"):
                 if rhs == 0.0:
-                    raise ValueError
-                val = narrow(val / rhs if op == "/" else math.fmod(val, rhs))
+                    if not allow_nonfinite:
+                        raise ValueError
+                    if op == "%" or math.isnan(val) or val == 0.0:
+                        val = math.nan
+                    else:
+                        sign = 1.0 if math.copysign(1.0, rhs) > 0 else -1.0
+                        val = math.copysign(math.inf, val) * sign
+                elif allow_nonfinite and op == "%" and (math.isnan(val) or math.isnan(rhs) or math.isinf(val)):
+                    val = math.nan
+                else:
+                    val = narrow(val / rhs if op == "/" else math.fmod(val, rhs))
             else:
                 val = narrow(val * rhs)
         return val
@@ -1055,6 +1079,8 @@ def _eval_float_expr_typed(text: str) -> tuple[float, str | None] | None:
         raise ValueError
 
     def round_half_away(val: float) -> float:
+        if not math.isfinite(val):
+            return val
         mag = abs(val)
         whole = math.trunc(mag)
         return math.copysign(float(whole + (1 if mag - whole >= 0.5 else 0)), val)
@@ -1088,10 +1114,18 @@ def _eval_float_expr_typed(text: str) -> tuple[float, str | None] | None:
                 idx += 1
                 if name == "sqrt":
                     if val < 0.0:
+                        if allow_nonfinite:
+                            val = math.nan
+                            continue
                         raise ValueError
                     val = narrow(math.sqrt(val))
+                elif not math.isfinite(val) and allow_nonfinite:
+                    val = abs(val) if name == "abs" else val
                 elif name in ("ln", "log2", "log10"):
                     if val <= 0.0:
+                        if allow_nonfinite:
+                            val = -math.inf if val == 0.0 else math.nan
+                            continue
                         raise ValueError
                     log_fn = {"ln": math.log, "log2": math.log2, "log10": math.log10}[name]
                     val = narrow(log_fn(val))
@@ -1100,6 +1134,9 @@ def _eval_float_expr_typed(text: str) -> tuple[float, str | None] | None:
                     try:
                         val = narrow(exp_fn(val))
                     except OverflowError:
+                        if allow_nonfinite:
+                            val = math.inf
+                            continue
                         raise ValueError from None
                 else:
                     fn = {

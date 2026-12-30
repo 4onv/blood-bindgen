@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` evaluates `.is_finite()`, `.is_infinite()`, and `.is_nan()` on floating-point constants (by @j-w-i).
 - `check` evaluates `.exp()`, `.exp2()`, `.ln()`, `.log2()`, and `.log10()` on floating-point constants (by @j-w-i).
 - `check` evaluates `.cbrt()` and `.hypot()` on floating-point constants (by @j-w-i).
 - `check` evaluates `.to_bits()` on typed `f32`/`f64` constants (by @j-w-i).
