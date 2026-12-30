@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates top-level constant `if <cond> { <then> } else { <else> }` expressions (including `else if` chains
+  and nested `if/else`) (by @j-w-i).
 - `check` adds repeatable `--only GLOB` and `--exclude GLOB` filters (exclude overrides only) so a run can be
   scoped to matching declarations, with a stderr warning for patterns that match nothing (by @shubham17290).
 - `check` evaluates `.abs()`, `.floor()`, and `.ceil()` on floating-point constants (by @gravion-ux).
