@@ -292,3 +292,79 @@ def test_only_and_exclude_inputs_and_separator(tmp_path):
 
     code_bad, lines_bad = step(tmp_path, "x.blood", extra_env={"ONLY": '"L.f'})
     assert code_bad == 2 and any("only" in line for line in lines_bad), lines_bad
+
+
+def test_step_summary_normalizes_crlf_and_escapes_pipes(tmp_path):
+    """md_cell turns CRLF into one space (matching cli._md_cell) and still escapes pipes."""
+    pkg = tmp_path / "pkg" / "blood_bindgen"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "__main__.py").write_text(
+        "import json, sys\n"
+        "print(json.dumps({\n"
+        '    "ok": False,\n'
+        '    "correct": [],\n'
+        '    "incorrect": [{"file": "x.blood", "line": 2, "function": "a|b", '
+        '"differences": ["a\\r\\nb", "c\\rd", "e\\nf", "p|\\r\\nq"]}],\n'
+        '    "unchecked": [{"file": "x.blood", "line": 3, "constant": "C", '
+        '"why": "macro\\r\\nnot scalar | raw"}],\n'
+        "}))\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    summary = tmp_path / "summary.md"
+    code, _ = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"PYTHONPATH": str(tmp_path / "pkg"), "GITHUB_STEP_SUMMARY": str(summary)},
+    )
+    assert code == 1
+    lines = summary.read_text(encoding="utf-8").splitlines()
+    assert r"| `a\|b` | `x.blood:2` | a b; c d; e f; p\| q |" in lines, lines
+    assert r"| `C` | `x.blood:3` | macro not scalar \| raw |" in lines, lines
+
+
+def test_std_and_struct_inputs_are_forwarded(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\n")
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n}\n")
+    bad_code, bad_lines = step(tmp_path, "x.blood", "--", extra_env={"STD": "bogus"})
+    assert bad_code == 2 and any("--std=bogus" in line for line in bad_lines), bad_lines
+    ok_code, ok_lines = step(tmp_path, "x.blood", "--", extra_env={"STD": ""})
+    assert ok_code == 0 and ok_lines[-1] == "1 correct, 0 incorrect, 0 unchecked", ok_lines
+
+    (tmp_path / "e.h").write_text("enum color { RED = 0, GREEN = 2 };\n")
+    (tmp_path / "e.blood").write_text("@repr(i32)\npub enum Color { Red = 0, Green = 1 }\n")
+    code, lines = step(tmp_path, "e.blood", extra_env={"HEADER": "e.h", "STRUCT": "'Color=enum color'"})
+    assert code == 1 and "Green is 1 in Blood, GREEN is 2 in C" in lines[0], lines
+    bad_quote, lines_quote = step(tmp_path, "e.blood", extra_env={"HEADER": "e.h", "STRUCT": "'Color=enum"})
+    assert bad_quote == 2 and any("struct" in line for line in lines_quote), lines_quote
+
+
+def test_outputs_are_written_to_github_output(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\nint g(int a);\nint h(void);\n")
+    (tmp_path / "x.blood").write_text(
+        "extern service L {\n    fn f(a: i64) -> i32\n    fn g(a: i32) -> i32\n    fn z()\n}\n"
+    )
+    out = tmp_path / "outputs.txt"
+    code, _ = step(tmp_path, "x.blood", extra_env={"GITHUB_OUTPUT": str(out)})
+    assert code == 1
+    assert out.read_text().splitlines() == [
+        "ok=false",
+        "correct=1",
+        "incorrect=1",
+        "unchecked=1",
+    ]
+
+    (tmp_path / "good.h").write_text("int f(int a);\n")
+    (tmp_path / "good.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n}\n")
+    good = tmp_path / "good.txt"
+    code, _ = step(tmp_path, "good.blood", extra_env={"GITHUB_OUTPUT": str(good), "HEADER": "good.h"})
+    assert code == 0 and good.read_text().splitlines() == ["ok=true", "correct=1", "incorrect=0", "unchecked=0"]
+
+
+def test_action_yml_declares_new_inputs_and_outputs():
+    text = (ROOT / "action.yml").read_text()
+    assert "STD: ${{ inputs.std }}" in text and "STRUCT: ${{ inputs.struct }}" in text
+    assert "id: check" in text
+    for name in ("ok", "correct", "incorrect", "unchecked"):
+        assert f"steps.check.outputs.{name}" in text, name
