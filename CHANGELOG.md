@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` evaluates `.abs()`, `.floor()`, and `.ceil()` on floating-point constants (by @gravion-ux).
 - `check` evaluates `.swap_bytes()`, `.reverse_bits()`, `.rotate_left()` and `.rotate_right()` on typed integer
   constants (by @mmelika).
 - `check` compares `std.f32.from_bits` and `std.f64.from_bits` constants with decimal bit patterns, including digit
