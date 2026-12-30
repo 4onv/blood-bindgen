@@ -71,13 +71,22 @@ def main():
     try:
         bindings, options = (shlex.split(os.environ[name]) for name in ("BINDINGS", "ARGS"))
         allow_unchecked = shlex.split(os.environ.get("ALLOW_UNCHECKED", ""))
+        only = shlex.split(os.environ.get("ONLY", ""))
+        exclude = shlex.split(os.environ.get("EXCLUDE", ""))
     except ValueError as e:
-        fail(f"usage error. {e} in `bindings`, `args`, or `allow-unchecked`. Quote a name with a quote or backslash")
+        fail(
+            f"usage error. {e} in `bindings`, `args`, `allow-unchecked`, `only`, or `exclude`. "
+            "Quote a name with a quote or backslash"
+        )
     # argparse treats everything after the separator as a binding path.
     end = options.index("--") if "--" in options else len(options)
     flags = options[:end]
     for pattern in allow_unchecked:
         flags.extend(["--allow-unchecked", pattern])
+    for pattern in only:
+        flags.extend(["--only", pattern])
+    for pattern in exclude:
+        flags.extend(["--exclude", pattern])
     fail_on_unchecked = (
         os.environ.get("FAIL_ON_UNCHECKED", "").strip().lower() == "true" or "--fail-on-unchecked" in flags
     )
