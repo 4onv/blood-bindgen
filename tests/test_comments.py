@@ -726,6 +726,8 @@ def test_translated_prose_drops_callgraph_directives():
 def test_translated_prose_drops_qualifier_raisevalue_vhdlflow():
     from blood_bindgen.comments import translated_prose
 
-    assert translated_prose(
-        ["Keep", "@qualifier q", r"\raisevalue v", "@vhdlflow", "@qualifiers keep", "End"]
-    ) == ["Keep", "@qualifiers keep", "End"]
+    assert translated_prose(["Keep", "@qualifier q", r"\raisevalue v", "@vhdlflow", "@qualifiers keep", "End"]) == [
+        "Keep",
+        "@qualifiers keep",
+        "End",
+    ]
