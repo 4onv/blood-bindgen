@@ -3860,3 +3860,20 @@ def test_const_struct_field_expressions(expr, expected):
     values = {c.name: c.value for c in source.constants([src])}
     assert values["X"] == 1 and values["Y"] == 2 and values["Z"] == 3 and values["W"] == 1
     assert values["Q"] == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("i32", "[1i32, 2i32, 3i32][1]", 2),
+        ("i32", "[1i32, 2i32, 3i32][1] + 2i32", 4),
+        ("bool", "[1i32, 2i32][0] == 1i32", 1),
+        ("i32", "(5i32, 6i32).1", 6),
+        ("i32", "(5i32, 6i32).0 + 1i32", 6),
+        ("i32", "[1i32, 2i32][5]", None),
+        ("i32", "(5i32, 6i32).5", None),
+    ],
+)
+def test_inline_array_and_tuple_indexing(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
