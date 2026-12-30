@@ -3000,9 +3000,10 @@ def test_check_const_if_else_expressions(tmp_path):
             "BOOL_BRANCH",
             "REF_FLAG",
             "REF_IF",
+            "TRAILING",
         ],
         ["WRONG"],
-        ["NO_ELSE", "BAD_COND", "BAD_BRANCH", "TRAILING", "ELSE_IF_NO_ELSE"],
+        ["NO_ELSE", "BAD_COND", "BAD_BRANCH", "ELSE_IF_NO_ELSE"],
     ), out
 
 
@@ -3685,5 +3686,23 @@ def test_mixed_numeric_conversion_parenthesized_edge_cases(kind, expr, expected)
     ],
 )
 def test_parenthesized_integer_expression_conversions(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("i32", "(match true { true => 2i32, false => 3i32 }) + 1i32", 3),
+        ("bool", "match true { true => true, false => false } == true", 1),
+        ("i32", "{ let a = 2i32; a } + 3i32", 5),
+        ("i32", "(if 1i32 == 1i32 { 2i32 } else { 3i32 }) + 1i32", 3),
+        ("f64", "(match true { true => 2.5f64, false => 1.0f64 }) * 2.0f64", 5.0),
+        ("bool", "{ let a: bool = true; a } == false", 0),
+        ("i32", "match true { true => 2i32, false => 3i32 } + 1i32", 3),
+        ("i32", "(match true { true => 2i32, false => 3i32 }) + true", None),
+    ],
+)
+def test_nested_constant_match_if_block_expressions(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected

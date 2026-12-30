@@ -1525,14 +1525,8 @@ def _parse_if_expr(tokens: list[str]) -> tuple[list[str], list[str], list[str]] 
 
 def _eval_if_expr(tokens: list[str]) -> int | float | str | None:
     """Evaluate a top-level constant `if <cond> { <then> } else { <else> }` expression."""
-    parsed = _parse_if_expr(tokens)
-    if parsed is None:
-        return None
-    cond_tokens, then_tokens, else_tokens = parsed
-    cond = _eval_bool_expr(_join_expr_tokens(cond_tokens))
-    if cond is None:
-        return None
-    return literal(then_tokens if cond else else_tokens)
+    chosen = _if_chosen(tokens)
+    return None if chosen is None else literal(chosen)
 
 
 def _decode_byte_string(inside: str) -> bytes | None:
@@ -1629,8 +1623,8 @@ def _split_tokens(tokens: list[str], sep: str) -> list[list[str]] | None:
     return parts
 
 
-def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
-    """Evaluate a constant `match` on a bool or typed integer, with exhaustive bool arms or a wildcard."""
+def _match_chosen(tokens: list[str]) -> list[str] | None:
+    """Return the token list of the chosen arm of a constant `match` (bool or typed integer)."""
     if not tokens or tokens[0] != "match" or "{" not in tokens:
         return None
     open_idx = tokens.index("{")
@@ -1701,14 +1695,16 @@ def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
         if None not in cases:
             return None  # integer match needs a wildcard to be exhaustive
         key = cond_int[0] if cond_int[0] in cases else None
-    chosen = cases.get(key)
-    if chosen is None:
-        return None
-    return literal(chosen)
+    return cases.get(key)
 
 
-def _eval_block_expr(tokens: list[str]) -> int | float | str | bool | None:
-    """Evaluate a constant block of local `let` bindings and one trailing expression."""
+def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
+    chosen = _match_chosen(tokens)
+    return None if chosen is None else literal(chosen)
+
+
+def _block_final(tokens: list[str]) -> list[str] | None:
+    """Evaluate the `let` bindings of a constant block and return the substituted trailing expression tokens."""
     if len(tokens) < 3 or tokens[0] != "{" or tokens[-1] != "}":
         return None
     body = tokens[1:-1]
@@ -1744,25 +1740,162 @@ def _eval_block_expr(tokens: list[str]) -> int | float | str | bool | None:
                 return None
             if kind in _INT_TYPES and not isinstance(value, int):
                 return None
-        if isinstance(value, bool):
+        as_bool = kind == "bool" or _eval_bool_expr(_join_expr_tokens(expr)) is not None
+        if as_bool:
             env[name] = ("bool", int(value))
         elif isinstance(value, float):
             env[name] = ("", value)
         else:
             env[name] = ("", value)
     final_expr, changed = _substitute_consts(final, env)
-    if not final_expr:
+    return final_expr or None
+
+
+def _eval_block_expr(tokens: list[str]) -> int | float | str | bool | None:
+    final_tokens = _block_final(tokens)
+    return None if final_tokens is None else literal(final_tokens)
+
+
+def _if_chosen(tokens: list[str]) -> list[str] | None:
+    parsed = _parse_if_expr(tokens)
+    if parsed is None:
         return None
-    return literal(final_expr)
+    cond_tokens, then_tokens, else_tokens = parsed
+    cond = _eval_bool_expr(_join_expr_tokens(cond_tokens))
+    if cond is None:
+        return None
+    return then_tokens if cond else else_tokens
+
+
+def _construct_end(tokens: list[str], start: int) -> int | None:
+    """Index past a complete `match`, `if`, or `{ ... }` construct starting at start."""
+    tok = tokens[start]
+    if tok == "{":
+        close = _match_brace_block(tokens, start)
+        return close + 1 if close is not None else None
+    if tok == "match":
+        depth = 0
+        for i in range(start + 1, len(tokens)):
+            t = tokens[i]
+            if t in ("(", "["):
+                depth += 1
+            elif t in (")", "]"):
+                depth -= 1
+            elif t == "{" and depth == 0:
+                close = _match_brace_block(tokens, i)
+                return close + 1 if close is not None else None
+        return None
+    if tok == "if":
+        depth, then_open = 0, None
+        for i in range(start + 1, len(tokens)):
+            t = tokens[i]
+            if t in ("(", "["):
+                depth += 1
+            elif t in (")", "]"):
+                depth -= 1
+            elif t == "{" and depth == 0:
+                then_open = i
+                break
+        if then_open is None:
+            return None
+        close = _match_brace_block(tokens, then_open)
+        if close is None:
+            return None
+        end = close + 1
+        if end >= len(tokens) or tokens[end] != "else":
+            return None
+        if tokens[end + 1] == "{":
+            close = _match_brace_block(tokens, end + 1)
+            return close + 1 if close is not None else None
+        if tokens[end + 1] == "if":
+            return _construct_end(tokens, end + 1)
+        return None
+    return None
+
+
+def _value_tokens(tokens: list[str]) -> tuple[int | float | str, bool] | None:
+    """Evaluate a nested constant expression and say whether it came from a boolean context."""
+    tokens = _replace_nested_const_exprs(tokens)
+    if tokens and tokens[0] in ("if", "match", "{"):
+        end = _construct_end(tokens, 0)
+        if end == len(tokens):
+            chosen = None
+            if tokens[0] == "match":
+                chosen = _match_chosen(tokens)
+            elif tokens[0] == "{":
+                chosen = _block_final(tokens)
+            else:
+                chosen = _if_chosen(tokens)
+            if chosen is None:
+                return None
+            return _value_tokens(chosen)
+    as_bool = _eval_bool_expr(_join_expr_tokens(tokens))
+    if as_bool is not None:
+        return as_bool, True
+    value = literal(tokens)
+    if value is None or isinstance(value, bytes):
+        return None
+    return value, False
+
+
+def _token_for(tokens: list[str]) -> str | None:
+    result = _value_tokens(tokens)
+    if result is None:
+        return None
+    value, is_bool = result
+    if isinstance(value, str):
+        return None
+    if is_bool:
+        return "true" if value else "false"
+    if isinstance(value, float):
+        suffix = (
+            "f32"
+            if any(t.lower().endswith("f32") for t in tokens)
+            else "f64"
+            if any(t.lower().endswith("f64") for t in tokens)
+            else ""
+        )
+        return f"{value!r}{suffix}"
+    return str(value)
+
+
+def _replace_nested_const_exprs(tokens: list[str]) -> list[str]:
+    out: list[str] = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i] in ("if", "match", "{"):
+            end = _construct_end(tokens, i)
+            if end is not None:
+                sub = tokens[i:end]
+                chosen = None
+                if sub[0] == "match":
+                    chosen = _match_chosen(sub)
+                elif sub[0] == "{":
+                    chosen = _block_final(sub)
+                else:
+                    chosen = _if_chosen(sub)
+                rep = _token_for(chosen) if chosen is not None else None
+                if rep is not None:
+                    out.append(rep)
+                else:
+                    out.extend(sub)
+                i = end
+                continue
+        out.append(tokens[i])
+        i += 1
+    return out
 
 
 def literal(tokens: list[str]) -> int | float | str | bytes | None:
-    if tokens and tokens[0] == "if":
-        return _eval_if_expr(tokens)
-    if tokens and tokens[0] == "match":
-        return _eval_match_expr(tokens)
-    if tokens and tokens[0] == "{":
-        return _eval_block_expr(tokens)
+    if tokens and tokens[0] in ("if", "match", "{"):
+        end = _construct_end(tokens, 0)
+        if end == len(tokens):
+            if tokens[0] == "if":
+                return _eval_if_expr(tokens)
+            if tokens[0] == "match":
+                return _eval_match_expr(tokens)
+            return _eval_block_expr(tokens)
+    tokens = _replace_nested_const_exprs(tokens)
     if (to_float := _eval_to_float(tokens)) is not None:
         return to_float
     if (to_bits := _eval_float_to_bits(tokens)) is not None:
