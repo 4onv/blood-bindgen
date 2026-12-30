@@ -1,6 +1,7 @@
 """`check` compares Blood declarations that somebody wrote by hand with the C header."""
 
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -2334,7 +2335,7 @@ def test_float_remainder_constants(kind, expr, expected):
         ("f64", "1.0 + 2.9f64.floor()", 3.0),
         ("f64", "(1.0 + 2.9f64).floor()", 3.0),
         ("f64", "1.5f64.abs(1)", None),  # wrong arity stays unchecked
-        ("f64", "1.5f64.sin()", None),  # unsupported method stays unchecked
+        ("f64", "1.5f64.unsupported()", None),
         ("f64", "1.5f64.abs", None),
         ("f64", "1.5f64.round()", 2.0),
         ("f64", "2.5f64.round()", 3.0),  # half away from zero (not banker's rounding)
@@ -3250,6 +3251,59 @@ def test_check_float_exp_and_log(tmp_path):
         [e["constant"] for e in out["incorrect"]],
         [e["constant"] for e in out["unchecked"]],
     ) == (1, ["EXP0", "EXP2_3", "LN1", "LOG2_8", "LOG10_100"], ["BAD"], ["DOMAIN", "OVER"]), out
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("f64", "0.0f64.sin()", 0.0),
+        ("f32", "0.5f32.sin()", 0.4794255495071411),
+        ("f64", "-(0.0f64).cos()", -1.0),
+        ("f32", "(-0.0f32).cos()", 1.0),
+        ("f32", "0.0f32.tan()", 0.0),
+        ("f64", "0.5f64.tan()", math.tan(0.5)),
+        ("f64", "1.0f64.asin()", math.pi / 2),
+        ("f32", "0.0f32.acos()", 1.5707963705062866),
+        ("f64", "1.0f64.atan()", math.pi / 4),
+        ("f64", "1.0f64.atan2(-1.0f64)", 3 * math.pi / 4),
+        ("f32", "0.0f32.sin().atan2(1.0f32 + 1.0f32)", 0.0),
+        ("f64", "(-0.0f64).atan2(-1.0f64)", -math.pi),
+        ("f32", "0.0f32.sinh().cosh()", 1.0),
+        ("f64", "-(0.0f64).cosh()", -1.0),
+        ("f64", "0.5f64.tanh()", math.tanh(0.5)),
+        ("f64", "2.0f64.asin()", None),
+        ("f32", "(-2.0f32).acos()", None),
+        ("f64", "1000.0f64.sinh()", None),
+        ("f32", "100.0f32.cosh()", None),
+        ("f32", "1.0f32.atan2(1.0f64)", None),
+        ("f32", "1.0f32.atan2()", None),
+        ("f64", "1.0f64.atan2(1.0f64, 2.0f64)", None),
+        ("f64", "0.0f64.cos(1.0f64)", None),
+        ("f32", "0.0f32.atan(1.0f32)", None),
+        ("f32", "1.0f32.tanh(0.0f32)", None),
+    ],
+)
+def test_float_trig_methods(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("2.0f64.asin().is_nan()", 1),
+        ("(1.0f32 / 0.0f32).sin().is_nan()", 1),
+        ("(1.0f64 / 0.0f64).atan().is_finite()", 1),
+        ("100.0f32.cosh().is_infinite()", 1),
+        ("(-1000.0f64).sinh().tanh().is_finite()", 1),
+        ("(-1000.0f64).sinh().exp().is_finite()", 1),
+        ("(-1000.0f64).sinh().ln().is_nan()", 1),
+        ("(-1000.0f64).cosh().is_nan()", 0),
+    ],
+)
+def test_float_trig_predicates(expr, expected):
+    (constant,) = source.constants([f"const A: bool = {expr};\n"])
+    assert constant.value == expected
 
 
 def test_check_float_predicates(tmp_path):

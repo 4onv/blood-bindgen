@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates `.sin()`, `.cos()`, `.tan()`, `.asin()`, `.acos()`, `.atan()`, `.atan2()`, `.sinh()`, `.cosh()`,
+  and `.tanh()` on floating-point constants (by @mmelika).
 - `check --format markdown --quiet` shows only failing declarations and writes nothing to stdout on success.
 - `generate` omits Doxygen `@htmlonly` and `@latexonly` blocks from docs while keeping them in code examples.
 - `action.yml` adds an optional `allow-unchecked` input to pass `--allow-unchecked` globs to `check`.

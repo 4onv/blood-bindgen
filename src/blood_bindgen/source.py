@@ -832,7 +832,7 @@ def _split_top_level_cmp(text: str) -> tuple[str, str, str] | None:
     return lhs, op, rhs
 
 
-_FLOAT_DOT_WS = re.compile(r"(?<=\w)\s*\.\s*(?=\w)")
+_FLOAT_DOT_WS = re.compile(r"(?<=[\w)])\s*\.\s*(?=\w)")
 _FLOAT_EXP_WS = re.compile(
     r"(\b(?:0[xX][\da-fA-F_]+(?:\.[\da-fA-F_]*)?[pP]|\d[\d_]*(?:\.\d[\d_]*)?[eE]))\s*([+-])\s*(\d)"
 )
@@ -840,7 +840,7 @@ _INT_SUFFIX = re.compile(r"[iu](?:8|16|32|64|size)$", re.I)
 
 
 def _normalize_float_expr(text: str) -> str:
-    """Collapse spaces introduced by token joining inside float literals."""
+    """Collapse spaces introduced by token joining in float literals and method chains."""
     return _FLOAT_EXP_WS.sub(r"\1\2\3", _FLOAT_DOT_WS.sub(".", text))
 
 
@@ -952,8 +952,21 @@ def _eval_bool_expr(text: str) -> int | None:
         return None
 
 
+_TRIG_METHODS = {
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "asin": math.asin,
+    "acos": math.acos,
+    "atan": math.atan,
+    "sinh": math.sinh,
+    "cosh": math.cosh,
+    "tanh": math.tanh,
+}
+
+
 def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
-    """Safely evaluate float arithmetic, const methods (abs/floor/ceil/round/trunc/sqrt/min/max), and suffix."""
+    """Safely evaluate float arithmetic and const methods, preserving the literal suffix."""
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
     saw_float = False
@@ -970,6 +983,7 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
         if ch == ".":
             m = re.match(
                 r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|ln|log2|log10|"
+                r"sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|"
                 r"fract|signum|min|max|hypot|copysign|clamp)\s*\(",
                 text[pos:],
             )
@@ -1111,13 +1125,15 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                     raise ValueError
                 idx += 1
                 val = narrow(max(lo, min(hi, val)))
-            elif name in ("min", "max", "hypot", "copysign"):
+            elif name in ("min", "max", "hypot", "copysign", "atan2"):
                 rhs = parse_add()
                 if peek() != ")":
                     raise ValueError
                 idx += 1
                 if name == "hypot":
                     val = narrow(math.hypot(val, rhs))
+                elif name == "atan2":
+                    val = narrow(math.atan2(val, rhs))
                 elif name == "copysign":
                     val = narrow(math.copysign(val, rhs))
                 else:
@@ -1146,8 +1162,15 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                             continue
                         raise ValueError
                     val = math.copysign(1.0, val)
-                elif not math.isfinite(val) and allow_nonfinite:
-                    val = abs(val) if name == "abs" else val
+                elif name in _TRIG_METHODS:
+                    # Predicates need the IEEE result even for domain errors and overflow.
+                    try:
+                        val = _TRIG_METHODS[name](val)
+                    except ValueError:
+                        val = math.nan
+                    except OverflowError:
+                        val = math.copysign(math.inf, val) if name == "sinh" else math.inf
+                    val = narrow(val)
                 elif name in ("ln", "log2", "log10"):
                     if val <= 0.0:
                         if allow_nonfinite:
@@ -1165,6 +1188,8 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                             val = math.inf
                             continue
                         raise ValueError from None
+                elif not math.isfinite(val) and allow_nonfinite:
+                    val = abs(val) if name == "abs" else val
                 else:
                     fn = {
                         "abs": abs,
