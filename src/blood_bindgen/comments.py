@@ -493,7 +493,7 @@ def translated_prose(lines: list[str]) -> list[str]:
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
             r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|qualifier|raisevalue|vhdlflow|"
             r"license|name|copydoc|cite|example|include|snippet|test|"
-            r"dontinclude|skip|skipline|until|static|private|protected|public)\b",
+            r"dontinclude|skip|skipline|until|static|private|protected|public|refitem|emoji)\b",
             line,
         ):
             continue

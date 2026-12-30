@@ -833,3 +833,13 @@ def test_translated_prose_translates_arg_alias():
         "`y`: other",
         "@argument stays",
     ]
+
+
+def test_translated_prose_drops_refitem_and_emoji():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["Keep", "@emoji :smile:", r"\refitem sec Label", "@emojis keep", "End"]) == [
+        "Keep",
+        "@emojis keep",
+        "End",
+    ]
