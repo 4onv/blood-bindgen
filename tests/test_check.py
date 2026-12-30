@@ -1142,7 +1142,7 @@ int f(void);
         ("MASK: i32 = 0xFFFFFFFF", "unchecked"),  # Blood rejects a literal that does not fit
         ("LIMIT: u8 = 261", "unchecked"),
         ("LIMIT: i32 = 005", "correct"),
-        ("LIMIT: i32 = 5\n    | 2", "unchecked"),
+        ("LIMIT: i32 = 5\n    | 2", "incorrect"),
         ("LIMIT: usize = 5", "correct"),
         ("LIMIT: usize = 99", "incorrect"),
         ("LIMIT: usize = -1", "unchecked"),
@@ -1300,7 +1300,7 @@ def test_constants_with_trailing_semicolon(tmp_path):
         ("const A: i32 = 1 + ;", [("A", None)]),
         ("const A: i32 = { 1; 2 };", [("A", None)]),
         ("const A: i32 = 5;\n    | 2", [("A", 5)]),
-        ("const A: i32 = 5\n    | 2;", [("A", None)]),
+        ("const A: i32 = 5\n    | 2;", [("A", 7)]),
     ],
 )
 def test_source_constants_trailing_semicolon_edges(blood, expected):
@@ -2847,3 +2847,93 @@ def test_check_const_if_else_expressions(tmp_path):
         ["WRONG"],
         ["NO_ELSE", "BAD_COND", "BAD_BRANCH", "TRAILING", "ELSE_IF_NO_ELSE"],
     ), out
+
+
+def test_multiline_const_expressions(tmp_path):
+    """Multi-line const expressions with leading/trailing operators or parens are checked."""
+    (tmp_path / "ml.h").write_text("#define A 3\n#define B 3\n#define C 3\n#define D 3\n#define BAD 9\n")
+    bindings = (
+        "const A: i32 = 1\n"
+        "    | 2\n"
+        "const B: i32 = (\n"
+        "    1 | 2\n"
+        ")\n"
+        "const C: i32 = 1 |\n"
+        "    2\n"
+        "const D: i32 = (1\n"
+        "    | 2)\n"
+        "const BAD: i32 = 1\n"
+        "    | 2\n"
+    )
+    code, out = check(tmp_path, bindings, tmp_path / "ml.h")
+    assert (
+        code,
+        [e["constant"] for e in out["correct"]],
+        [e["constant"] for e in out["incorrect"]],
+        out["unchecked"],
+    ) == (1, ["A", "B", "C", "D"], ["BAD"], []), out
+
+
+def test_c_static_const_scalar_constants(tmp_path):
+    """C static const scalar declarations are compared against Blood const declarations."""
+    (tmp_path / "sc.h").write_text(
+        "static const int MY_LIMIT = 100;\n"
+        "static const int MY_BAD = 42;\n"
+        "static const double MY_RATIO = 1.5;\n"
+        "#define MY_OTHER 100\n"
+    )
+    bindings = (
+        "const MY_LIMIT: i32 = 100\nconst MY_BAD: i32 = 41\nconst MY_RATIO: f64 = 1.5\nconst MY_OTHER: i32 = 100\n"
+    )
+    code, out = check(tmp_path, bindings, tmp_path / "sc.h")
+    assert (
+        code,
+        [e["constant"] for e in out["correct"]],
+        [e["constant"] for e in out["incorrect"]],
+        out["unchecked"],
+    ) == (1, ["MY_LIMIT", "MY_RATIO", "MY_OTHER"], ["MY_BAD"], []), out
+
+
+def test_byte_string_array_constants(tmp_path):
+    """Byte-string array constants like b\"hi\" are compared against C string macros."""
+    (tmp_path / "bs.h").write_text('#define TAG "hi"\n#define ESC "a\\nb\\x41"\n#define BAD "yo"\n#define UNSUP "x"\n')
+    bindings = (
+        'const TAG: [u8; 2] = b"hi"\n'
+        'const ESC: [u8; 4] = b"a\\nb\\x41"\n'
+        'const BAD: [u8; 2] = b"hi"\n'
+        'const UNSUP: [u8; 1] = b"\\u{41}"\n'
+    )
+    code, out = check(tmp_path, bindings, tmp_path / "bs.h")
+    assert (
+        code,
+        [e["constant"] for e in out["correct"]],
+        [e["constant"] for e in out["incorrect"]],
+        [e["constant"] for e in out["unchecked"]],
+    ) == (1, ["TAG", "ESC"], ["BAD"], ["UNSUP"]), out
+
+
+def test_numeric_to_conversions_in_constants(tmp_path):
+    """Blood .to_<int>() and .to_<float>() const conversions are evaluated."""
+    (tmp_path / "conv.h").write_text(
+        "#define ALL 0xFFFFFFFFU\n"
+        "#define LIMIT 10ULL\n"
+        "#define TWO 2.0\n"
+        "#define HALF_F32 1.5f\n"
+        "#define BAD_INT 7\n"
+        "#define BAD_ARG 1\n"
+    )
+    bindings = (
+        "const ALL: u32 = (-1i32).to_u32()\n"
+        "const LIMIT: u64 = 10u32.to_u64()\n"
+        "const TWO: f64 = 2i32.to_f64()\n"
+        "const HALF_F32: f32 = 1.5f64.to_f32()\n"
+        "const BAD_INT: u32 = 8i32.to_u32()\n"
+        "const BAD_ARG: u32 = 1i32.to_u32(2)\n"
+    )
+    code, out = check(tmp_path, bindings, tmp_path / "conv.h")
+    assert (
+        code,
+        [e["constant"] for e in out["correct"]],
+        [e["constant"] for e in out["incorrect"]],
+        [e["constant"] for e in out["unchecked"]],
+    ) == (1, ["ALL", "LIMIT", "TWO", "HALF_F32"], ["BAD_INT"], ["BAD_ARG"]), out

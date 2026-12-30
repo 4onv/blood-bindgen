@@ -74,7 +74,7 @@ class Enum:
 class Constant:
     name: str
     type: str  # "" if Blood infers it
-    value: int | float | str | None  # None if it is not a plain literal
+    value: int | float | str | bytes | None  # None if it is not a plain literal
     at: tuple
 
 
@@ -682,6 +682,14 @@ def _eval_int_expr(text: str) -> int | None:
                     raise ValueError
                 idx += 1
                 val = _eval_bit_method(val, ty, method, count)
+            elif method.startswith("to_") and method[3:] in _INT_TYPES:
+                if peek() != ")":
+                    raise ValueError  # to_<int>() takes no arguments
+                idx += 1
+                target_ty = method[3:]
+                bits, signed = _INT_TYPES[target_ty]
+                val = _wrap_int(val, bits, signed)
+                ty = target_ty
             elif method in ("wrapping_add", "wrapping_sub", "wrapping_mul", "saturating_add", "saturating_sub"):
                 arg_val, arg_ty = parse_or()
                 if peek() != ")":
@@ -1128,9 +1136,74 @@ def _eval_if_expr(tokens: list[str]) -> int | float | str | None:
     return literal(then_tokens if cond else else_tokens)
 
 
-def literal(tokens: list[str]) -> int | float | str | None:
+def _decode_byte_string(inside: str) -> bytes | None:
+    """Decode a Blood byte-string literal body (`b"..."`) into bytes, or None on unsupported escapes/non-ASCII."""
+    out = bytearray()
+    pos = 0
+    simple = {"n": 10, "r": 13, "t": 9, "\\": 92, '"': 34, "'": 39, "0": 0}
+    while pos < len(inside):
+        ch = inside[pos]
+        if ch == "\\":
+            if pos + 1 >= len(inside):
+                return None
+            esc = inside[pos + 1]
+            if esc in simple:
+                out.append(simple[esc])
+                pos += 2
+            elif esc == "x" and pos + 4 <= len(inside):
+                try:
+                    out.append(int(inside[pos + 2 : pos + 4], 16))
+                except ValueError:
+                    return None
+                pos += 4
+            else:
+                return None
+        else:
+            code = ord(ch)
+            if code > 127:
+                return None
+            out.append(code)
+            pos += 1
+    return bytes(out)
+
+
+def _eval_to_float(tokens: list[str]) -> float | None:
+    """Evaluate `<expr>.to_f32()` / `<expr>.to_f64()` for supported numeric constant receivers."""
+    if len(tokens) < 5 or tokens[-4] != "." or tokens[-3] not in ("to_f32", "to_f64"):
+        return None
+    if tokens[-2] != "(" or tokens[-1] != ")":
+        return None
+    target_ty = tokens[-3][3:]
+    recv_tokens = tokens[:-4]
+    if not recv_tokens:
+        return None
+    recv_expr = _join_expr_tokens(recv_tokens)
+    recv_val: int | float | None = _eval_int_expr(recv_expr)
+    if recv_val is None:
+        recv_val = _eval_float_expr("".join(recv_tokens))
+    if recv_val is None:
+        return None
+    try:
+        val = float(recv_val)
+        if target_ty == "f32":
+            val = struct_.unpack("<f", struct_.pack("<f", val))[0]
+    except (struct_.error, ValueError, OverflowError):
+        return None
+    return val if math.isfinite(val) else None
+
+
+def literal(tokens: list[str]) -> int | float | str | bytes | None:
     if tokens and tokens[0] == "if":
         return _eval_if_expr(tokens)
+    if (to_float := _eval_to_float(tokens)) is not None:
+        return to_float
+    if (
+        len(tokens) == 2
+        and tokens[0] == "b"
+        and not tokens[1].startswith("r")
+        and (inside := quoted(tokens[1])) is not None
+    ):
+        return _decode_byte_string(inside)
     text = "".join(tokens)
     if text in ("true", "false"):
         return int(text == "true")
@@ -1166,7 +1239,7 @@ INTS_AND_FLOATS = ("i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "isize"
 FORMATS = dict(zip(INTS_AND_FLOATS, "bBhHiIqQnNfd", strict=True))
 
 
-def typed(tokens: list[str], kind: str) -> int | float | str | None:
+def typed(tokens: list[str], kind: str) -> int | float | str | bytes | None:
     """The literal as its type holds it: an f32 is rounded, and None is a number out of range or of another type."""
     try:
         value = literal(tokens)
@@ -1174,6 +1247,8 @@ def typed(tokens: list[str], kind: str) -> int | float | str | None:
             return struct_.unpack(FORMATS[kind], struct_.pack(FORMATS[kind], value))[0]
     except (struct_.error, ValueError, OverflowError):
         return None
+    if isinstance(value, bytes):
+        return value if kind in ("", "[]") else None
     return value if kind in ("", "bool") or isinstance(value, str) else None
 
 
@@ -1237,6 +1312,42 @@ def constants(texts: list[str]) -> list[Constant]:
     return found
 
 
+_CONT_TOKENS = frozenset({"+", "-", "*", "/", "%", "|", "&", "^", "<", ">", "=", "!", "~", ".", "as", ","})
+_DECL_STARTERS = frozenset({"const", "pub", "priv", "fn", "struct", "enum", "extern", "use", "mod", "type", "impl"})
+
+
+def _collect_const_tokens(t: Tokens, text: str) -> list[str]:
+    """Collect tokens of a const initializer, continuing across lines for open delimiters or operators."""
+    idx = t.at
+    n = len(t.items)
+    depth = 0
+    items: list[str] = []
+    while idx < n:
+        end = text.find("\n", t.offsets[idx])
+        stop = bisect.bisect_left(t.offsets, end) if end >= 0 else n
+        if stop == idx:
+            stop = idx + 1
+        line_tokens = t.items[idx:stop]
+        if ";" in line_tokens:
+            items.extend(line_tokens[: line_tokens.index(";")])
+            break
+        for tok in line_tokens:
+            depth += (tok in ("(", "[", "{")) - (tok in (")", "]", "}"))
+        items.extend(line_tokens)
+        idx = stop
+        if idx >= n:
+            break
+        nxt = t.items[idx]
+        if depth > 0 or (items and items[-1] in _CONT_TOKENS):
+            continue
+        if nxt in _DECL_STARTERS or nxt.startswith("@"):
+            break
+        if re.match(r"[^\w@]", nxt) or nxt == "as":
+            continue
+        break
+    return items
+
+
 def constant(
     t: Tokens,
     text: str,
@@ -1249,13 +1360,7 @@ def constant(
         at, name = t.place(), t.take().removeprefix("r#")
         kind = t.type().name if t.accept(":") else ""
         if t.accept("=") and t.peek() and not off:
-            end = text.find("\n", t.offsets[t.at])
-            stop = bisect.bisect_left(t.offsets, end) if end >= 0 else len(t.items)
-            if stop < len(t.items) and re.match(r"[^\w@]", t.items[stop]):  # `| 2` on the next line goes on
-                stop += 1
-            items = t.items[t.at : stop]
-            if ";" in items:
-                items = items[: items.index(";")]
+            items = _collect_const_tokens(t, text)
             value = typed(items, kind)
             found.append(Constant(name, kind, value, at))
             if value is None and pending is not None:

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates multi-line `const` expressions, C `static const` scalar constants, byte-string array constants
+  (`b"..."`), and `.to_<int>()` / `.to_<float>()` constant conversions.
 - `check` evaluates top-level constant `if <cond> { <then> } else { <else> }` expressions (including `else if` chains
   and nested `if/else`) (by @j-w-i).
 - `check` adds repeatable `--only GLOB` and `--exclude GLOB` filters (exclude overrides only) so a run can be

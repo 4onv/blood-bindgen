@@ -1447,6 +1447,8 @@ def contradictions(reader: Reader, lib, text: str) -> list[str]:
 def same_value(ours: source.Constant, theirs) -> bool:
     value, other = ours.value, number(theirs)
     if theirs.kind == "string":
+        if isinstance(value, bytes):
+            return value == other
         return isinstance(value, str) and value.encode(errors="surrogatepass") == other
     if isinstance(value, float) and isinstance(other, float):  # bit by bit: 0.1 is not 0.1f
         return struct.pack("d", value) == struct.pack("d", other)
@@ -1488,6 +1490,17 @@ def constants(reader: Reader, ours: list[source.Constant]):
         for e in (e for c in reader.enums(reader.tu.cursor) for e in c.get_children()):
             if e.spelling in wanted:
                 theirs.setdefault(e.spelling, e)
+        scalar_kinds = (*INTS, T.BOOL, T.FLOAT, T.DOUBLE, T.ENUM, *CHARS)
+        for c in reader.top:
+            if (
+                c.kind == K.VAR_DECL
+                and c.spelling in wanted
+                and c.location.file
+                and c.storage_class == cindex.StorageClass.STATIC
+                and c.type.is_const_qualified()
+                and c.type.get_canonical().kind in scalar_kinds
+            ):
+                theirs.setdefault(c.spelling, c)
     names = [n for n in dict.fromkeys(c.name for c in ours) if n in theirs]
     if not names:
         return
