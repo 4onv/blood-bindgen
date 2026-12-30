@@ -63,6 +63,7 @@ TITLED = {
     "todo": "Todo:",
     "see": "See also:",
     "sa": "See also:",
+    "seealso": "See also:",
 }
 FENCE = re.compile(r"(?<!\w)[@\\](?:(code)(?:\{\.?([\w+-]*)[^}\n]*\})?|(verbatim|endcode|endverbatim))(?!\w)")
 # Notes for the authors of the library: from `@internal` to `@endinternal`, or to the end of the comment.
@@ -362,7 +363,7 @@ def line_breaks(lines: list[str]) -> list[str]:
                 ch in ("\\", "@")
                 and not (ch == "@" and i and (line[i - 1].isalnum() or line[i - 1] == "_"))
                 and line[i + 1 : i + 2] == "n"
-                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping)\b", line[i + 2 :])
+                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping|oexcept|oreturn|ullptr)\b", line[i + 2 :])
             ):
                 parts, part, i = [*parts, part], "", i + 2
                 continue
@@ -482,7 +483,7 @@ def translated_prose(lines: list[str]) -> list[str]:
         # Doxygen grouping/wrapper/metadata markers that carry no user-facing documentation.
         if re.match(
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
-            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|"
+            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|qualifier|raisevalue|vhdlflow|"
             r"license|name|copydoc|cite|example|include|snippet|test|"
             r"dontinclude|skip|skipline|until|static|private|protected|public)\b",
             line,
