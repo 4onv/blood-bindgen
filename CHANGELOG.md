@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 - `check` evaluates `.to_bits()` on `std` float constants and parenthesized float expressions.
 - `check` evaluates nested `match`/`if`/block expressions in conditions and match scrutinees.
