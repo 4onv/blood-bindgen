@@ -513,6 +513,7 @@ _INT_TO_FLOAT_CALL = re.compile(
     r"(\(?\s*([-+]?\s*(?:0x[\da-fA-F_]+|0o[0-7_]+|0b[01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64|size)))\s*\)?)"
     r"\s*\.\s*to_(f32|f64)\s*\(\s*\)"
 )
+_FLOAT_EXPR_TO_INT_CALL = re.compile(r"\(\s*([^()]+?)\s*\)\s*\.\s*to_([iu](?:8|16|32|64|size))\s*\(\s*\)")
 _FLOAT_TO_INT_CALL = re.compile(
     r"(\(?\s*([-+]?\s*(?:0x[\da-fA-F_]+(?:\.[\da-fA-F_]*)?p[-+]?\d+|"
     r"\d[\d_]*(?:\.\d[\d_]*)?(?:e[-+]?\d[\d_]*)?f(?:32|64)))\s*\)?)"
@@ -572,6 +573,24 @@ def _replace_float_to_int(text: str) -> str:
     """Rewrite `F.to_<int>()` float conversions into typed integer literals."""
     text = _normalize_float_expr(text)
 
+    def to_int(val: float, target: str) -> str | None:
+        if not math.isfinite(val):
+            return None
+        whole = math.trunc(val)
+        bits, signed = _INT_TYPES[target]
+        lo = -(1 << (bits - 1)) if signed else 0
+        hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        return f"{whole}{target}" if lo <= whole <= hi else None
+
+    def expr_repl(m: re.Match) -> str:
+        recv = _eval_float_expr_typed(_normalize_float_expr(m[1].strip()))
+        if recv is None or recv[1] not in ("f32", "f64"):
+            return m[0]
+        tok = to_int(recv[0], m[2])
+        return tok if tok is not None else m[0]
+
+    text = _FLOAT_EXPR_TO_INT_CALL.sub(expr_repl, text)
+
     def repl(m: re.Match) -> str:
         lit, target = m[2].strip(), m[3]
         suffix = "f32" if lit.lower().endswith("f32") else "f64" if lit.lower().endswith("f64") else None
@@ -582,15 +601,8 @@ def _replace_float_to_int(text: str) -> str:
                 val = struct_.unpack("<f", struct_.pack("<f", val))[0]
         except (struct_.error, OverflowError, ValueError):
             return m[0]
-        if not math.isfinite(val):
-            return m[0]
-        whole = math.trunc(val)
-        bits, signed = _INT_TYPES[target]
-        lo = -(1 << (bits - 1)) if signed else 0
-        hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
-        if not (lo <= whole <= hi):
-            return m[0]
-        return f"{whole}{target}"
+        tok = to_int(val, target)
+        return tok if tok is not None else m[0]
 
     return _FLOAT_TO_INT_CALL.sub(repl, text)
 
