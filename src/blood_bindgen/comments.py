@@ -413,6 +413,8 @@ def without_diagrams(lines: list[str]) -> list[str]:
             starts[match[1]] = len(out)
         elif re.match(r"\s*[@\\]f\[", line):
             starts["f]"] = len(out)
+        elif re.match(r"\s*[@\\]f\{[^}\s]+\}\{", line):
+            starts["f}"] = len(out)
         out.append(line)
         if starts:
             if (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
@@ -421,6 +423,10 @@ def without_diagrams(lines: list[str]) -> list[str]:
                 starts = {tag: i for tag, i in starts.items() if i < start}
             elif "f]" in starts and re.search(r"[@\\]f\]\s*$", line):
                 start = starts["f]"]
+                del out[start:]
+                starts = {tag: i for tag, i in starts.items() if i < start}
+            elif "f}" in starts and re.search(r"[@\\]f\}\s*$", line):
+                start = starts["f}"]
                 del out[start:]
                 starts = {tag: i for tag, i in starts.items() if i < start}
     return out
