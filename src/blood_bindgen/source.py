@@ -773,6 +773,68 @@ def _replace_array_index(text: str) -> str:
     return _ARRAY_INDEX.sub(repl, text)
 
 
+_INLINE_ARRAY_INDEX = re.compile(r"\[\s*([^\[\]]+?)\s*\]\s*\[\s*([^\[\]]+?)\s*\]")
+_INLINE_TUPLE_INDEX = re.compile(r"\(\s*([^()]*?,[^()]*?)\s*\)\s*\.\s*(\d+)")
+
+
+def _eval_element(text: str) -> tuple[str, int | float] | None:
+    text = text.strip()
+    b = _eval_bool_expr(text)
+    if b is not None and text in ("true", "false"):
+        return "bool", b
+    i = _eval_int_expr_typed(text)
+    if i is not None and i[1] is not None:
+        return i[1], i[0]
+    f = _eval_float_expr_typed(text, allow_nonfinite=True)
+    if f is not None and f[1] is not None:
+        return f[1], f[0]
+    return None
+
+
+def _format_element(ty: str, value: int | float) -> str:
+    if ty == "bool":
+        return "true" if value else "false"
+    if ty in ("f32", "f64"):
+        return f"{value!r}{ty}"
+    return f"{value}{ty}"
+
+
+def _replace_inline_index(text: str) -> str:
+    def pick(elements_text: str, index_text: str) -> str | None:
+        parts = []
+        depth, start = 0, 0
+        for i, ch in enumerate(elements_text):
+            depth += (ch in "([{") - (ch in ")]}")
+            if ch == "," and depth == 0:
+                parts.append(elements_text[start:i])
+                start = i + 1
+        parts.append(elements_text[start:])
+        if len(parts) < 2:
+            return None
+        values = [_eval_element(part) for part in parts]
+        if any(value is None for value in values):
+            return None
+        ty = values[0][0]
+        if any(value[0] != ty for value in values if value is not None):
+            return None
+        idx = _eval_int_expr_typed(index_text.strip())
+        if idx is None or not (0 <= idx[0] < len(parts)):
+            return None
+        value = values[idx[0]]
+        return _format_element(ty, value[1]) if value is not None else None
+
+    def array_repl(m: re.Match) -> str:
+        tok = pick(m[1], m[2])
+        return tok if tok is not None else m[0]
+
+    def tuple_repl(m: re.Match) -> str:
+        tok = pick(m[1], m[2])
+        return tok if tok is not None else m[0]
+
+    text = _INLINE_ARRAY_INDEX.sub(array_repl, text)
+    return _INLINE_TUPLE_INDEX.sub(tuple_repl, text)
+
+
 _INT_TOKEN = re.compile(
     r"\s*(<<|>>|[|&^+\-*/%~()]|\.\s*[A-Za-z_]\w*|\b(?:as|true|false)\b|\b(?:[iu](?:8|16|32|64|size))\b"
     r"|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:([iu])(8|16|32|64|size))?)"
@@ -825,8 +887,10 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
-    text = _replace_struct_field(
-        _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
+    text = _replace_inline_index(
+        _replace_struct_field(
+            _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
+        )
     )
     pos, n = 0, len(text)
     toks: list[tuple[str, int | str | None, str | None]] = []
