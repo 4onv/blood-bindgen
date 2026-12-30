@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates `pow`, `rem_euclid`, `lerp`, `fma`, `smoothstep`, and `log1p` on floating-point constants.
+- `check` evaluates float `.to_<int>()`, `.to_f32()`, and `.to_f64()` constant conversions.
 - `check` applies the minus in `-1.5f64.abs()` before calling the method, matching Blood 0.0.25 (by @mmelika).
 - `action.yml` adds optional `only` and `exclude` inputs to pass `--only`/`--exclude` globs to `check` (by
   @nikhiljangid120).
