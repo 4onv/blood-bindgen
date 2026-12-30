@@ -220,3 +220,29 @@ def test_action_step_summary_marks_allowed_unchecked(tmp_path):
     assert len(rows) == 2, rows
     assert rows[0].startswith("| `L.h` |") and rows[0].endswith(" (allowed) |"), rows
     assert rows[1].startswith("| `L.extra` |") and not rows[1].endswith(" (allowed) |"), rows
+
+
+def test_allow_unchecked_input_and_separator(tmp_path):
+    """ALLOW_UNCHECKED forwards --allow-unchecked globs before `--` and keeps non-matching entries failing."""
+    (tmp_path / "x.h").write_text("int f(int a);\n")
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n    fn h()\n    fn extra()\n}\n")
+    code, lines = step(
+        tmp_path,
+        "x.blood",
+        "--",
+        extra_env={"ALLOW_UNCHECKED": "L.h", "FAIL_ON_UNCHECKED": "true"},
+    )
+    assert code == 1 and lines[-1] == "1 correct, 0 incorrect, 2 unchecked", lines
+    assert lines[0].startswith("not checked (allowed): L.h (x.blood:3): "), lines
+    assert lines[1].startswith("::error file=x.blood,line=4::L.extra: "), lines
+
+    code_ok, lines_ok = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"ALLOW_UNCHECKED": "L.h L.extra", "FAIL_ON_UNCHECKED": "true"},
+    )
+    assert code_ok == 0 and lines_ok[-1] == "1 correct, 0 incorrect, 2 unchecked", lines_ok
+    assert not any(line.startswith("::error") or line.startswith("::warning") for line in lines_ok), lines_ok
+
+    code_bad, lines_bad = step(tmp_path, "x.blood", extra_env={"ALLOW_UNCHECKED": '"L.h'})
+    assert code_bad == 2 and any("allow-unchecked" in line for line in lines_bad), lines_bad

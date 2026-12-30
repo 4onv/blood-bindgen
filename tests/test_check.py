@@ -3298,3 +3298,56 @@ def test_check_float_predicates(tmp_path):
         ["BAD"],
         ["EXTRA_ARG", "MISMATCH", "UNSUP"],
     ), out
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("f64", "2.5f64.clamp(0.0f64, 2.0f64)", 2.0),
+        ("f64", "(-1.0f64).clamp(0.0f64, 2.0f64)", 0.0),
+        ("f32", "1.5f32.clamp(0.0f32, 2.0f32)", 1.5),
+        ("f64", "3.0f64.clamp(0.0f64, 1.0f64 + 1.0f64)", 2.0),
+        ("f64", "2.5f64.clamp(2.0f64, 0.0f64)", None),
+        ("f64", "2.5f64.clamp(0.0f64)", None),
+        ("f64", "2.5f64.clamp(0.0f64, 2.0f32)", None),
+        ("f64", "2.5f64.fract()", 0.5),
+        ("f64", "(-2.25f64).fract()", -0.25),
+        ("f32", "1.75f32.fract()", 0.75),
+        ("f64", "(-2.5f64).signum()", -1.0),
+        ("f64", "0.0f64.signum()", 1.0),
+        ("f64", "(-0.0f64).signum()", -1.0),
+        ("f64", "-2.5f64.signum()", -1.0),
+        ("f32", "(-3.0f32).signum()", -1.0),
+        ("f64", "2.5f64.fract(1.0f64)", None),
+        ("f64", "2.5f64.signum(1.0f64)", None),
+        ("f64", "(-2.5f64).copysign(1.0f64)", 2.5),
+        ("f64", "2.5f64.copysign(-1.0f64)", -2.5),
+        ("f32", "(-1.5f32).copysign(2.0f32)", 1.5),
+        ("f64", "2.5f64.copysign()", None),
+        ("f64", "2.5f64.copysign(-1.0f32)", None),
+    ],
+)
+def test_float_clamp_fract_signum_copysign_values(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
+
+
+def test_check_float_clamp_fract_signum_copysign(tmp_path):
+    (tmp_path / "fm.h").write_text(
+        "#define CL1 2.0\n#define FR1 0.5\n#define SG1 -1.0\n#define CS1 2.5\n#define BAD 9.0\n#define INV 1.0\n"
+    )
+    bindings = (
+        "const CL1: f64 = 2.5f64.clamp(0.0f64, 2.0f64);\n"
+        "const FR1: f64 = 2.5f64.fract();\n"
+        "const SG1: f64 = (-2.5f64).signum();\n"
+        "const CS1: f64 = (-2.5f64).copysign(1.0f64);\n"
+        "const BAD: f64 = 2.5f64.clamp(0.0f64, 2.0f64);\n"
+        "const INV: f64 = 2.5f64.clamp(2.0f64, 0.0f64);\n"
+    )
+    code, out = check(tmp_path, bindings, tmp_path / "fm.h")
+    assert (
+        code,
+        [e["constant"] for e in out["correct"]],
+        [e["constant"] for e in out["incorrect"]],
+        [e["constant"] for e in out["unchecked"]],
+    ) == (1, ["CL1", "FR1", "SG1", "CS1"], ["BAD"], ["INV"]), out

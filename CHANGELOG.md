@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `action.yml` adds an optional `allow-unchecked` input to pass `--allow-unchecked` globs to `check`.
+- `generate` drops Doxygen `@hideinitializer`, `@showinitializer`, `@nosubgrouping`, and `@tableofcontents` markers.
+- `check` evaluates `.clamp()`, `.fract()`, `.signum()`, and `.copysign()` on floating-point constants.
 - `check` evaluates `.is_finite()`, `.is_infinite()`, and `.is_nan()` on floating-point constants (by @j-w-i).
 - `check` evaluates `.exp()`, `.exp2()`, `.ln()`, `.log2()`, and `.log10()` on floating-point constants (by @j-w-i).
 - `check` evaluates `.cbrt()` and `.hypot()` on floating-point constants (by @j-w-i).

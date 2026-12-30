@@ -963,13 +963,15 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
         if ch.isspace():
             pos += 1
             continue
-        if ch in "+-*/%()":
+        if ch in "+-*/%(),":
             toks.append((ch, None))
             pos += 1
             continue
         if ch == ".":
             m = re.match(
-                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|ln|log2|log10|min|max|hypot)\s*\(", text[pos:]
+                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|ln|log2|log10|"
+                r"fract|signum|min|max|hypot|copysign|clamp)\s*\(",
+                text[pos:],
             )
             if m is None:
                 return None
@@ -1099,13 +1101,25 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
         while peek() == "METHOD":
             name = toks[idx][1]
             idx += 1
-            if name in ("min", "max", "hypot"):
+            if name == "clamp":
+                lo = parse_add()
+                if peek() != ",":
+                    raise ValueError
+                idx += 1
+                hi = parse_add()
+                if peek() != ")" or not math.isfinite(lo) or not math.isfinite(hi) or lo > hi:
+                    raise ValueError
+                idx += 1
+                val = narrow(max(lo, min(hi, val)))
+            elif name in ("min", "max", "hypot", "copysign"):
                 rhs = parse_add()
                 if peek() != ")":
                     raise ValueError
                 idx += 1
                 if name == "hypot":
                     val = narrow(math.hypot(val, rhs))
+                elif name == "copysign":
+                    val = narrow(math.copysign(val, rhs))
                 else:
                     val = narrow(min(val, rhs) if name == "min" else max(val, rhs))
             else:
@@ -1119,6 +1133,19 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                             continue
                         raise ValueError
                     val = narrow(math.sqrt(val))
+                elif name == "fract":
+                    if not math.isfinite(val):
+                        if allow_nonfinite:
+                            val = math.nan
+                            continue
+                        raise ValueError
+                    val = narrow(val - math.trunc(val))
+                elif name == "signum":
+                    if math.isnan(val):
+                        if allow_nonfinite:
+                            continue
+                        raise ValueError
+                    val = math.copysign(1.0, val)
                 elif not math.isfinite(val) and allow_nonfinite:
                     val = abs(val) if name == "abs" else val
                 elif name in ("ln", "log2", "log10"):

@@ -204,6 +204,7 @@ In GitHub Actions, this checks the bindings on each push, and marks what is wron
     bindings: src
     args: -I native
     warn-on-unchecked: "true"  # optional: emit ::warning annotations
+    allow-unchecked: "L.legacy_*"  # optional: space-separated globs to allow
 ```
 
 It needs no Blood: only clang, which the Ubuntu and macOS machines of GitHub have.

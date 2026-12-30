@@ -2,7 +2,7 @@
 
 Closes #
 
-- [ ] Claimed on the issue before opening this PR (avoids duplicate work).
+- [ ] Claimed on the issue before opening this PR (avoids duplicate work; at most 4 open issues/PRs per person).
 - [ ] A test fails without this change.
 - [ ] `pytest -rs` passes with Blood installed (or say which tests could not run locally).
 - [ ] `ruff check .` and `ruff format --check .` pass.

@@ -70,11 +70,14 @@ def write_summary(out: dict):
 def main():
     try:
         bindings, options = (shlex.split(os.environ[name]) for name in ("BINDINGS", "ARGS"))
+        allow_unchecked = shlex.split(os.environ.get("ALLOW_UNCHECKED", ""))
     except ValueError as e:
-        fail(f"usage error. {e} in `bindings` or `args`. Quote a name with a quote or a backslash in it")
+        fail(f"usage error. {e} in `bindings`, `args`, or `allow-unchecked`. Quote a name with a quote or backslash")
     # argparse treats everything after the separator as a binding path.
     end = options.index("--") if "--" in options else len(options)
     flags = options[:end]
+    for pattern in allow_unchecked:
+        flags.extend(["--allow-unchecked", pattern])
     fail_on_unchecked = (
         os.environ.get("FAIL_ON_UNCHECKED", "").strip().lower() == "true" or "--fail-on-unchecked" in flags
     )

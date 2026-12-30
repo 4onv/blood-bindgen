@@ -17,6 +17,9 @@ inputs:
   fail-on-unchecked:
     description: Fail when unchecked declarations are found when set to "true"
     default: "false"
+  allow-unchecked:
+    description: Space-separated globs of unchecked declarations to allow (passed as --allow-unchecked)
+    default: ""
 runs:
   using: composite
   steps:
@@ -27,6 +30,7 @@ runs:
         ARGS: ${{ inputs.args }}
         WARN_ON_UNCHECKED: ${{ inputs.warn-on-unchecked }}
         FAIL_ON_UNCHECKED: ${{ inputs.fail-on-unchecked }}
+        ALLOW_UNCHECKED: ${{ inputs.allow-unchecked }}
       run: |
         # Without -I and -P, Python would import a json.py in the folder of the repository.
         python3 -I -m venv "$RUNNER_TEMP/blood-bindgen"

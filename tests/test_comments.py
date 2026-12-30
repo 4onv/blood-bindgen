@@ -569,3 +569,15 @@ def test_license_and_name_inside_markdown_examples(fence):
 def test_license_and_name_literal_markdown_lines(fence):
     example = [fence, "@name Example @param x literal", r"\license MIT @ref xyz", fence]
     assert comments.translated(["@license Outside", *example, "@name Outside"]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_display_layout_markers_dropped_but_kept_in_code(prefix):
+    tags = [
+        f"{prefix}hideinitializer",
+        f"{prefix}showinitializer",
+        f"{prefix}nosubgrouping",
+        f"{prefix}tableofcontents",
+    ]
+    assert comments.translated([*tags, "Summary."]) == ["Summary."]
+    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
