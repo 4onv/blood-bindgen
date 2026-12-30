@@ -721,3 +721,11 @@ def test_translated_prose_drops_callgraph_directives():
         "Done.",
     ]
     assert translated_prose(lines) == ["Summary.", "@callgrapher stays", "Done."]
+
+
+def test_translated_prose_translates_arg_alias():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(
+        ["@arg x value", r"\arg y other", "@argument stays"]
+    ) == ["`x`: value", "`y`: other", "@argument stays"]
