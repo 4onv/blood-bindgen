@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` evaluates `.to_bits()` inside integer arithmetic and comparisons.
 - `check` evaluates `.to_bits()` on non-finite float constants (`NAN`, `INFINITY`, `NEG_INFINITY`).
 
 ## 0.6.1
