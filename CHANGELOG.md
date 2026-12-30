@@ -3,11 +3,16 @@
 ## Unreleased
 
 <<<<<<< HEAD
+- `check` evaluates NaN and infinity comparisons on typed floating-point constants.
+- `check` evaluates constant `match` expressions on booleans and block expressions with local `let` bindings.
+=======
+<<<<<<< HEAD
 - `check` evaluates `std.<int>.MIN` / `MAX` constants and `std.f32`/`std.f64` math, range, and special constants.
 - `check` accepts unqualified `f32.from_bits(...)` and `f64.from_bits(...)` constants and rejects mismatched float suffixes.
 =======
 - `check` evaluates `pow`, `rem_euclid`, `lerp`, `fma`, `smoothstep`, and `log1p` on floating-point constants.
 - `check` evaluates float `.to_<int>()`, `.to_f32()`, and `.to_f64()` constant conversions.
+>>>>>>> upstream-main
 >>>>>>> upstream-main
 - `check` applies the minus in `-1.5f64.abs()` before calling the method, matching Blood 0.0.25 (by @mmelika).
 - `action.yml` adds optional `only` and `exclude` inputs to pass `--only`/`--exclude` globs to `check` (by

@@ -912,8 +912,8 @@ def _eval_bool_expr(text: str) -> int | None:
         lhs: int | float | None = _eval_int_expr(lhs_s)
         rhs: int | float | None = _eval_int_expr(rhs_s)
         if lhs is None and rhs is None:
-            lhs_f = _eval_float_expr_typed(_normalize_float_expr(lhs_s))
-            rhs_f = _eval_float_expr_typed(_normalize_float_expr(rhs_s))
+            lhs_f = _eval_float_expr_typed(_normalize_float_expr(lhs_s), allow_nonfinite=True)
+            rhs_f = _eval_float_expr_typed(_normalize_float_expr(rhs_s), allow_nonfinite=True)
             if lhs_f is not None or rhs_f is not None:
                 if lhs_f is None or rhs_f is None or lhs_f[1] is None or lhs_f[1] != rhs_f[1]:
                     raise ValueError
@@ -1519,9 +1519,140 @@ def _eval_float_to_bits(tokens: list[str]) -> tuple[int, str] | None:
         return None
 
 
+def _split_tokens(tokens: list[str], sep: str) -> list[list[str]] | None:
+    """Split tokens on a top-level separator; None when brackets do not balance."""
+    parts: list[list[str]] = []
+    depth, start = 0, 0
+    for i, tok in enumerate(tokens):
+        depth += (tok in ("(", "[", "{")) - (tok in (")", "]", "}"))
+        if depth < 0:
+            return None
+        if depth == 0 and tok == sep:
+            parts.append(tokens[start:i])
+            start = i + 1
+    if depth != 0:
+        return None
+    parts.append(tokens[start:])
+    return parts
+
+
+def _eval_match_expr(tokens: list[str]) -> int | float | str | None:
+    """Evaluate a constant `match <bool> { true => ..., false => ..., _ => ... }` expression."""
+    if not tokens or tokens[0] != "match" or "{" not in tokens:
+        return None
+    open_idx = tokens.index("{")
+    cond_tokens = tokens[1:open_idx]
+    if not cond_tokens:
+        return None
+    depth, close = 0, None
+    for i in range(open_idx, len(tokens)):
+        if tokens[i] in ("(", "[", "{"):
+            depth += 1
+        elif tokens[i] in (")", "]", "}"):
+            depth -= 1
+            if depth == 0 and tokens[i] == "}":
+                close = i
+                break
+    if close is None or close != len(tokens) - 1:
+        return None
+    cond = _eval_bool_expr(_join_expr_tokens(cond_tokens))
+    if cond is None:
+        return None
+    arms = _split_tokens(tokens[open_idx + 1 : close], ",")
+    if arms is None or not arms:
+        return None
+    if arms and not arms[-1]:
+        arms = arms[:-1]  # optional trailing comma
+    if not arms or any(not arm for arm in arms):
+        return None
+    cases: dict[bool | None, list[str]] = {}
+    for arm in arms:
+        arrow = None
+        depth = 0
+        for i, tok in enumerate(arm):
+            depth += (tok in ("(", "[", "{")) - (tok in (")", "]", "}"))
+            if depth == 0 and tok == "=" and i + 1 < len(arm) and arm[i + 1] == ">":
+                arrow = i
+                break
+            if depth < 0:
+                return None
+        if arrow is None or arrow == 0 or arrow + 2 >= len(arm) or depth != 0:
+            return None
+        pattern, expr = arm[:arrow], arm[arrow + 2 :]
+        if len(pattern) == 1 and pattern[0] in ("true", "false"):
+            key: bool | None = pattern[0] == "true"
+        elif pattern == ["_"]:
+            key = None
+        else:
+            return None
+        if key in cases:
+            return None  # duplicate or repeated wildcard arm
+        cases[key] = expr
+    if bool(cond) in cases:
+        chosen = cases[bool(cond)]
+    elif None in cases:
+        chosen = cases[None]
+    else:
+        return None  # non-exhaustive match
+    return literal(chosen)
+
+
+def _eval_block_expr(tokens: list[str]) -> int | float | str | bool | None:
+    """Evaluate a constant block of local `let` bindings and one trailing expression."""
+    if len(tokens) < 3 or tokens[0] != "{" or tokens[-1] != "}":
+        return None
+    body = tokens[1:-1]
+    parts = _split_tokens(body, ";")
+    if parts is None or not parts or not parts[-1]:
+        return None
+    statements, final = parts[:-1], parts[-1]
+    env: dict[str, tuple[str, int | float]] = {}
+    for statement in statements:
+        if len(statement) < 4 or statement[0] != "let":
+            return None  # only simple let bindings are supported
+        name = statement[1]
+        if not re.fullmatch(r"[A-Za-z_]\w*", name):
+            return None
+        rest = statement[2:]
+        kind: str | None = None
+        if rest and rest[0] == ":":
+            if len(rest) < 2 or rest[1] not in (*INTS_AND_FLOATS, "bool"):
+                return None
+            kind = rest[1]
+            rest = rest[2:]
+        if not rest or rest[0] != "=" or len(rest) == 1:
+            return None
+        expr = rest[1:]
+        substituted, changed = _substitute_consts(expr, env)
+        if changed:
+            expr = substituted
+        value = typed(expr, kind) if kind is not None else literal(expr)
+        if value is None or isinstance(value, (str, bytes)):
+            return None
+        if kind is not None:
+            if kind in ("f32", "f64") and not isinstance(value, float):
+                return None
+            if kind in _INT_TYPES and not isinstance(value, int):
+                return None
+        if isinstance(value, bool):
+            env[name] = ("bool", int(value))
+        elif isinstance(value, float):
+            env[name] = ("", value)
+        else:
+            env[name] = ("", value)
+    final_expr, changed = _substitute_consts(final, env)
+    if not final_expr:
+        return None
+    return literal(final_expr)
+
+
 def literal(tokens: list[str]) -> int | float | str | bytes | None:
     if tokens and tokens[0] == "if":
         return _eval_if_expr(tokens)
+    if tokens and tokens[0] == "match":
+        return _eval_match_expr(tokens)
+    if tokens and tokens[0] == "{":
+        return _eval_block_expr(tokens)
     if (to_float := _eval_to_float(tokens)) is not None:
         return to_float
     if (to_bits := _eval_float_to_bits(tokens)) is not None:
@@ -1684,12 +1815,15 @@ def _collect_const_tokens(t: Tokens, text: str) -> list[str]:
         if stop == idx:
             stop = idx + 1
         line_tokens = t.items[idx:stop]
-        if ";" in line_tokens:
-            items.extend(line_tokens[: line_tokens.index(";")])
-            break
+        broke = False
         for tok in line_tokens:
+            if tok == ";" and depth == 0:
+                broke = True
+                break
             depth += (tok in ("(", "[", "{")) - (tok in (")", "]", "}"))
-        items.extend(line_tokens)
+            items.append(tok)
+        if broke:
+            break
         idx = stop
         if idx >= n:
             break
