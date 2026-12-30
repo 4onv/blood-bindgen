@@ -57,12 +57,20 @@ TITLED = {
     "invariant": "Invariant:",
     "pre": "Precondition:",
     "post": "Postcondition:",
+    "throw": "Throws:",
     "throws": "Throws:",
+    "raises": "Throws:",
     "exception": "Throws:",
     "bug": "Bug:",
     "todo": "Todo:",
     "see": "See also:",
     "sa": "See also:",
+    "authors": "Authors:",
+    "maintainer": "Maintainer:",
+    "important": "Important:",
+    "tip": "Tip:",
+    "caution": "Caution:",
+    "seealso": "See also:",
 }
 FENCE = re.compile(r"(?<!\w)[@\\](?:(code)(?:\{\.?([\w+-]*)[^}\n]*\})?|(verbatim|endcode|endverbatim))(?!\w)")
 # Notes for the authors of the library: from `@internal` to `@endinternal`, or to the end of the comment.
@@ -362,7 +370,9 @@ def line_breaks(lines: list[str]) -> list[str]:
                 ch in ("\\", "@")
                 and not (ch == "@" and i and (line[i - 1].isalnum() or line[i - 1] == "_"))
                 and line[i + 1 : i + 2] == "n"
-                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping|oexcept|oreturn|ullptr)\b", line[i + 2 :])
+                and not re.match(
+                    r"(?:ote|ame|amespace|ewpage|osubgrouping|oop|oexcept|oreturn|ullptr)\b", line[i + 2 :]
+                )
             ):
                 parts, part, i = [*parts, part], "", i + 2
                 continue
@@ -407,12 +417,19 @@ def without_diagrams(lines: list[str]) -> list[str]:
             continue
         if match := re.match(MARKDOWN_FENCE, line):
             fence = match["fence"]
-        if re.match(r"\s*[@\\]image\b", line):
+        if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile)\b", line):
             continue
-        if match := re.match(r"\s*[@\\](dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b", line):
-            starts[match[1]] = len(out)
+        if match := re.match(
+            r"\s*[@\\](startdot|dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b", line
+        ):
+            tag = "dot" if match[1] == "startdot" else match[1]
+            starts[tag] = len(out)
         elif re.match(r"\s*[@\\]f\[", line):
             starts["f]"] = len(out)
+        elif re.match(r"\s*[@\\]startuml\b", line):
+            starts["uml"] = len(out)
+        elif re.match(r"\s*[@\\]f\{[^}\s]+\}\{", line):
+            starts["f}"] = len(out)
         out.append(line)
         if starts:
             if (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
@@ -421,6 +438,10 @@ def without_diagrams(lines: list[str]) -> list[str]:
                 starts = {tag: i for tag, i in starts.items() if i < start}
             elif "f]" in starts and re.search(r"[@\\]f\]\s*$", line):
                 start = starts["f]"]
+                del out[start:]
+                starts = {tag: i for tag, i in starts.items() if i < start}
+            elif "f}" in starts and re.search(r"[@\\]f\}\s*$", line):
+                start = starts["f}"]
                 del out[start:]
                 starts = {tag: i for tag, i in starts.items() if i < start}
     return out
@@ -479,9 +500,14 @@ def translated_prose(lines: list[str]) -> list[str]:
         # Doxygen grouping/wrapper/metadata markers that carry no user-facing documentation.
         if re.match(
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
-            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|"
-            r"license|name|copydoc|cite|example|include|snippet|test|"
-            r"dontinclude|skip|skipline|until|static|private|protected|public)\b",
+            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|"
+            r"hidecallergraph|qualifier|raisevalue|vhdlflow|license|name|copydoc|cite|example|include|snippet|test|"
+            r"dontinclude|skip|skipline|until|static|private|protected|public|mainpage|page|subpage|def|fn|var|"
+            r"struct|typedef|enum|union|category|protocol|interface|property|dir|namespace|package|module|copybrief|"
+            r"copydetails|publicsection|protectedsection|privatesection|bibliography|line|verbinclude|htmlinclude|"
+            r"latexinclude|rtfinclude|docbookinclude|xmlinclude|maninclude|includelineno|snippetlineno|includedoc|"
+            r"snippetdoc|pure|override|final|abstract|sealed|newpage|addindex|noop|related|relatedalso|extends|"
+            r"implements|refitem|emoji)\b",
             line,
         ):
             continue
@@ -493,11 +519,14 @@ def translated_prose(lines: list[str]) -> list[str]:
         line = re.sub(r"^(\s*)[@\\]par\s+(.+?)\s*$", r"\1**\2**", line)
         line = re.sub(r"^\s*[@\\]par\s*$", "", line)
         line = re.sub(
-            r"^(\s*)[@\\]((?:sub){0,2})section\s+\S+\s+(.+?)\s*$",
+            r"^(\s*)[@\\]((?:sub){0,3})section\s+\S+\s+(.+?)\s*$",
             lambda m: f"{m[1]}{'#' * (2 + len(m[2]) // 3)} {m[3]}",
             line,
         )
-        line = re.sub(r"^(\s*)[@\\]t?param(?:\s*\[[\w, ]+\])?\s+(\w+(?:,\w+)*|\.\.\.)\s+(?=\S)", r"\1`\2`: ", line)
+        line = re.sub(r"^(\s*)[@\\]paragraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
+        line = re.sub(
+            r"^(\s*)[@\\](?:t?param|arg)(?:\s*\[[\w, ]+\])?\s+(\w+(?:,\w+)*|\.\.\.)\s+(?=\S)", r"\1`\2`: ", line
+        )
         line = re.sub(r"^(\s*)[@\\]retval\s+(?:#|::)?([^\s:]+):?$", r"\1Returns `\2`", line)
         line = re.sub(r"^(\s*)[@\\]retval\s+(?:#|::)?([^\s:]+):?\s+", r"\1Returns `\2`: ", line)
         line = re.sub(rf"^(\s*)[@\\]({'|'.join(TITLED)})\b", lambda m: m[1] + TITLED[m[2]], line)

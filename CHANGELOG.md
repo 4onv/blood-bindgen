@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- `generate` translates Doxygen `@authors`, `@maintainer`, `@important`, `@tip`, and `@caution` to Markdown labels.
+- `generate` drops Doxygen metadata directives `@mainpage`, `@page`, `@subpage`, `@def`, `@fn`, `@var`, `@struct`,
+  `@typedef`, `@enum`, `@union`, `@category`, `@protocol`, `@interface`, `@property`, `@dir`, `@namespace`, `@package`,
+  `@module`, `@copybrief`, `@copydetails`, `@publicsection`, `@protectedsection`, `@privatesection`, `@bibliography`,
+  `@line`, `@verbinclude`, `@htmlinclude`, `@latexinclude`, `@rtfinclude`, `@docbookinclude`, `@xmlinclude`,
+  `@maninclude`, `@includelineno`, `@snippetlineno`, `@includedoc`, `@snippetdoc`, `@pure`, `@override`, `@final`,
+  `@abstract`, `@sealed`, `@newpage`, `@addindex`, `@noop`, `@related`, `@relatedalso`, `@extends`, and `@implements`.
+- `generate` drops Doxygen `@mscfile`, `@dotfile`, and `@diafile` lines and `@startuml ... @enduml` blocks.
+- `action.yml` adds `std` and `struct` inputs to pass `--std` and repeatable `--struct` pairs to `check`.
+- `action.yml` exposes `ok`, `correct`, `incorrect`, and `unchecked` outputs and writes them to `GITHUB_OUTPUT`.
+- `check` evaluates NaN and infinity comparisons on typed floating-point constants.
+- `check` evaluates constant `match` expressions on booleans and block expressions with local `let` bindings.
+- `check` evaluates `std.<int>.MIN` / `MAX` constants and `std.f32`/`std.f64` math, range, and special constants.
+- `check` accepts unqualified `f32.from_bits(...)` and `f64.from_bits(...)` constants and rejects mismatched float suffixes.
+- `check` evaluates `pow`, `rem_euclid`, `lerp`, `fma`, `smoothstep`, and `log1p` on floating-point constants.
+- `check` evaluates float `.to_<int>()`, `.to_f32()`, and `.to_f64()` constant conversions.
 - `check` applies the minus in `-1.5f64.abs()` before calling the method, matching Blood 0.0.25 (by @mmelika).
 - `action.yml` adds optional `only` and `exclude` inputs to pass `--only`/`--exclude` globs to `check` (by
   @nikhiljangid120).

@@ -112,6 +112,14 @@ CASES = {
     "invalid_row": ("#define A 1 /* (INVALID)     warn data */\n", {}),
     "divider": ("/* The ones above are old. Those below are new.\n */\nvoid f(void);\n", {}),
     "plural_structs": ("/* Data structures for drawing. */\nstruct s { int x; };\n", {}),
+    "doxygen_seealso_line_start": (
+        "/** Summary.\n * @seealso foo\n * \\seealso bar\n */\nint f(void);\n",
+        {"f": "Summary.\nSee also: foo\nSee also: bar"},
+    ),
+    "doxygen_seealso_midline": (
+        "/** Summary. @seealso foo and \\seealso bar. */\nint f(void);\n",
+        {"f": "Summary.\nSee also: foo and\nSee also: bar."},
+    ),
     "doxygen_bold_italic": (
         "/** Returns \\b true if \\em valid, @e ready, or @b false. */\nint is_valid(void);\n",
         {"is_valid": "Returns **true** if *valid*, *ready*, or **false**."},
@@ -561,7 +569,7 @@ def test_doxygen_msc_blocks(prefix):
 
 def test_doxygen_diagrams_leave_surrounding_docs_alone():
     lines = ["@dot", "digraph {}", "@enddot", "@note Read this.", r"  \dot digraph {} \enddot", "@dotfile graph.dot"]
-    assert comments.translated(lines) == ["Note: Read this.", "@dotfile graph.dot"]
+    assert comments.translated(lines) == ["Note: Read this."]
     assert comments.translated(["@dot", "Still public."]) == ["@dot", "Still public."]
 
 
@@ -578,6 +586,23 @@ def test_doxygen_display_math_blocks(prefix):
     assert comments.translated([f"{prefix}f[ x^2 {prefix}f]", "Summary."]) == ["Summary."]
     assert comments.translated([f"{prefix}f[x^2{prefix}f]", "Summary."]) == ["Summary."]
     assert comments.translated([f"{prefix}f[", "x^2", "Kept."]) == [f"{prefix}f[", "x^2", "Kept."]
+    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, fence]
+        assert comments.translated([*example, *block]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_latex_math_env_blocks(prefix):
+    block = [f"{prefix}f{{eqnarray*}}{{", r"x &= 1 \\", f"{prefix}f}}"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([f"{prefix}f{{align}}{{ x = 1 {prefix}f}}", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f{{align}}{{x=1{prefix}f}}", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f{{align}}{{", "x = 1", "Kept."]) == [
+        f"{prefix}f{{align}}{{",
+        "x = 1",
+        "Kept.",
+    ]
     assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, fence]
@@ -616,7 +641,7 @@ def test_doxygen_raw_formats_require_matching_end():
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_license_and_name_metadata(prefix):
     tags = [f"{prefix}license MIT", f"{prefix}name Helpers"]
-    assert comments.translated([*tags, "Summary.", "@namespace api"]) == ["Summary.", "@namespace api"]
+    assert comments.translated([*tags, "Summary.", "@namespace api"]) == ["Summary."]
     assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
 
 
@@ -728,6 +753,121 @@ def test_without_diagrams_drops_xmlonly_and_manonly_blocks():
     ]
 
 
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_more_metadata_dropped_but_kept_in_code(prefix):
+    tags = [
+        f"{prefix}mainpage Title",
+        f"{prefix}page p1 Title",
+        f"{prefix}subpage p2",
+        f"{prefix}def FOO",
+        f"{prefix}fn int f()",
+        f"{prefix}var int x",
+        f"{prefix}struct s",
+        f"{prefix}typedef int t",
+        f"{prefix}enum e",
+        f"{prefix}union u",
+        f"{prefix}category Cat",
+        f"{prefix}protocol Proto",
+        f"{prefix}interface Iface",
+        f"{prefix}property p",
+        f"{prefix}dir src",
+        f"{prefix}namespace foo",
+        f"{prefix}package bar",
+        f"{prefix}module baz",
+        f"{prefix}copybrief foo",
+        f"{prefix}copydetails foo",
+        f"{prefix}publicsection",
+        f"{prefix}protectedsection",
+        f"{prefix}privatesection",
+        f"{prefix}bibliography",
+        f"{prefix}line pattern",
+        f"{prefix}verbinclude file.txt",
+        f"{prefix}htmlinclude a.html",
+        f"{prefix}latexinclude a.tex",
+        f"{prefix}rtfinclude a.rtf",
+        f"{prefix}docbookinclude a.xml",
+        f"{prefix}xmlinclude a.xml",
+        f"{prefix}maninclude a.man",
+        f"{prefix}includelineno a.c",
+        f"{prefix}snippetlineno a.c id",
+        f"{prefix}includedoc a.md",
+        f"{prefix}snippetdoc a.md id",
+        f"{prefix}pure",
+        f"{prefix}override",
+        f"{prefix}final",
+        f"{prefix}abstract",
+        f"{prefix}sealed",
+        f"{prefix}newpage",
+        f"{prefix}addindex term",
+        f"{prefix}noop",
+        f"{prefix}related foo",
+        f"{prefix}relatedalso bar",
+        f"{prefix}extends Base",
+        f"{prefix}implements IFoo",
+    ]
+    keep = [
+        f"{prefix}pages kept",
+        f"{prefix}default kept",
+        f"{prefix}directory kept",
+        f"{prefix}lines kept",
+        f"{prefix}purely kept",
+        f"{prefix}extended kept",
+        f"{prefix}variables kept",
+    ]
+    assert comments.translated([*tags, *keep, "Summary."]) == [*keep, "Summary."]
+    assert comments.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
+        ["Summary.", "```c", *tags, "```", "More docs."]
+    )
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *tags, fence]
+        assert comments.translated([*example, *tags]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_more_title_translations(prefix):
+    assert comments.translated(
+        [
+            f"{prefix}authors Alice, Bob",
+            f"{prefix}maintainer Bob",
+            f"{prefix}important Do this.",
+            f"{prefix}tip Use x.",
+            f"{prefix}caution Careful.",
+            "Summary. " + f"{prefix}tip Inline.",
+        ]
+    ) == [
+        "Authors: Alice, Bob",
+        "Maintainer: Bob",
+        "Important: Do this.",
+        "Tip: Use x.",
+        "Caution: Careful.",
+        "Summary.",
+        "Tip: Inline.",
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_external_diagram_files_dropped(prefix):
+    tags = [f"{prefix}mscfile a.msc", f"{prefix}dotfile a.dot", f"{prefix}diafile a.dia"]
+    assert comments.translated([*tags, "Summary."]) == ["Summary."]
+    assert comments.translated([*tags, "@note kept"]) == ["Note: kept"]
+    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *tags, fence]
+        assert comments.translated([*example, *tags]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_startuml_blocks(prefix):
+    block = [f"{prefix}startuml", "A -> B", f"{prefix}enduml"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([f"{prefix}startuml A -> B {prefix}enduml", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}startuml", "A -> B", "Kept."]) == [f"{prefix}startuml", "A -> B", "Kept."]
+    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, fence]
+        assert comments.translated([*example, *block]) == example
+
+
 def test_translated_prose_drops_callgraph_directives():
     from blood_bindgen.comments import translated_prose
 
@@ -741,3 +881,89 @@ def test_translated_prose_drops_callgraph_directives():
         "Done.",
     ]
     assert translated_prose(lines) == ["Summary.", "@callgrapher stays", "Done."]
+
+
+def test_without_diagrams_drops_startdot_blocks():
+    from blood_bindgen.comments import without_diagrams
+
+    lines = [
+        "Before",
+        "@startdot",
+        "digraph{}",
+        "@enddot",
+        "Mid",
+        r"\startdot",
+        "g",
+        r"\enddot",
+        "After",
+        "@startdot",
+        "unmatched",
+    ]
+    assert without_diagrams(lines) == ["Before", "Mid", "After", "@startdot", "unmatched"]
+
+
+def test_translated_prose_drops_qualifier_raisevalue_vhdlflow():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["Keep", "@qualifier q", r"\raisevalue v", "@vhdlflow", "@qualifiers keep", "End"]) == [
+        "Keep",
+        "@qualifiers keep",
+        "End",
+    ]
+
+
+def test_without_diagrams_drops_secreflist_blocks():
+    from blood_bindgen.comments import without_diagrams
+
+    lines = [
+        "Before",
+        "@secreflist",
+        "item",
+        "@endsecreflist",
+        "Mid",
+        r"\secreflist",
+        "x",
+        r"\endsecreflist",
+        "After",
+        "@secreflist",
+        "unmatched",
+    ]
+    assert without_diagrams(lines) == ["Before", "Mid", "After", "@secreflist", "unmatched"]
+
+
+def test_translated_prose_maps_throw_and_raises():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@throw std::bad_alloc OOM", r"\raises ValueError bad"]) == [
+        "Throws: std::bad_alloc OOM",
+        "Throws: ValueError bad",
+    ]
+
+
+def test_translated_prose_translates_arg_alias():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@arg x value", r"\arg y other", "@argument stays"]) == [
+        "`x`: value",
+        "`y`: other",
+        "@argument stays",
+    ]
+
+
+def test_translated_prose_drops_refitem_and_emoji():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["Keep", "@emoji :smile:", r"\refitem sec Label", "@emojis keep", "End"]) == [
+        "Keep",
+        "@emojis keep",
+        "End",
+    ]
+
+
+def test_translated_prose_headings_subsubsubsection_and_paragraph():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@subsubsubsection s4 Title", r"\paragraph p Heading"]) == [
+        "##### Title",
+        "###### Heading",
+    ]
