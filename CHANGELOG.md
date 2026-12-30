@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` evaluates `.to_<int>()` conversions of parenthesized float expressions and preserves integer suffixes on nested `match`/`if`/block results.
 - `generate` drops Doxygen `@record`, `@field`, `@idlexcept`, `@collaborationgraph`, `@inheritancegraph`, `@showinlinesource`, `@xrefitem`, and their `hide*` variants.
 - `check` evaluates `.to_f32()`/`.to_f64()` on parenthesized integer expressions inside mixed constant expressions.
 - `check` evaluates nested constant `match`, `if`, and block expressions inside arithmetic/comparisons; fixes bool `let` bindings in blocks and evaluates trailing `if` branches as Blood 0.0.25 does.
