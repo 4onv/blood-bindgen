@@ -246,3 +246,26 @@ def test_allow_unchecked_input_and_separator(tmp_path):
 
     code_bad, lines_bad = step(tmp_path, "x.blood", extra_env={"ALLOW_UNCHECKED": '"L.h'})
     assert code_bad == 2 and any("allow-unchecked" in line for line in lines_bad), lines_bad
+
+
+def test_summary_input_disables_step_summary(tmp_path):
+    """SUMMARY=false skips writing to GITHUB_STEP_SUMMARY while default/true writes it."""
+    (tmp_path / "x.h").write_text("int f(int a);\n")
+    (tmp_path / "x.blood").write_text("extern service L {\n    fn f(a: i32) -> i32\n}\n")
+    summary_off = tmp_path / "summary_off.md"
+    code, lines = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"SUMMARY": "false", "GITHUB_STEP_SUMMARY": str(summary_off)},
+    )
+    assert code == 0 and lines[-1] == "1 correct, 0 incorrect, 0 unchecked", lines
+    assert not summary_off.exists()
+
+    summary_on = tmp_path / "summary_on.md"
+    code_on, _ = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"SUMMARY": "true", "GITHUB_STEP_SUMMARY": str(summary_on)},
+    )
+    assert code_on == 0
+    assert "### blood-bindgen check" in summary_on.read_text(encoding="utf-8")
