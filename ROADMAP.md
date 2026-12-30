@@ -2,7 +2,7 @@
 
 Focused on making `blood-bindgen check` and `generate` reliable enough for Blood projects to run in CI.
 
-## v0.6.2 (released 2026-12-30)
+## v0.6.3 (released 2026-12-30)
 
 - `check` evaluates more floating-point methods (`pow`, `rem_euclid`, `lerp`, `fma`, `smoothstep`, `log1p`), float-to-int/float conversions, NaN/infinity comparisons, `std` numeric constants, and unqualified `from_bits`.
 - `check` evaluates constant `match` on booleans and block expressions with local `let` bindings.
