@@ -1989,12 +1989,18 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
             cond_bool = value[0]
     cond_int: tuple[int, str | None] | None = None
     cond_enum: tuple[str, str] | None = None
+    cond_string: str | None = None
     if cond_bool is None:
         cond_int = _eval_int_expr_typed(cond_text)
         if cond_int is None or cond_int[1] is None:
             if _ENUM_CTX is not None and len(cond_tokens) == 1 and cond_tokens[0] in _ENUM_CTX[1]:
                 variant = cond_tokens[0]
                 cond_enum = variant, _ENUM_CTX[1][variant]
+            elif len(cond_tokens) == 1 and quoted(cond_tokens[0]) is not None and not cond_tokens[0].startswith("r"):
+                decoded = literal(cond_tokens)
+                if not isinstance(decoded, str):
+                    return None
+                cond_string = decoded
             else:
                 return None
     arms = _match_arms(tokens[open_idx + 1 : close])
@@ -2014,6 +2020,13 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
             if _ENUM_CTX[1].get(pattern[0]) != cond_enum[1]:
                 return None
             key = pattern[0]
+        elif cond_string is not None:
+            if len(pattern) != 1 or quoted(pattern[0]) is None or pattern[0].startswith("r"):
+                return None
+            pval = literal(pattern)
+            if not isinstance(pval, str):
+                return None
+            key = pval
         else:
             pval = _eval_int_expr_typed(_join_expr_tokens(pattern))
             if pval is None or pval[1] != cond_int[1]:
@@ -2033,6 +2046,10 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
         if None not in cases and not variants.issubset(cases):
             return None
         key = cond_enum[0] if cond_enum[0] in cases else None
+    elif cond_string is not None:
+        if None not in cases:
+            return None
+        key = cond_string if cond_string in cases else None
     else:
         if None not in cases:
             return None

@@ -3893,3 +3893,17 @@ def test_inline_array_and_tuple_indexing(kind, expr, expected):
 def test_std_num_constant_calls(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("i32", 'match "a" { "a" => 1, "b" => 2, _ => 3 }', 1),
+        ("i32", 'match "b" { "a" => 1, "b" => 2, _ => 3 }', 2),
+        ("i32", 'match "c" { "a" => 1, "b" => 2, _ => 3 }', 3),
+        ("i32", 'match "a" { "a" => 1, "b" => 2 }', None),
+    ],
+)
+def test_string_match_constants(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
