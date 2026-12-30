@@ -790,6 +790,17 @@ def test_format_check_markdown():
         r"| `allowed_fn` | `b.blood:3` | a \| b c (allowed) |",
         "| `MY_CONST` | `b.blood:7` | macro not scalar |",
     ]
+    assert format_check_markdown(report, quiet=True, fail_on_unchecked=True) == [
+        "### blood-bindgen check",
+        "",
+        "| Declaration | Location | Differences |",
+        "| --- | --- | --- |",
+        r"| `bad_fn` | `a\|b.blood:12` | arg 1: i32 \| u32; return type differs |",
+        "",
+        "| Declaration | Location | Reason |",
+        "| --- | --- | --- |",
+        "| `MY_CONST` | `b.blood:7` | macro not scalar |",
+    ]
 
 
 def test_check_format_markdown_cli(tmp_path):
@@ -876,7 +887,8 @@ def test_format_check_text_quiet():
     assert format_check_text(clean, quiet=True) == []
 
 
-def test_check_quiet_cli(tmp_path):
+@pytest.mark.parametrize("fmt", ["text", "markdown"])
+def test_check_quiet_cli(tmp_path, fmt):
     (tmp_path / "lib.h").write_text("int ok(int x);\nint bad(int x);\n")
     (tmp_path / "b.blood").write_text(
         "extern service L {\n"
@@ -887,18 +899,18 @@ def test_check_quiet_cli(tmp_path):
         "}\n"
     )
     run = lambda *extra: subprocess.run(  # noqa: E731
-        [sys.executable, "-m", "blood_bindgen", "check", "lib.h", "b.blood", *extra],
+        [sys.executable, "-m", "blood_bindgen", "check", "lib.h", "b.blood", "--format", fmt, *extra],
         capture_output=True,
         text=True,
         cwd=tmp_path,
     )
 
-    # Only correct entries under --format text --quiet: empty stdout and exit 0.
-    r = run("--only", "L.ok", "--format", "text", "--quiet")
+    # Only correct entries under --quiet: empty stdout and exit 0.
+    r = run("--only", "L.ok", "--quiet")
     assert r.returncode == 0 and r.stdout == "" and r.stderr == "", (r.stdout, r.stderr)
 
     # Unchecked entries without --fail-on-unchecked: omitted under --quiet, exit 0.
-    r = run("--exclude", "L.bad", "--format", "text", "-q")
+    r = run("--exclude", "L.bad", "-q")
     assert r.returncode == 0 and r.stdout == "" and r.stderr == "", (r.stdout, r.stderr)
 
     # Unchecked entries with --fail-on-unchecked: only non-allowed unchecked lines are printed.
@@ -908,13 +920,16 @@ def test_check_quiet_cli(tmp_path):
         "--fail-on-unchecked",
         "--allow-unchecked",
         "L.missing_one",
-        "--format",
-        "text",
         "--quiet",
     )
     assert r.returncode == 1 and r.stderr == "", (r.stdout, r.stderr)
-    lines = r.stdout.splitlines()
-    assert len(lines) == 1 and "L.missing_two" in lines[0] and "unchecked" in lines[0], lines
+    if fmt == "markdown":
+        assert "| Declaration | Location | Reason |" in r.stdout
+        assert "| `L.missing_two` |" in r.stdout and "L.missing_one" not in r.stdout
+        assert "| Status |" not in r.stdout
+    else:
+        lines = r.stdout.splitlines()
+        assert len(lines) == 1 and "L.missing_two" in lines[0] and "unchecked" in lines[0], lines
 
     # When all unchecked entries are allowed under --fail-on-unchecked --quiet: empty stdout, exit 0.
     r = run(
@@ -923,17 +938,19 @@ def test_check_quiet_cli(tmp_path):
         "--fail-on-unchecked",
         "--allow-unchecked",
         "L.missing_*",
-        "--format",
-        "text",
         "--quiet",
     )
     assert r.returncode == 0 and r.stdout == "" and r.stderr == "", (r.stdout, r.stderr)
 
     # Incorrect entries: printed without unchecked lines or summary line.
-    r = run("--format", "text", "--quiet")
+    r = run("--quiet")
     assert r.returncode == 1 and r.stderr == "", (r.stdout, r.stderr)
-    lines = r.stdout.splitlines()
-    assert len(lines) == 1 and "L.bad" in lines[0], lines
+    if fmt == "markdown":
+        assert "| Declaration | Location | Differences |" in r.stdout
+        assert "| `L.bad` |" in r.stdout and "Reason" not in r.stdout and "| Status |" not in r.stdout
+    else:
+        lines = r.stdout.splitlines()
+        assert len(lines) == 1 and "L.bad" in lines[0], lines
 
     # JSON output remains intact with --quiet.
     code, out, r_json = cli("check", "lib.h", "b.blood", "--only", "L.ok", "--format", "json", "-q", cwd=tmp_path)
