@@ -1027,3 +1027,25 @@ def test_mermaid_and_external_diagram_files(prefix):
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, *tags, fence]
         assert comments.translated([*example, *block, *tags]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_remaining_doxygen_entity_and_graph_markers(prefix):
+    tags = [
+        f"{prefix}record Foo",
+        f"{prefix}field int x",
+        f"{prefix}idlexcept E",
+        f"{prefix}collaborationgraph",
+        f"{prefix}hidecollaborationgraph",
+        f"{prefix}inheritancegraph",
+        f"{prefix}hideinheritancegraph",
+        f"{prefix}showinlinesource",
+        f"{prefix}hideinlinesource",
+        f'{prefix}xrefitem alias "heading" "list"',
+    ]
+    assert comments.translated([*tags, "Summary."]) == ["Summary."]
+    assert comments.translated([*tags, f"{prefix}records kept"]) == [f"{prefix}records kept"]
+    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *tags, fence]
+        assert comments.translated([*example, *tags]) == example
