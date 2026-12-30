@@ -649,6 +649,68 @@ def _replace_float_to_bits(text: str) -> str:
     return _FLOAT_TO_BITS_CALL.sub(repl, text)
 
 
+_STRUCT_FIELD = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\s*\.\s*([A-Za-z_]\w*)")
+_STRUCT_CTX: dict[str, dict[str, str]] | None = None
+_STRUCT_VALUES: dict[str, tuple[dict[str, int | float], dict[str, str]]] = {}
+
+
+def _parse_struct_literal(
+    tokens: list[str], structs: dict[str, dict[str, str]]
+) -> tuple[dict[str, int | float], dict[str, str]] | None:
+    if len(tokens) < 4 or tokens[0] not in structs or tokens[1] != "{" or tokens[-1] != "}":
+        return None
+    body = tokens[2:-1]
+    parts: list[list[str]] = []
+    current: list[str] = []
+    depth = 0
+    for token in body:
+        if token in ("(", "[", "{"):
+            depth += 1
+        elif token in (")", "]", "}"):
+            depth -= 1
+        if token == "," and depth == 0:
+            parts.append(current)
+            current = []
+        else:
+            current.append(token)
+    parts.append(current)
+    if any(not part for part in parts):
+        return None
+    field_types = structs[tokens[0]]
+    values: dict[str, int | float] = {}
+    types: dict[str, str] = {}
+    for part in parts:
+        if len(part) < 3 or part[1] != ":" or part[0] not in field_types:
+            return None
+        name, expr = part[0], part[2:]
+        ty = field_types[name]
+        val = typed(expr, ty)
+        if val is None or isinstance(val, (str, bytes)):
+            return None
+        values[name] = val
+        types[name] = ty
+    return values, types
+
+
+def _replace_struct_field(text: str) -> str:
+    if not _STRUCT_VALUES:
+        return text
+
+    def repl(m: re.Match) -> str:
+        entry = _STRUCT_VALUES.get(m[1])
+        if entry is None or m[2] not in entry[0]:
+            return m[0]
+        value = entry[0][m[2]]
+        ty = entry[1][m[2]]
+        if ty == "bool":
+            return "true" if value else "false"
+        if ty in ("f32", "f64"):
+            return f"{value!r}{ty}"
+        return f"{value}{ty}"
+
+    return _STRUCT_FIELD.sub(repl, text)
+
+
 _ARRAY_CONST = re.compile(
     r"\bconst\s+([A-Za-z_]\w*)\s*:\s*\[\s*([iu](?:8|16|32|64|size)|f32|f64)\s*;\s*([^\]]+?)\s*\]\s*=\s*\[([^\]]*)\]"
 )
@@ -763,7 +825,9 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
-    text = _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
+    text = _replace_struct_field(
+        _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
+    )
     pos, n = 0, len(text)
     toks: list[tuple[str, int | str | None, str | None]] = []
     while pos < n:
@@ -2215,11 +2279,18 @@ def constants(texts: list[str]) -> list[Constant]:
     # so forward and cyclic references stay unchecked.
     env: dict[str, tuple[str, int | float]] = {}
     pending_by_idx = dict(pending)
-    global _ENUM_CTX, _ARRAY_CTX
+    global _ENUM_CTX, _ARRAY_CTX, _STRUCT_CTX
     try:
         arrays = _parse_const_arrays(texts)
         _ARRAY_CTX = arrays
-        enums = read(texts)[2]
+        parsed = read(texts)
+        structs = parsed[1]
+        _STRUCT_CTX = {
+            name: {field: ty.name for field, ty in struct.fields if not struct.problem}
+            for name, struct in structs.items()
+            if not struct.problem
+        }
+        enums = parsed[2]
         variant_values: dict[str, int] = {}
         variant_enum: dict[str, str] = {}
         enum_variants: dict[str, set[str]] = {}
@@ -2238,13 +2309,21 @@ def constants(texts: list[str]) -> list[Constant]:
             if c.value is None and idx in pending_by_idx:
                 items = pending_by_idx[idx]
                 sub_items, changed = _substitute_consts(items, env)
-                val = typed(sub_items if changed else items, c.type)
+                resolved_items = sub_items if changed else items
+                if _STRUCT_CTX is not None and c.type in _STRUCT_CTX:
+                    struct_value = _parse_struct_literal(resolved_items, _STRUCT_CTX)
+                    if struct_value is not None:
+                        _STRUCT_VALUES[c.name] = struct_value
+                        continue
+                val = typed(resolved_items, c.type)
                 if val is not None:
                     c.value = val
             if isinstance(c.value, (int, float)):
                 env[c.name] = (c.type, c.value)
     finally:
         _ENUM_CTX = None
+        _STRUCT_CTX = None
+        _STRUCT_VALUES.clear()
         _ARRAY_CTX = None
     return found
 

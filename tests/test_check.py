@@ -3835,3 +3835,28 @@ def test_const_array_index_expressions(expr, expected):
     values = {c.name: c.value for c in source.constants([src])}
     assert values["B"] == 1 and values["C"] == 4 and values["D"] == 1
     assert values["X"] == expected
+
+
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("P.x", 1),
+        ("P.y", 2),
+        ("P.x + P.y", 3),
+        ("P.x == 1i32", 1),
+        ("P.missing", None),
+    ],
+)
+def test_const_struct_field_expressions(expr, expected):
+    src = (
+        "@repr(C) struct Point {\n    x: i32\n    y: i32\n}\n"
+        "const P: Point = Point { x: 1i32, y: 2i32 }\n"
+        "const X: i32 = P.x\n"
+        "const Y: i32 = P.y\n"
+        "const Z: i32 = P.x + P.y\n"
+        "const W: bool = P.y == 2i32\n"
+        f"const Q: i32 = {expr}\n"
+    )
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] == 1 and values["Y"] == 2 and values["Z"] == 3 and values["W"] == 1
+    assert values["Q"] == expected
