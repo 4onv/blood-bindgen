@@ -510,7 +510,9 @@ def translated_prose(lines: list[str]) -> list[str]:
             r"snippetdoc|pure|override|final|abstract|sealed|newpage|addindex|noop|related|relatedalso|extends|"
             r"implements|refitem|emoji|relatesalso|concept|satisfies|verifies|requirement|showrefs|showrefby|"
             r"hiderefs|hiderefby|includegraph|includedbygraph|hideincludegraph|hideincludedbygraph|directorygraph|"
-            r"hidedirectorygraph|groupgraph|hidegroupgraph|showenumvalues|hideenumvalues|showdate|fileinfo|lineinfo)\b",
+            r"hidedirectorygraph|groupgraph|hidegroupgraph|showenumvalues|hideenumvalues|showdate|fileinfo|lineinfo|"
+            r"record|field|idlexcept|collaborationgraph|hidecollaborationgraph|inheritancegraph|hideinheritancegraph|"
+            r"showinlinesource|hideinlinesource|xrefitem)\b",
             line,
         ):
             continue
