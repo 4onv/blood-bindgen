@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - `generate` maps Doxygen `@seealso` to `See also:` (by @Fr0styBox).
 - `generate` drops Doxygen `@qualifier`, `@raisevalue`, and `@vhdlflow` directives (by @nikhiljangid120).
