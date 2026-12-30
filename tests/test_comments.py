@@ -843,3 +843,12 @@ def test_translated_prose_drops_refitem_and_emoji():
         "@emojis keep",
         "End",
     ]
+
+
+def test_translated_prose_headings_subsubsubsection_and_paragraph():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@subsubsubsection s4 Title", r"\paragraph p Heading"]) == [
+        "##### Title",
+        "###### Heading",
+    ]

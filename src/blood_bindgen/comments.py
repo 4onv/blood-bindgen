@@ -505,10 +505,11 @@ def translated_prose(lines: list[str]) -> list[str]:
         line = re.sub(r"^(\s*)[@\\]par\s+(.+?)\s*$", r"\1**\2**", line)
         line = re.sub(r"^\s*[@\\]par\s*$", "", line)
         line = re.sub(
-            r"^(\s*)[@\\]((?:sub){0,2})section\s+\S+\s+(.+?)\s*$",
+            r"^(\s*)[@\\]((?:sub){0,3})section\s+\S+\s+(.+?)\s*$",
             lambda m: f"{m[1]}{'#' * (2 + len(m[2]) // 3)} {m[3]}",
             line,
         )
+        line = re.sub(r"^(\s*)[@\\]paragraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
         line = re.sub(
             r"^(\s*)[@\\](?:t?param|arg)(?:\s*\[[\w, ]+\])?\s+(\w+(?:,\w+)*|\.\.\.)\s+(?=\S)", r"\1`\2`: ", line
         )
