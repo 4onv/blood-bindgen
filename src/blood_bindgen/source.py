@@ -476,6 +476,22 @@ def _merge_int_type(lhs: str | None, rhs: str | None) -> str | None:
     return None
 
 
+def _eval_bit_zeros(val: int, ty: str | None, method: str) -> int:
+    if ty is None:
+        raise ValueError  # untyped receiver has no bit width
+    bits, signed = _INT_TYPES[ty]
+    lo = -(1 << (bits - 1)) if signed else 0
+    hi = (1 << (bits - 1)) if signed else (1 << bits)
+    if not (lo <= val < hi):
+        raise ValueError  # value out of range for receiver type
+    masked = val & ((1 << bits) - 1)
+    if masked == 0:
+        return bits
+    if method == "leading_zeros":
+        return bits - masked.bit_length()
+    return (masked & -masked).bit_length() - 1
+
+
 def _eval_int_expr(text: str) -> int | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
     pos, n = 0, len(text)
@@ -626,7 +642,7 @@ def _eval_int_expr(text: str) -> int | None:
         nonlocal idx
         val, ty = parse_primary()
         while peek() == "METHOD":
-            method = toks[idx][1]
+            method: str = toks[idx][1]  # type: ignore[assignment]
             idx += 1
             if peek() != "(":
                 raise ValueError  # expected `(` after method name
@@ -644,6 +660,12 @@ def _eval_int_expr(text: str) -> int | None:
                 if not (lo < val <= hi):
                     raise ValueError
                 val = abs(val)
+            elif method in ("leading_zeros", "trailing_zeros"):
+                if peek() != ")":
+                    raise ValueError  # bit-zero methods take no arguments
+                idx += 1
+                val = _eval_bit_zeros(val, ty, method)
+                ty = "u32"
             elif method in ("wrapping_add", "wrapping_sub", "wrapping_mul", "saturating_add", "saturating_sub"):
                 arg_val, arg_ty = parse_or()
                 if peek() != ")":
