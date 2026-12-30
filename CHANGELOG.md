@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates `std.<int>.MIN` / `MAX` constants and `std.f32`/`std.f64` math, range, and special constants.
+- `check` accepts unqualified `f32.from_bits(...)` and `f64.from_bits(...)` constants and rejects mismatched float suffixes.
 - `check` applies the minus in `-1.5f64.abs()` before calling the method, matching Blood 0.0.25 (by @mmelika).
 - `action.yml` adds optional `only` and `exclude` inputs to pass `--only`/`--exclude` globs to `check` (by
   @nikhiljangid120).
