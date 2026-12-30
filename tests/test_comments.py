@@ -726,6 +726,8 @@ def test_translated_prose_drops_callgraph_directives():
 def test_translated_prose_translates_arg_alias():
     from blood_bindgen.comments import translated_prose
 
-    assert translated_prose(
-        ["@arg x value", r"\arg y other", "@argument stays"]
-    ) == ["`x`: value", "`y`: other", "@argument stays"]
+    assert translated_prose(["@arg x value", r"\arg y other", "@argument stays"]) == [
+        "`x`: value",
+        "`y`: other",
+        "@argument stays",
+    ]
