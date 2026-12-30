@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `generate` maps Doxygen `@seealso` to `See also:` (by @Fr0styBox).
+- `generate` drops Doxygen `@qualifier`, `@raisevalue`, and `@vhdlflow` directives (by @nikhiljangid120).
+- `generate` drops Doxygen `@startdot ... @enddot` diagram blocks (by @nikhiljangid120).
+- `generate` drops Doxygen `@secreflist ... @endsecreflist` blocks (by @nikhiljangid120).
+- `generate` drops Doxygen `@f[ ... @f]` display math blocks (by @Alexander683).
+- The GitHub Action normalizes CRLF to one space in Markdown table cells (by @crick137).
+- `generate` drops Doxygen `@f{env}{ ... @f}` LaTeX math environment blocks (by @Alexander683).
+- `generate` keeps Doxygen `@noexcept`, `@noreturn`, and `@nullptr` intact instead of splitting at `@n` (by @DushsK).
+- `generate` maps Doxygen `@throw` and `@raises` to `Throws:` (by @nikhiljangid120).
+- `generate` translates Doxygen `@arg` like `@param` (by @nikhiljangid120).
+- `generate` drops Doxygen `@refitem` and `@emoji` directives (by @nikhiljangid120).
+- `generate` translates Doxygen `@subsubsubsection` and `@paragraph` to Markdown headings (by @nikhiljangid120).
 - `generate` translates Doxygen `@authors`, `@maintainer`, `@important`, `@tip`, and `@caution` to Markdown labels.
 - `generate` drops Doxygen metadata directives `@mainpage`, `@page`, `@subpage`, `@def`, `@fn`, `@var`, `@struct`,
   `@typedef`, `@enum`, `@union`, `@category`, `@protocol`, `@interface`, `@property`, `@dir`, `@namespace`, `@package`,
