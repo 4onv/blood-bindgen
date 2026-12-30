@@ -714,8 +714,24 @@ def _replace_struct_field(text: str) -> str:
 _ARRAY_CONST = re.compile(
     r"\bconst\s+([A-Za-z_]\w*)\s*:\s*\[\s*([iu](?:8|16|32|64|size)|f32|f64)\s*;\s*([^\]]+?)\s*\]\s*=\s*\[([^\]]*)\]"
 )
-_ARRAY_INDEX = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\s*\[\s*([^\]]+?)\s*\]")
+_ARRAY_SUFFIX = r"\s*(?:\[\s*([^\[\]]+?)\s*\]|\.\s*len\s*\(\s*\))"
+_ARRAY_ACCESS = re.compile(r"(?<![\w.])([A-Za-z_]\w*)" + _ARRAY_SUFFIX)
 _ARRAY_CTX: dict[str, tuple[list[int | float], str]] | None = None
+
+
+def _split_elements(body: str) -> list[str] | None:
+    """Split on top-level commas, allowing an empty array or a trailing comma."""
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(body):
+        depth += (ch in "([{") - (ch in ")]}")
+        if ch == "," and depth == 0:
+            parts.append(body[start:i])
+            start = i + 1
+    if depth != 0:
+        return None
+    if body[start:].strip():
+        parts.append(body[start:])
+    return parts
 
 
 def _parse_const_arrays(texts: list[str]) -> dict[str, tuple[list[int | float], str]]:
@@ -727,16 +743,8 @@ def _parse_const_arrays(texts: list[str]) -> dict[str, tuple[list[int | float], 
                 length = int(length_s)
             except ValueError:
                 continue
-            parts, depth, start = [], 0, 0
-            for i, ch in enumerate(body):
-                depth += (ch in "([{") - (ch in ")]}")
-                if ch == "," and depth == 0:
-                    parts.append(body[start:i])
-                    start = i + 1
-            if depth != 0:
-                continue
-            parts.append(body[start:])
-            if len(parts) != length:
+            parts = _split_elements(body)
+            if parts is None or len(parts) != length:
                 continue
             values = []
             ok = True
@@ -752,7 +760,7 @@ def _parse_const_arrays(texts: list[str]) -> dict[str, tuple[list[int | float], 
     return arrays
 
 
-def _replace_array_index(text: str) -> str:
+def _replace_array_access(text: str) -> str:
     if _ARRAY_CTX is None:
         return text
 
@@ -762,6 +770,8 @@ def _replace_array_index(text: str) -> str:
         if entry is None:
             return m[0]
         values, elem_ty = entry
+        if idx_text is None:
+            return f"{len(values)}u64"
         idx = _eval_int_expr_typed(idx_text.strip())
         if idx is None or not (0 <= idx[0] < len(values)):
             return m[0]
@@ -770,10 +780,10 @@ def _replace_array_index(text: str) -> str:
             return f"{value!r}{elem_ty}"
         return f"{value}{elem_ty}"
 
-    return _ARRAY_INDEX.sub(repl, text)
+    return _ARRAY_ACCESS.sub(repl, text)
 
 
-_INLINE_ARRAY_INDEX = re.compile(r"\[\s*([^\[\]]+?)\s*\]\s*\[\s*([^\[\]]+?)\s*\]")
+_INLINE_ARRAY_ACCESS = re.compile(r"\[([^\[\]]*)\]" + _ARRAY_SUFFIX)
 _INLINE_TUPLE_INDEX = re.compile(r"\(\s*([^()]*?,[^()]*?)\s*\)\s*\.\s*(\d+)")
 
 
@@ -799,40 +809,26 @@ def _format_element(ty: str, value: int | float) -> str:
     return f"{value}{ty}"
 
 
-def _replace_inline_index(text: str) -> str:
-    def pick(elements_text: str, index_text: str) -> str | None:
-        parts = []
-        depth, start = 0, 0
-        for i, ch in enumerate(elements_text):
-            depth += (ch in "([{") - (ch in ")]}")
-            if ch == "," and depth == 0:
-                parts.append(elements_text[start:i])
-                start = i + 1
-        parts.append(elements_text[start:])
-        if len(parts) < 2:
-            return None
-        values = [_eval_element(part) for part in parts]
-        if any(value is None for value in values):
-            return None
-        ty = values[0][0]
-        if any(value[0] != ty for value in values if value is not None):
-            return None
+def _replace_inline_access(text: str) -> str:
+    def repl(m: re.Match) -> str:
+        parts, index_text = _split_elements(m[1]), m[2]
+        if parts is None or (index_text is not None and len(parts) < 2):
+            return m[0]
+        values = []
+        for part in parts:
+            value = _eval_element(part)
+            if value is None or (values and value[0] != values[0][0]):
+                return m[0]
+            values.append(value)
+        if index_text is None:
+            return f"{len(values)}u64"
         idx = _eval_int_expr_typed(index_text.strip())
-        if idx is None or not (0 <= idx[0] < len(parts)):
-            return None
-        value = values[idx[0]]
-        return _format_element(ty, value[1]) if value is not None else None
+        if idx is None or not (0 <= idx[0] < len(values)):
+            return m[0]
+        return _format_element(*values[idx[0]])
 
-    def array_repl(m: re.Match) -> str:
-        tok = pick(m[1], m[2])
-        return tok if tok is not None else m[0]
-
-    def tuple_repl(m: re.Match) -> str:
-        tok = pick(m[1], m[2])
-        return tok if tok is not None else m[0]
-
-    text = _INLINE_ARRAY_INDEX.sub(array_repl, text)
-    return _INLINE_TUPLE_INDEX.sub(tuple_repl, text)
+    text = _INLINE_ARRAY_ACCESS.sub(repl, text)
+    return _INLINE_TUPLE_INDEX.sub(repl, text)
 
 
 _NUM_CALL = re.compile(r"std\s*\.\s*num\s*\.\s*(min|max|clamp)\s*\(\s*([^()]+?)\s*\)")
@@ -925,9 +921,9 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
     text = _replace_num_calls(
-        _replace_inline_index(
+        _replace_inline_access(
             _replace_struct_field(
-                _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
+                _replace_array_access(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
             )
         )
     )
