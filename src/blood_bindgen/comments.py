@@ -362,7 +362,7 @@ def line_breaks(lines: list[str]) -> list[str]:
                 ch in ("\\", "@")
                 and not (ch == "@" and i and (line[i - 1].isalnum() or line[i - 1] == "_"))
                 and line[i + 1 : i + 2] == "n"
-                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping)\b", line[i + 2 :])
+                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping|oexcept|oreturn|ullptr)\b", line[i + 2 :])
             ):
                 parts, part, i = [*parts, part], "", i + 2
                 continue

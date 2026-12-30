@@ -504,6 +504,13 @@ def test_anchor_and_headerfile_metadata_dropped():
     )
 
 
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+@pytest.mark.parametrize("command", ["noexcept", "noreturn", "nullptr"])
+def test_doxygen_n_commands_are_not_line_breaks(prefix, command):
+    sentence = f"Before {prefix}{command} after."
+    assert comments.translated([f"{sentence}{prefix}nNext sentence."]) == [sentence, "Next sentence."]
+
+
 def test_doxygen_include_snippet_and_test_metadata_dropped_but_kept_in_code():
     assert comments.translated(
         [
