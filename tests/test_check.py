@@ -3000,9 +3000,10 @@ def test_check_const_if_else_expressions(tmp_path):
             "BOOL_BRANCH",
             "REF_FLAG",
             "REF_IF",
+            "TRAILING",
         ],
         ["WRONG"],
-        ["NO_ELSE", "BAD_COND", "BAD_BRANCH", "TRAILING", "ELSE_IF_NO_ELSE"],
+        ["NO_ELSE", "BAD_COND", "BAD_BRANCH", "ELSE_IF_NO_ELSE"],
     ), out
 
 
