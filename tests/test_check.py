@@ -3812,3 +3812,26 @@ def test_enum_variant_match_constants(expr, expected):
     src = f"@repr(i32) pub enum Color {{\n    Red\n    Green\n}}\nconst A: i32 = {expr}\n"
     (constant,) = source.constants([src])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("A[0]", 1),
+        ("A[2] + 1i32", 4),
+        ("A[1] == 2i32", 1),
+        ("A[5]", None),
+        ("A[-1]", None),
+    ],
+)
+def test_const_array_index_expressions(expr, expected):
+    src = (
+        "const A: [i32; 3] = [1i32, 2i32, 3i32]\n"
+        "const B: i32 = A[0]\n"
+        "const C: i32 = A[2] + 1i32\n"
+        "const D: bool = A[1] == 2i32\n"
+        f"const X: i32 = {expr}\n"
+    )
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["B"] == 1 and values["C"] == 4 and values["D"] == 1
+    assert values["X"] == expected

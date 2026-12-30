@@ -649,6 +649,68 @@ def _replace_float_to_bits(text: str) -> str:
     return _FLOAT_TO_BITS_CALL.sub(repl, text)
 
 
+_ARRAY_CONST = re.compile(
+    r"\bconst\s+([A-Za-z_]\w*)\s*:\s*\[\s*([iu](?:8|16|32|64|size)|f32|f64)\s*;\s*([^\]]+?)\s*\]\s*=\s*\[([^\]]*)\]"
+)
+_ARRAY_INDEX = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\s*\[\s*([^\]]+?)\s*\]")
+_ARRAY_CTX: dict[str, tuple[list[int | float], str]] | None = None
+
+
+def _parse_const_arrays(texts: list[str]) -> dict[str, tuple[list[int | float], str]]:
+    arrays: dict[str, tuple[list[int | float], str]] = {}
+    for text in texts:
+        for m in _ARRAY_CONST.finditer(text):
+            name, elem_ty, length_s, body = m[1], m[2], m[3], m[4]
+            try:
+                length = int(length_s)
+            except ValueError:
+                continue
+            parts, depth, start = [], 0, 0
+            for i, ch in enumerate(body):
+                depth += (ch in "([{") - (ch in ")]}")
+                if ch == "," and depth == 0:
+                    parts.append(body[start:i])
+                    start = i + 1
+            if depth != 0:
+                continue
+            parts.append(body[start:])
+            if len(parts) != length:
+                continue
+            values = []
+            ok = True
+            for part in parts:
+                tokens = Tokens(part).items
+                val = typed(tokens, elem_ty) if tokens else None
+                if val is None or isinstance(val, (str, bytes)):
+                    ok = False
+                    break
+                values.append(val)
+            if ok:
+                arrays[name] = (values, elem_ty)
+    return arrays
+
+
+def _replace_array_index(text: str) -> str:
+    if _ARRAY_CTX is None:
+        return text
+
+    def repl(m: re.Match) -> str:
+        name, idx_text = m[1], m[2]
+        entry = _ARRAY_CTX.get(name)
+        if entry is None:
+            return m[0]
+        values, elem_ty = entry
+        idx = _eval_int_expr_typed(idx_text.strip())
+        if idx is None or not (0 <= idx[0] < len(values)):
+            return m[0]
+        value = values[idx[0]]
+        if isinstance(value, float):
+            return f"{value!r}{elem_ty}"
+        return f"{value}{elem_ty}"
+
+    return _ARRAY_INDEX.sub(repl, text)
+
+
 _INT_TOKEN = re.compile(
     r"\s*(<<|>>|[|&^+\-*/%~()]|\.\s*[A-Za-z_]\w*|\b(?:as|true|false)\b|\b(?:[iu](?:8|16|32|64|size))\b"
     r"|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:([iu])(8|16|32|64|size))?)"
@@ -701,7 +763,7 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
-    text = _replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text)))
+    text = _replace_array_index(_replace_float_to_bits(_replace_float_to_int(_replace_std_constants(text))))
     pos, n = 0, len(text)
     toks: list[tuple[str, int | str | None, str | None]] = []
     while pos < n:
@@ -2153,8 +2215,10 @@ def constants(texts: list[str]) -> list[Constant]:
     # so forward and cyclic references stay unchecked.
     env: dict[str, tuple[str, int | float]] = {}
     pending_by_idx = dict(pending)
-    global _ENUM_CTX
+    global _ENUM_CTX, _ARRAY_CTX
     try:
+        arrays = _parse_const_arrays(texts)
+        _ARRAY_CTX = arrays
         enums = read(texts)[2]
         variant_values: dict[str, int] = {}
         variant_enum: dict[str, str] = {}
@@ -2181,6 +2245,7 @@ def constants(texts: list[str]) -> list[Constant]:
                 env[c.name] = (c.type, c.value)
     finally:
         _ENUM_CTX = None
+        _ARRAY_CTX = None
     return found
 
 
