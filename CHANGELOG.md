@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates `.to_bits()` on `std` float constants and parenthesized float expressions.
+- `check` evaluates nested `match`/`if`/block expressions in conditions and match scrutinees.
 - `check` evaluates `.to_<int>()` conversions of parenthesized float expressions and preserves integer suffixes on nested `match`/`if`/block results.
 - `generate` drops Doxygen `@record`, `@field`, `@idlexcept`, `@collaborationgraph`, `@inheritancegraph`, `@showinlinesource`, `@xrefitem`, and their `hide*` variants.
 - `check` evaluates `.to_f32()`/`.to_f64()` on parenthesized integer expressions inside mixed constant expressions.
