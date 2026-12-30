@@ -112,6 +112,14 @@ CASES = {
     "invalid_row": ("#define A 1 /* (INVALID)     warn data */\n", {}),
     "divider": ("/* The ones above are old. Those below are new.\n */\nvoid f(void);\n", {}),
     "plural_structs": ("/* Data structures for drawing. */\nstruct s { int x; };\n", {}),
+    "doxygen_seealso_line_start": (
+        "/** Summary.\n * @seealso foo\n * \\seealso bar\n */\nint f(void);\n",
+        {"f": "Summary.\nSee also: foo\nSee also: bar"},
+    ),
+    "doxygen_seealso_midline": (
+        "/** Summary. @seealso foo and \\seealso bar. */\nint f(void);\n",
+        {"f": "Summary.\nSee also: foo and\nSee also: bar."},
+    ),
     "doxygen_bold_italic": (
         "/** Returns \\b true if \\em valid, @e ready, or @b false. */\nint is_valid(void);\n",
         {"is_valid": "Returns **true** if *valid*, *ready*, or **false**."},

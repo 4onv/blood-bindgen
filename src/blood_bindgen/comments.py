@@ -63,6 +63,7 @@ TITLED = {
     "todo": "Todo:",
     "see": "See also:",
     "sa": "See also:",
+    "seealso": "See also:",
 }
 FENCE = re.compile(r"(?<!\w)[@\\](?:(code)(?:\{\.?([\w+-]*)[^}\n]*\})?|(verbatim|endcode|endverbatim))(?!\w)")
 # Notes for the authors of the library: from `@internal` to `@endinternal`, or to the end of the comment.
