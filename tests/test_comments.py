@@ -726,6 +726,8 @@ def test_translated_prose_drops_callgraph_directives():
 def test_translated_prose_drops_refitem_and_emoji():
     from blood_bindgen.comments import translated_prose
 
-    assert translated_prose(
-        ["Keep", "@emoji :smile:", r"\refitem sec Label", "@emojis keep", "End"]
-    ) == ["Keep", "@emojis keep", "End"]
+    assert translated_prose(["Keep", "@emoji :smile:", r"\refitem sec Label", "@emojis keep", "End"]) == [
+        "Keep",
+        "@emojis keep",
+        "End",
+    ]
