@@ -270,6 +270,7 @@ def test_summary_input_disables_step_summary(tmp_path):
     assert code_on == 0
     assert "### blood-bindgen check" in summary_on.read_text(encoding="utf-8")
 
+
 def test_only_and_exclude_inputs_and_separator(tmp_path):
     """ONLY and EXCLUDE forward --only/--exclude globs before `--` and reject malformed quotes."""
     (tmp_path / "x.h").write_text("int f(int a);\nint g(int a);\n")

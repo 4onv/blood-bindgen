@@ -2,10 +2,20 @@
 
 ## Unreleased
 
-- `generate` omits Doxygen `@rtfonly` and `@docbookonly` blocks from docs while keeping them in code examples.
+- `action.yml` adds optional `only` and `exclude` inputs to pass `--only`/`--exclude` globs to `check` (by
+  @nikhiljangid120).
+- `action.yml` adds an optional `summary` input to disable writing `GITHUB_STEP_SUMMARY` (by @nikhiljangid120).
+- `generate` drops Doxygen `@callgraph`, `@callergraph`, `@hidecallgraph`, and `@hidecallergraph` directives (by
+  @nikhiljangid120).
+- `generate` omits Doxygen `@xmlonly` and `@manonly` blocks from docs while keeping them in code examples (by
+  @nikhiljangid120).
+- `generate` omits Doxygen `@msc` diagram blocks from docs while keeping them in code examples (by @Alexander683).
+- `generate` omits Doxygen `@rtfonly` and `@docbookonly` blocks from docs while keeping them in code examples (by
+  @sar-kaar).
 - `check` evaluates `.sin()`, `.cos()`, `.tan()`, `.asin()`, `.acos()`, `.atan()`, `.atan2()`, `.sinh()`, `.cosh()`,
   and `.tanh()` on floating-point constants (by @mmelika).
-- `check --format markdown --quiet` shows only failing declarations and writes nothing to stdout on success.
+- `check --format markdown --quiet` shows only failing declarations and writes nothing to stdout on success (by
+  @jamalstingray).
 - `generate` omits Doxygen `@htmlonly` and `@latexonly` blocks from docs while keeping them in code examples.
 - `action.yml` adds an optional `allow-unchecked` input to pass `--allow-unchecked` globs to `check`.
 - `generate` drops Doxygen `@hideinitializer`, `@showinitializer`, `@nosubgrouping`, and `@tableofcontents` markers.

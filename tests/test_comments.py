@@ -707,6 +707,7 @@ def test_without_diagrams_drops_xmlonly_and_manonly_blocks():
         "unmatched keeps following",
     ]
 
+
 def test_translated_prose_drops_callgraph_directives():
     from blood_bindgen.comments import translated_prose
 
