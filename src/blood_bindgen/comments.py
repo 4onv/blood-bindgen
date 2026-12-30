@@ -63,6 +63,11 @@ TITLED = {
     "todo": "Todo:",
     "see": "See also:",
     "sa": "See also:",
+    "authors": "Authors:",
+    "maintainer": "Maintainer:",
+    "important": "Important:",
+    "tip": "Tip:",
+    "caution": "Caution:",
 }
 FENCE = re.compile(r"(?<!\w)[@\\](?:(code)(?:\{\.?([\w+-]*)[^}\n]*\})?|(verbatim|endcode|endverbatim))(?!\w)")
 # Notes for the authors of the library: from `@internal` to `@endinternal`, or to the end of the comment.
@@ -362,7 +367,7 @@ def line_breaks(lines: list[str]) -> list[str]:
                 ch in ("\\", "@")
                 and not (ch == "@" and i and (line[i - 1].isalnum() or line[i - 1] == "_"))
                 and line[i + 1 : i + 2] == "n"
-                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping)\b", line[i + 2 :])
+                and not re.match(r"(?:ote|ame|amespace|ewpage|osubgrouping|oop)\b", line[i + 2 :])
             ):
                 parts, part, i = [*parts, part], "", i + 2
                 continue
@@ -407,12 +412,14 @@ def without_diagrams(lines: list[str]) -> list[str]:
             continue
         if match := re.match(MARKDOWN_FENCE, line):
             fence = match["fence"]
-        if re.match(r"\s*[@\\]image\b", line):
+        if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile)\b", line):
             continue
         if match := re.match(r"\s*[@\\](dot|msc|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b", line):
             starts[match[1]] = len(out)
         elif re.match(r"\s*[@\\]f\[", line):
             starts["f]"] = len(out)
+        elif re.match(r"\s*[@\\]startuml\b", line):
+            starts["uml"] = len(out)
         out.append(line)
         if starts:
             if (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
@@ -479,9 +486,13 @@ def translated_prose(lines: list[str]) -> list[str]:
         # Doxygen grouping/wrapper/metadata markers that carry no user-facing documentation.
         if re.match(
             r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
-            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|hidecallergraph|"
-            r"license|name|copydoc|cite|example|include|snippet|test|"
-            r"dontinclude|skip|skipline|until|static|private|protected|public)\b",
+            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|"
+            r"hidecallergraph|license|name|copydoc|cite|example|include|snippet|test|dontinclude|skip|skipline|until|"
+            r"static|private|protected|public|mainpage|page|subpage|def|fn|var|struct|typedef|enum|union|category|"
+            r"protocol|interface|property|dir|namespace|package|module|copybrief|copydetails|publicsection|"
+            r"protectedsection|privatesection|bibliography|line|verbinclude|htmlinclude|latexinclude|rtfinclude|"
+            r"docbookinclude|xmlinclude|maninclude|includelineno|snippetlineno|includedoc|snippetdoc|pure|override|"
+            r"final|abstract|sealed|newpage|addindex|noop|related|relatedalso|extends|implements)\b",
             line,
         ):
             continue
