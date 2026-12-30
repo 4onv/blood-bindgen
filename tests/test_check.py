@@ -3794,3 +3794,21 @@ def test_nonfinite_float_to_bits_constants(kind, expr, expected):
 def test_to_bits_inside_integer_expressions(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("match Color.Red {\n    Color.Red => 1\n    Color.Green => 2\n}", 1),
+        ("match Color.Green {\n    Color.Red => 1\n    Color.Green => 2\n}", 2),
+        ("match Color.Red { Color.Red => 1, Color.Green => 2 }", 1),
+        ("match Color.Red {\n    Color.Red => 1\n    _ => 0\n}", 1),
+        ("match Color.Green {\n    Color.Red => 1\n    _ => 0\n}", 0),
+        ("match Color.Red {\n    Color.Red => 1\n}", None),
+        ("(match Color.Red { Color.Red => 2i32, Color.Green => 3i32 }) + 1i32", 3),
+    ],
+)
+def test_enum_variant_match_constants(expr, expected):
+    src = f"@repr(i32) pub enum Color {{\n    Red\n    Green\n}}\nconst A: i32 = {expr}\n"
+    (constant,) = source.constants([src])
+    assert constant.value == expected
