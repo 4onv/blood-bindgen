@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `generate` omits Doxygen `@rtfonly` and `@docbookonly` blocks from docs while keeping them in code examples.
 - `check` evaluates `.sin()`, `.cos()`, `.tan()`, `.asin()`, `.acos()`, `.atan()`, `.atan2()`, `.sinh()`, `.cosh()`,
   and `.tanh()` on floating-point constants (by @mmelika).
 - `check --format markdown --quiet` shows only failing declarations and writes nothing to stdout on success.
