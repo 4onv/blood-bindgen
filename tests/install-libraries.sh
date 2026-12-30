@@ -1,8 +1,9 @@
 #!/bin/sh
 # Installs clang and the libraries of libraries.txt and of the examples on Ubuntu 24.04. SDL3 is not packaged there.
 set -eu
-sudo apt-get update
-sudo apt-get install -y clang pkg-config \
+APT_OPTS="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
+sudo apt-get $APT_OPTS update
+sudo apt-get $APT_OPTS install -y clang pkg-config \
   libarchive-dev libasound2-dev libbrotli-dev libbz2-dev libcairo2-dev libcap-dev libcurl4-openssl-dev libdrm-dev \
   libevent-dev libexpat1-dev libfftw3-dev libflac-dev libfuse3-dev libgif-dev libgit2-dev libglfw3-dev libglib2.0-dev \
   libgmp-dev libgnutls28-dev libhidapi-dev libjack-jackd2-dev libjansson-dev libjpeg-dev liblmdb-dev liblua5.4-dev \
