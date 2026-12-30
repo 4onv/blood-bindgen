@@ -553,6 +553,26 @@ def test_diagrams_inside_markdown_examples(fence):
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
+@pytest.mark.parametrize(("tag", "body"), [("htmlonly", "<b>raw</b>"), ("latexonly", r"\alpha")])
+def test_doxygen_raw_formats(prefix, tag, body):
+    block = [f"{prefix}{tag}", body, f"{prefix}end{tag}"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([" ".join(block), "Summary."]) == ["Summary."]
+    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, fence]
+        assert comments.translated([*example, *block]) == example
+
+
+def test_doxygen_raw_formats_require_matching_end():
+    lines = ["@htmlonly", "Still public.", "@endlatexonly", "More docs."]
+    assert comments.translated(lines) == lines
+    assert comments.translated([*lines, r"\latexonly", "raw", r"\endlatexonly"]) == lines
+    assert comments.translated(["@latexonly", "Summary."]) == ["@latexonly", "Summary."]
+    assert comments.translated(["@htmlonly", "@dot", "digraph {}", "@enddot", "@endhtmlonly", "After."]) == ["After."]
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_license_and_name_metadata(prefix):
     tags = [f"{prefix}license MIT", f"{prefix}name Helpers"]
     assert comments.translated([*tags, "Summary.", "@namespace api"]) == ["Summary.", "@namespace api"]
