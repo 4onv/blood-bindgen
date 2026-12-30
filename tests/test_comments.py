@@ -112,6 +112,14 @@ CASES = {
     "invalid_row": ("#define A 1 /* (INVALID)     warn data */\n", {}),
     "divider": ("/* The ones above are old. Those below are new.\n */\nvoid f(void);\n", {}),
     "plural_structs": ("/* Data structures for drawing. */\nstruct s { int x; };\n", {}),
+    "doxygen_seealso_line_start": (
+        "/** Summary.\n * @seealso foo\n * \\seealso bar\n */\nint f(void);\n",
+        {"f": "Summary.\nSee also: foo\nSee also: bar"},
+    ),
+    "doxygen_seealso_midline": (
+        "/** Summary. @seealso foo and \\seealso bar. */\nint f(void);\n",
+        {"f": "Summary.\nSee also: foo and\nSee also: bar."},
+    ),
     "doxygen_bold_italic": (
         "/** Returns \\b true if \\em valid, @e ready, or @b false. */\nint is_valid(void);\n",
         {"is_valid": "Returns **true** if *valid*, *ready*, or **false**."},
@@ -504,6 +512,13 @@ def test_anchor_and_headerfile_metadata_dropped():
     )
 
 
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+@pytest.mark.parametrize("command", ["noexcept", "noreturn", "nullptr"])
+def test_doxygen_n_commands_are_not_line_breaks(prefix, command):
+    sentence = f"Before {prefix}{command} after."
+    assert comments.translated([f"{sentence}{prefix}nNext sentence."]) == [sentence, "Next sentence."]
+
+
 def test_doxygen_include_snippet_and_test_metadata_dropped_but_kept_in_code():
     assert comments.translated(
         [
@@ -571,6 +586,23 @@ def test_doxygen_display_math_blocks(prefix):
     assert comments.translated([f"{prefix}f[ x^2 {prefix}f]", "Summary."]) == ["Summary."]
     assert comments.translated([f"{prefix}f[x^2{prefix}f]", "Summary."]) == ["Summary."]
     assert comments.translated([f"{prefix}f[", "x^2", "Kept."]) == [f"{prefix}f[", "x^2", "Kept."]
+    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, fence]
+        assert comments.translated([*example, *block]) == example
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_latex_math_env_blocks(prefix):
+    block = [f"{prefix}f{{eqnarray*}}{{", r"x &= 1 \\", f"{prefix}f}}"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([f"{prefix}f{{align}}{{ x = 1 {prefix}f}}", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f{{align}}{{x=1{prefix}f}}", "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}f{{align}}{{", "x = 1", "Kept."]) == [
+        f"{prefix}f{{align}}{{",
+        "x = 1",
+        "Kept.",
+    ]
     assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, fence]
@@ -734,3 +766,89 @@ def test_translated_prose_drops_callgraph_directives():
         "Done.",
     ]
     assert translated_prose(lines) == ["Summary.", "@callgrapher stays", "Done."]
+
+
+def test_without_diagrams_drops_startdot_blocks():
+    from blood_bindgen.comments import without_diagrams
+
+    lines = [
+        "Before",
+        "@startdot",
+        "digraph{}",
+        "@enddot",
+        "Mid",
+        r"\startdot",
+        "g",
+        r"\enddot",
+        "After",
+        "@startdot",
+        "unmatched",
+    ]
+    assert without_diagrams(lines) == ["Before", "Mid", "After", "@startdot", "unmatched"]
+
+
+def test_translated_prose_drops_qualifier_raisevalue_vhdlflow():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["Keep", "@qualifier q", r"\raisevalue v", "@vhdlflow", "@qualifiers keep", "End"]) == [
+        "Keep",
+        "@qualifiers keep",
+        "End",
+    ]
+
+
+def test_without_diagrams_drops_secreflist_blocks():
+    from blood_bindgen.comments import without_diagrams
+
+    lines = [
+        "Before",
+        "@secreflist",
+        "item",
+        "@endsecreflist",
+        "Mid",
+        r"\secreflist",
+        "x",
+        r"\endsecreflist",
+        "After",
+        "@secreflist",
+        "unmatched",
+    ]
+    assert without_diagrams(lines) == ["Before", "Mid", "After", "@secreflist", "unmatched"]
+
+
+def test_translated_prose_maps_throw_and_raises():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@throw std::bad_alloc OOM", r"\raises ValueError bad"]) == [
+        "Throws: std::bad_alloc OOM",
+        "Throws: ValueError bad",
+    ]
+
+
+def test_translated_prose_translates_arg_alias():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@arg x value", r"\arg y other", "@argument stays"]) == [
+        "`x`: value",
+        "`y`: other",
+        "@argument stays",
+    ]
+
+
+def test_translated_prose_drops_refitem_and_emoji():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["Keep", "@emoji :smile:", r"\refitem sec Label", "@emojis keep", "End"]) == [
+        "Keep",
+        "@emojis keep",
+        "End",
+    ]
+
+
+def test_translated_prose_headings_subsubsubsection_and_paragraph():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@subsubsubsection s4 Title", r"\paragraph p Heading"]) == [
+        "##### Title",
+        "###### Heading",
+    ]
