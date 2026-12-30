@@ -3509,3 +3509,62 @@ def test_check_float_clamp_fract_signum_copysign(tmp_path):
 def test_more_float_method_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr}\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("i8", "std.i8.MIN", -128),
+        ("i8", "std.i8.MAX", 127),
+        ("i16", "std.i16.MIN", -32768),
+        ("i16", "std.i16.MAX", 32767),
+        ("i32", "std.i32.MIN", -2147483648),
+        ("i32", "std.i32.MAX", 2147483647),
+        ("i64", "std.i64.MAX", 9223372036854775807),
+        ("i32", "std.i32.MAX - 1", 2147483646),
+        ("i64", "std.i32.MIN as i64", -2147483648),
+        ("u8", "std.u8.MIN", 0),
+        ("u8", "std.u8.MAX", 255),
+        ("u16", "std.u16.MAX", 65535),
+        ("u32", "std.u32.MAX", 4294967295),
+        ("u64", "std.u64.MAX", 18446744073709551615),
+        ("u64", "std.u64.MAX - 1u64", 18446744073709551614),
+        ("u32", "std.i32.MAX", None),
+        ("f64", "std.f64.PI", math.pi),
+        ("f64", "std.f64.E", math.e),
+        ("f64", "std.f64.TAU", math.tau),
+        ("f64", "std.f64.TAU / 2.0f64", math.pi),
+        ("f32", "std.f32.PI", 3.1415927410125732),
+        ("f32", "std.f32.E", 2.7182817459106445),
+        ("f32", "std.f32.TAU", 6.2831854820251465),
+        ("f32", "std.f32.PI + 1.0f32", 4.141592979431152),
+        ("f64", "std.f32.PI", None),
+        ("f32", "std.f64.PI", None),
+        ("bool", "std.f64.INFINITY.is_infinite()", 1),
+        ("bool", "std.f64.NEG_INFINITY.is_infinite()", 1),
+        ("bool", "std.f64.NAN.is_nan()", 1),
+        ("bool", "std.f32.INFINITY.is_infinite()", 1),
+        ("bool", "std.f32.NAN.is_nan()", 1),
+        ("bool", "std.f32.INFINITY.is_finite()", 0),
+        ("f64", "std.f64.INFINITY", None),
+        ("f64", "std.f64.NAN", None),
+        ("f64", "std.f64.MAX", 1.7976931348623157e308),
+        ("f64", "std.f64.MIN", -1.7976931348623157e308),
+        ("f64", "std.f64.MIN_POSITIVE", 2.2250738585072014e-308),
+        ("f64", "std.f64.EPSILON", 2.220446049250313e-16),
+        ("f32", "std.f32.MAX", 3.4028234663852886e38),
+        ("f32", "std.f32.MIN", -3.4028234663852886e38),
+        ("f32", "std.f32.EPSILON", 1.1920928955078125e-07),
+        ("f32", "std.f32.MIN_POSITIVE", 1.1754943508222875e-38),
+        ("f32", "f32.from_bits(0x3f800000)", 1.0),
+        ("f64", "f64.from_bits(0x3ff0000000000000)", 1.0),
+        ("f32", "f32.from_bits(1065353216)", 1.0),
+        ("f64", "f64.from_bits(4607182418800017408)", 1.0),
+        ("f64", "std.f64.from_bits(0x3ff0000000000000)", 1.0),
+        ("f32", "f32.from_bits(0x3ff0000000000000)", None),
+        ("f64", "f64.from_bits(0x3ff00000000000000)", None),
+    ],
+)
+def test_std_constants_and_unqualified_from_bits(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected

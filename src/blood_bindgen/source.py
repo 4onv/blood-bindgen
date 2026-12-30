@@ -456,6 +456,58 @@ _INT_TYPES: dict[str, tuple[int, bool]] = {
     "usize": (struct_.calcsize("N") * 8, False),
 }
 
+_STD_INT_CONST = re.compile(r"std\s*\.\s*(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize)\s*\.\s*(MIN|MAX)\b")
+_STD_FLOAT_CONST = re.compile(
+    r"(?:std\s*\.\s*)?(f32|f64)\s*\.\s*"
+    r"(MIN_POSITIVE|NEG_INFINITY|INFINITY|EPSILON|MAX|MIN|TAU|PI|E|NAN)\b"
+)
+_F32 = lambda val: struct_.unpack("<f", struct_.pack("<f", val))[0]  # noqa: E731
+_STD_FLOATS: dict[tuple[str, str], float] = {
+    ("f64", "PI"): math.pi,
+    ("f64", "E"): math.e,
+    ("f64", "TAU"): math.tau,
+    ("f64", "MAX"): sys.float_info.max,
+    ("f64", "MIN"): -sys.float_info.max,
+    ("f64", "MIN_POSITIVE"): sys.float_info.min,
+    ("f64", "EPSILON"): sys.float_info.epsilon,
+    ("f32", "PI"): _F32(math.pi),
+    ("f32", "E"): _F32(math.e),
+    ("f32", "TAU"): _F32(math.tau),
+    ("f32", "MAX"): 3.4028234663852886e38,
+    ("f32", "MIN"): -3.4028234663852886e38,
+    ("f32", "MIN_POSITIVE"): 2.0**-126,
+    ("f32", "EPSILON"): 2.0**-23,
+}
+_STD_SPECIAL_FLOATS = {
+    ("f32", "INFINITY"): "(1.0f32/0.0f32)",
+    ("f32", "NEG_INFINITY"): "(-1.0f32/0.0f32)",
+    ("f32", "NAN"): "(0.0f32/0.0f32)",
+    ("f64", "INFINITY"): "(1.0f64/0.0f64)",
+    ("f64", "NEG_INFINITY"): "(-1.0f64/0.0f64)",
+    ("f64", "NAN"): "(0.0f64/0.0f64)",
+}
+
+
+def _replace_std_constants(text: str) -> str:
+    """Replace `std.<type>.<CONST>` tokens with typed numeric literals before constant evaluation."""
+
+    def int_const(m: re.Match) -> str:
+        ty, name = m[1], m[2]
+        bits, signed = _INT_TYPES[ty]
+        lo = -(1 << (bits - 1)) if signed else 0
+        hi = (1 << (bits - 1)) - 1 if signed else (1 << bits) - 1
+        return f"{lo if name == 'MIN' else hi}{ty}"
+
+    def float_const(m: re.Match) -> str:
+        ty, name = m[1], m[2]
+        if (ty, name) in _STD_SPECIAL_FLOATS:
+            return _STD_SPECIAL_FLOATS[(ty, name)]
+        return f"{_STD_FLOATS[(ty, name)]!r}{ty}"
+
+    text = _STD_INT_CONST.sub(int_const, text)
+    return _STD_FLOAT_CONST.sub(float_const, text)
+
+
 _INT_TOKEN = re.compile(
     r"\s*(<<|>>|[|&^+\-*/%~()]|\.\s*[A-Za-z_]\w*|\b(?:as|true|false)\b|\b(?:[iu](?:8|16|32|64|size))\b"
     r"|(?:0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:([iu])(8|16|32|64|size))?)"
@@ -508,6 +560,7 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
+    text = _replace_std_constants(text)
     pos, n = 0, len(text)
     toks: list[tuple[str, int | str | None, str | None]] = []
     while pos < n:
@@ -968,6 +1021,7 @@ _TRIG_METHODS = {
 
 def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
     """Safely evaluate float arithmetic and const methods, preserving the literal suffix."""
+    text = _replace_std_constants(text)
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
     saw_float = False
@@ -1492,7 +1546,7 @@ def literal(tokens: list[str]) -> int | float | str | bytes | None:
     if (float_val := _eval_float_expr(text)) is not None:
         return float_val
     if bits := re.fullmatch(
-        r"std\.f(32|64)\.from_bits\((?:"
+        r"(?:std\.)?f(32|64)\.from_bits\((?:"
         r"(0[xX][0-9a-fA-F](?:[0-9a-fA-F_]*[0-9a-fA-F])?)|([0-9](?:[0-9_]*[0-9])?)"
         r")(?:u\1)?\)",
         text,
@@ -1529,9 +1583,18 @@ def typed(tokens: list[str], kind: str) -> int | float | str | bytes | None:
         ):
             return None
         if (typed_float := _eval_float_expr_typed("".join(tokens))) is not None and (
-            typed_float[1] in _INT_TYPES and typed_float[1] != kind
+            (typed_float[1] in _INT_TYPES or typed_float[1] in ("f32", "f64")) and typed_float[1] != kind
         ):
             return None
+    if (
+        kind in ("f32", "f64")
+        and tokens
+        and tokens[0] != "if"
+        and (typed_float := _eval_float_expr_typed("".join(tokens))) is not None
+        and typed_float[1] in ("f32", "f64")
+        and typed_float[1] != kind
+    ):
+        return None
     try:
         value = literal(tokens)
         if kind in FORMATS:
