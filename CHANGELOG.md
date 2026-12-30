@@ -2,6 +2,10 @@
 
 ## 0.6.0
 
+- `check` evaluates constant `match` on typed integers, signed-integer `.unsigned_abs()`, and mixed int/float expressions after `.to_<type>()` conversions.
+- `check` now leaves non-exhaustive boolean `match` expressions (without both arms or `_`) unchecked, matching Blood.
+- `generate` drops Doxygen `@relatesalso`, `@concept`, `@satisfies`, `@verifies`, `@requirement`, reference/enum/graph/date/file-info markers and handles `@subparagraph`/`@subsubparagraph` headings.
+- `generate` drops Doxygen `@mermaid ... @endmermaid` blocks and `@mermaidfile`/`@plantumlfile` lines.
 - `generate` maps Doxygen `@seealso` to `See also:` (by @Fr0styBox).
 - `generate` drops Doxygen `@qualifier`, `@raisevalue`, and `@vhdlflow` directives (by @nikhiljangid120).
 - `generate` drops Doxygen `@startdot ... @enddot` diagram blocks (by @nikhiljangid120).
