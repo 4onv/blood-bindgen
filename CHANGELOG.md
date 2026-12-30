@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` evaluates typed floating-point comparison constant expressions like `1.0f64 < 2.0f64` and `1.0f32 == 1.0f32`
+  (leaving untyped or mismatched-suffix comparisons unchecked) (by @j-w-i).
 - `check` evaluates typed integer `.wrapping_add()`, `.wrapping_sub()`, `.wrapping_mul()`, `.saturating_add()`,
   `.saturating_sub()`, and `.abs()` calls in constant expressions (by @j-w-i).
 - `check` evaluates `%` in floating-point constants, keeping the sign of the dividend (by @mmelika).
