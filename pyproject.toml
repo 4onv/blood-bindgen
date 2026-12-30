@@ -11,6 +11,13 @@ requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = ["libclang"]
+keywords = ["blood", "blood-lang", "ffi", "bindgen", "clang", "c-bindings", "abi"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
 
 [project.urls]
 Repository = "https://github.com/DiegoCraft26/blood-bindgen"
