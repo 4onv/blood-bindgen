@@ -3735,3 +3735,32 @@ def test_parenthesized_float_expression_to_int_conversions(kind, expr, expected)
 def test_construct_result_conversions_preserve_integer_suffix(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("u64", "std.f64.PI.to_bits()", 4614256656552045848),
+        ("u32", "std.f32.PI.to_bits()", 1078530011),
+        ("u64", "1.0f64.to_bits()", 4607182418800017408),
+        ("u32", "(1.0f32 + 0.5f32).to_bits()", 1069547520),
+        ("u64", "(-0.0f64).to_bits()", 9223372036854775808),
+    ],
+)
+def test_std_float_to_bits_constants(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("i32", "if (match true { true => true, false => false }) { 1 } else { 2 }", 1),
+        ("i32", "match (match 1i32 { 1i32 => true, _ => false }) { true => 3, false => 4 }", 3),
+        ("i32", "match (if true { true } else { false }) { true => 3, false => 4 }", 3),
+        ("i32", "match (match true { true => true, false => false }) { true => 3, false => 4 }", 3),
+    ],
+)
+def test_nested_constructs_in_conditions_and_scrutinees(kind, expr, expected):
+    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
+    assert constant.value == expected
