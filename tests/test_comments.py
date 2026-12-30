@@ -650,3 +650,18 @@ def test_doxygen_visibility_markers_dropped_but_kept_in_code(prefix):
 def test_doxygen_visibility_markers_kept_in_markdown_fences(fence):
     example = [fence + "text", "@static", r"\private", "@protected", r"\public", fence]
     assert comments.translated(["@static", *example, r"\public"]) == example
+
+
+def test_translated_prose_drops_callgraph_directives():
+    from blood_bindgen.comments import translated_prose
+
+    lines = [
+        "Summary.",
+        "@callgraph",
+        "@callergraph",
+        r"\hidecallgraph",
+        r"\hidecallergraph",
+        "@callgrapher stays",
+        "Done.",
+    ]
+    assert translated_prose(lines) == ["Summary.", "@callgrapher stays", "Done."]
