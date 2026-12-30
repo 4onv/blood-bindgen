@@ -540,6 +540,18 @@ def test_doxygen_images_and_dot_blocks(prefix):
     assert comments.clean([*diagram, "@code", *diagram, "@endcode"]) == "\n".join(["```c", *diagram, "```"])
 
 
+@pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_msc_blocks(prefix):
+    block = [f"{prefix}msc", 'A -> B [label="hi"];', f"{prefix}endmsc"]
+    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert comments.translated([" ".join(block), "Summary."]) == ["Summary."]
+    assert comments.translated([f"{prefix}msc", "Still public."]) == [f"{prefix}msc", "Still public."]
+    assert comments.clean([*block, "@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", *block, fence]
+        assert comments.translated([*example, *block]) == example
+
+
 def test_doxygen_diagrams_leave_surrounding_docs_alone():
     lines = ["@dot", "digraph {}", "@enddot", "@note Read this.", r"  \dot digraph {} \enddot", "@dotfile graph.dot"]
     assert comments.translated(lines) == ["Note: Read this.", "@dotfile graph.dot"]
