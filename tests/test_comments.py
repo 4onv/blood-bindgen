@@ -814,3 +814,12 @@ def test_without_diagrams_drops_secreflist_blocks():
         "unmatched",
     ]
     assert without_diagrams(lines) == ["Before", "Mid", "After", "@secreflist", "unmatched"]
+
+
+def test_translated_prose_maps_throw_and_raises():
+    from blood_bindgen.comments import translated_prose
+
+    assert translated_prose(["@throw std::bad_alloc OOM", r"\raises ValueError bad"]) == [
+        "Throws: std::bad_alloc OOM",
+        "Throws: ValueError bad",
+    ]
