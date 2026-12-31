@@ -137,6 +137,20 @@ def enum_param_type(t) -> str | None:
     return "anonymous enum"
 
 
+def parameter_note(name: str, t) -> str | None:
+    """What C says of a parameter and its type in Blood does not: the enum, or how many elements the array has."""
+    if enum := enum_param_type(t):
+        return f"`{name}` is an `{enum}`."
+    c = t.get_canonical()
+    if c.kind != T.CONSTANTARRAY or is_va_list(t):
+        return None
+    count, least = c.element_count, re.search(r"\[[^\]]*\bstatic\b", t.spelling)
+    if count < 2 and not least:  # as `mpz_t`, which only stands for a pointer to one
+        return None
+    elements = "1 element" if count == 1 else f"{count} elements"
+    return f"`{name}` needs at least {elements}." if least else f"C declares `{name}` with {elements}."
+
+
 class Reader:
     def __init__(
         self,
@@ -199,7 +213,7 @@ class Reader:
         self.records: dict[str, str] = {}  # record USR -> the same, for its comments
         self.aliases: set[str] = set()  # every typedef name
         self.macros: dict = {}  # name -> its last definition
-        self.enum_param_docs: dict[str, list[str]] = {}  # function -> doc lines for enum parameters
+        self.parameter_notes: dict[str, list[str]] = {}  # function -> doc lines
         self.scan()
         self.lib.macros = set(self.macros)
 
@@ -746,13 +760,9 @@ class Reader:
                     f = Function(name, symbol, pointers.params(self, d), self.result(c.result_type))
                     arguments = list(d.get_arguments())
                     given = names.parameters([a.spelling for a in arguments])
-                    enum_lines = [
-                        f"`{given[i]}` is an `{enum_name}`."
-                        for i, a in enumerate(arguments)
-                        if (enum_name := enum_param_type(a.type))
-                    ]
-                    if enum_lines:
-                        self.enum_param_docs[name] = enum_lines
+                    notes = [note for x, a in zip(given, arguments, strict=True) if (note := parameter_note(x, a.type))]
+                    if notes:
+                        self.parameter_notes[name] = notes
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         if name in self.shapes:  # a wrapper cannot pass on `...`
                             raise Skip("variadic function that needs a wrapper")
@@ -808,7 +818,7 @@ class Reader:
                     doc = lib.docs.get(("function", f.name))
                     size = f"The first element of `{f.name}{f.sizes}`."
                     lib.docs["function", f.name] = f"{doc}\n{size}" if doc else size
-                if lines := self.enum_param_docs.get(f.name):
+                if lines := self.parameter_notes.get(f.name):
                     doc = lib.docs.get(("function", f.name))
                     extra = "\n".join(lines)
                     lib.docs["function", f.name] = f"{doc}\n{extra}" if doc else extra

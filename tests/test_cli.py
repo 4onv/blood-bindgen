@@ -1110,3 +1110,31 @@ def test_check_quiet_cli(tmp_path, fmt):
     # JSON output remains intact with --quiet.
     code, out, r_json = cli("check", "lib.h", "b.blood", "--only", "L.ok", "--format", "json", "-q", cwd=tmp_path)
     assert code == 0 and out["ok"] and len(out["correct"]) == 1 and r_json.stderr == "", out
+
+
+def test_check_format_sarif(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "x.h").write_text("void good(int x); void bad(int x);\n")
+    (tmp_path / "my b.blood").write_text(
+        "extern service L {\n    fn good(x: i32)\n    fn bad(x: f32)\n    fn odd(x: i32)\n}\n"
+    )
+
+    def sarif(*flags):
+        with pytest.raises(SystemExit) as stopped:
+            main(["check", "x.h", "my b.blood", "--format", "sarif", *flags])
+        log = json.loads(capsys.readouterr().out)
+        assert log["version"] == "2.1.0" and "sarif-2.1.0" in log["$schema"]
+        (run,) = log["runs"]
+        assert {r["ruleId"] for r in run["results"]} <= {r["id"] for r in run["tool"]["driver"]["rules"]}
+        return stopped.value.code, run["results"]
+
+    code, (result,) = sarif()
+    assert (code, result["ruleId"]) == (1, "incorrect")
+    assert result["message"]["text"].startswith("L.bad: ")
+    place = result["locations"][0]["physicalLocation"]
+    assert place == {"artifactLocation": {"uri": "my%20b.blood"}, "region": {"startLine": 3}}
+    assert sarif("-q") == (1, [result])
+    assert sarif("--only", "L.good") == (0, [])
+    code, (result,) = sarif("--only", "L.odd", "--fail-on-unchecked")
+    assert (code, result["ruleId"]) == (1, "unchecked")
+    assert sarif("--only", "L.odd", "--fail-on-unchecked", "--allow-unchecked", "L.odd") == (0, [])

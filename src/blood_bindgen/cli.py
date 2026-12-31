@@ -11,6 +11,7 @@ import re
 import shlex
 import subprocess
 import sys
+import urllib.parse
 from collections import Counter
 from importlib.metadata import version
 
@@ -82,7 +83,7 @@ def arguments(argv):
         help="skip matching names, overriding --only (repeatable)",
     )
     c.add_argument(
-        "--format", choices=("json", "text", "markdown"), default="json", help="output format (default: json)"
+        "--format", choices=("json", "text", "markdown", "sarif"), default="json", help="output format (default: json)"
     )
     c.add_argument("-q", "--quiet", action="store_true", help="omit non-error output in text and Markdown modes")
     c.add_argument("--std", help="language standard of HEADER, such as c++20 or c23")
@@ -311,6 +312,31 @@ def format_check_markdown(report: dict, *, quiet: bool = False, fail_on_unchecke
     return ["### blood-bindgen check", *lines] if lines else []
 
 
+def format_check_sarif(report: dict, *, quiet: bool = False, fail_on_unchecked: bool = False) -> list[str]:
+    """One SARIF 2.1.0 log, for GitHub code scanning. It has what makes `check` fail, with or without `quiet`."""
+    unchecked = [e for e in report["unchecked"] if fail_on_unchecked and not e.get("allowed")]
+    results = []
+    for rule, entries in (("incorrect", report["incorrect"]), ("unchecked", unchecked)):
+        for entry in entries:
+            path = pathlib.Path(entry["file"])
+            uri = path.as_uri() if path.is_absolute() else urllib.parse.quote(path.as_posix())
+            place = {"artifactLocation": {"uri": uri}, "region": {"startLine": entry["line"]}}
+            message = {"text": f"{entry_name(entry)}: {_row(entry)[2]}"}
+            results.append(
+                {"ruleId": rule, "level": "error", "message": message, "locations": [{"physicalLocation": place}]}
+            )
+    says = {"incorrect": "Blood and C disagree", "unchecked": "The declaration could not be compared with C"}
+    rules = [{"id": rule, "shortDescription": {"text": text}} for rule, text in says.items()]
+    site = "https://github.com/DiegoCraft26/blood-bindgen"
+    driver = {"name": "blood-bindgen", "version": version("blood-bindgen"), "informationUri": site, "rules": rules}
+    schema = "https://json.schemastore.org/sarif-2.1.0.json"
+    log = {"$schema": schema, "version": "2.1.0", "runs": [{"tool": {"driver": driver}, "results": results}]}
+    return [json.dumps(log)]
+
+
+FORMATS = {"text": format_check_text, "markdown": format_check_markdown, "sarif": format_check_sarif}
+
+
 def main(argv=None):
     failure = None
     try:
@@ -331,7 +357,7 @@ def main(argv=None):
         result = {"ok": False, "error": failure.error, "details": failure.details, "fix": failure.fix}
     else:
         code = 1 if a.command == "check" and not result["ok"] else 0
-        write = {"text": format_check_text, "markdown": format_check_markdown}.get(getattr(a, "format", "json"))
+        write = FORMATS.get(getattr(a, "format", "json"))
     out_lines = write(result, quiet=a.quiet, fail_on_unchecked=a.fail_on_unchecked) if write else [json.dumps(result)]
     if out_lines and not say(sys.stdout, *out_lines):
         code = code or 2

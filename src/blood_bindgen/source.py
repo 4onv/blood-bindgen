@@ -17,7 +17,7 @@ TOKEN = re.compile(
     r"""|->|@?(?:r\#)?[A-Za-z_]\w*(?:\.(?:r\#)?[A-Za-z_]\w*)*|\d\w*|\S"""
 )
 # Names with a meaning of their own here: a struct of the file with one of them goes by its full name.
-BUILTIN = re.compile(r"[iu](8|16|32|64)|f32|f64|bool|C(Long|Size|Ssize|Off|ULong|Str|Fn)|(Mut)?Ptr|Option|Ctx")
+BUILTIN = re.compile(r"[iu](8|16|32|64)|f32|f64|bool|C(Long|Nfds|Size|Ssize|Off|ULong|Str|Fn)|(Mut)?Ptr|Option|Ctx")
 
 
 class Unreadable(Exception):
@@ -53,6 +53,7 @@ class Struct:
     problem: str = ""
     at: tuple = field(default=(), compare=False)  # the same struct in two files is still the same
     private: bool = False  # a field is `priv`, as in every handle that Blood passes by value in an Option
+    align: int = 1  # the least that `@align` asks for
 
 
 @dataclass
@@ -375,13 +376,15 @@ def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct], dict[str,
 
 
 def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct], enums: dict[str, Enum]):
-    layout, seen = "", set()  # the attributes of the declaration that follows them
+    layout, seen, align = "", set(), []  # the attributes of the declaration that follows them
     while t.peek():
         token = t.take()
         if token.startswith("@"):
             inside = t.block() if t.accept("(") else []
             if token == "@repr":  # "C , align ( 16 )" is not plain C
                 layout = " ".join(inside).removesuffix(" , nopad")
+            elif token == "@align":
+                align = inside
             else:
                 seen.add("off" if token == "@target" and off_system(inside) else token)
             continue
@@ -402,13 +405,15 @@ def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct
             functions += [] if "off" in seen else found
         elif token in COMPOSITES and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
             found, known = composite(t, token, layout), structs if token == "struct" else enums
-            if "@align" in seen and token == "struct":
-                found.problem = "@align changes its layout"
+            if align and token == "struct":
+                found.align = int(align[0]) if len(align) == 1 and re.fullmatch("[0-9]{1,9}", align[0]) else 0
+                if found.align.bit_count() != 1:
+                    found.problem = "@align without a power of two"
             if "off" not in seen:
                 if known.get(found.name, found) != found:
                     found.problem = "declared more than once, with differences"
                 known[found.name] = found
-        layout, seen = "", set()
+        layout, seen, align = "", set(), []
 
 
 def evaluated(t: Tokens, want: Type | None, scope: Scope | None = None) -> Value | None:
