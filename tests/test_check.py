@@ -1338,6 +1338,30 @@ def test_constants(blood, kind, tmp_path):
     assert code == (kind == "incorrect")
 
 
+def test_constant_from_relative_include(tmp_path):
+    (tmp_path / "h.h").write_text("")
+    (tmp_path / "g.h").write_text("#define K 3\n")
+    (tmp_path / "b.blood").write_text("const K: i32 = 4\n")
+    (tmp_path / "sub").mkdir()
+    for path in ("./g.h", "g.h", "sub/../g.h", tmp_path / "g.h"):
+        code, out, _ = cli("check", "h.h", "b.blood", "--include", path, cwd=tmp_path)
+        assert code == 1, (path, out)
+        assert [e["constant"] for e in out["incorrect"]] == ["K"], out
+        assert out["unchecked"] == []
+
+
+@pytest.mark.parametrize("header, path", [("h.h", "./include/../g.h"), ("include/h.h", "./include/g.h")])
+def test_unrelated_constant_in_include_stays_unchecked(tmp_path, header, path):
+    (tmp_path / "sdk/headers").mkdir(parents=True)
+    (tmp_path / "include").symlink_to(tmp_path / "sdk/headers", target_is_directory=True)
+    (tmp_path / header).write_text("")
+    (tmp_path / path).write_text("#define K 3\n")
+    (tmp_path / "b.blood").write_text("const K: i32 = 4\n")
+    code, out, _ = cli("check", header, "b.blood", "--include", path, cwd=tmp_path)
+    assert code == 0, out
+    assert [e["constant"] for e in out["unchecked"]] == ["K"], out
+
+
 def test_constants_with_trailing_semicolon(tmp_path):
     (tmp_path / "x.h").write_text(
         "#define PLAIN 42\n"

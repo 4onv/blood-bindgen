@@ -218,7 +218,11 @@ def constants(reader: Reader, ours: list[source.Constant]):
     else:
         cflags = [*reader.cflags, *(["-x", reader.language] if reader.language != "c" else [])]
         found, rejected = probes.evaluate_constants(reader.header, cflags, names)
-    values, folder = {c.name: c for c in found}, pathlib.Path(reader.header).parent
+    values = {c.name: c for c in found}
+    header = pathlib.Path(reader.header)
+    folder = header.parent.resolve()
+    # A symlink to or from an include directory must not make its siblings local.
+    local = header.parent.name != "include" and folder.name != "include"
     for c in ours:
         if c.name in rejected:
             yield c, "unchecked", {"why": rejected[c.name] if cpp else f"C: {rejected[c.name]}"}
@@ -236,9 +240,12 @@ def constants(reader: Reader, ours: list[source.Constant]):
             inside = cpp and exprs[c.name].count("::") > 1
             # A name such as `BUFSIZ` may come from any header that this one includes, and a macro `MAX` in a source
             # file is its own business. An enumerator of that file is not: a shim declares them for its callers.
-            near = file == reader.header or folder.name != "include" and pathlib.Path(file).parent == folder
-            enumerator = theirs[c.name].kind == K.ENUM_CONSTANT_DECL and file == reader.header
-            shared = enumerator or pathlib.Path(reader.header).suffix.lower() not in SOURCES
+            origin = pathlib.Path(file)
+            same_folder = origin.parent.resolve() == folder
+            same_file = same_folder and origin.name == header.name
+            near = same_file or local and same_folder
+            enumerator = theirs[c.name].kind == K.ENUM_CONSTANT_DECL and same_file
+            shared = enumerator or header.suffix.lower() not in SOURCES
             sure = near and not inside and shared
             if sure and not close(c, theirs_is):
                 yield c, "incorrect", {"differences": [differ]}

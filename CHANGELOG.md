@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` reports the same constant mismatch for relative and absolute `--include` paths (by @mmelika).
+
 ## 0.7.0
 
 - `verify` rejects wrong array lengths in struct fields, swapped callback arguments and a helper hidden in a comment.
