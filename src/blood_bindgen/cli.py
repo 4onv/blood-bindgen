@@ -269,13 +269,16 @@ def _visible_unchecked(report: dict, quiet: bool, fail_on_unchecked: bool) -> li
     return [e for e in report["unchecked"] if not e.get("allowed")] if fail_on_unchecked else []
 
 
+def _place(entry: dict) -> str:
+    return f"{entry['file']}:{entry['line']}"
+
+
 def format_check_text(report: dict, *, quiet: bool = False, fail_on_unchecked: bool = False) -> list[str]:
     unchecked = _visible_unchecked(report, quiet, fail_on_unchecked)
     lines = [
-        *(f"{e['file']}:{e['line']}: {entry_name(e)}: {'; '.join(e['differences'])}" for e in report["incorrect"]),
+        *(f"{_place(e)}: {entry_name(e)}: {'; '.join(e['differences'])}" for e in report["incorrect"]),
         *(
-            f"{e['file']}:{e['line']}: {entry_name(e)}: "
-            f"{'unchecked, allowed' if e.get('allowed') else 'unchecked'} ({e['why']})"
+            f"{_place(e)}: {entry_name(e)}: {'unchecked, allowed' if e.get('allowed') else 'unchecked'} ({e['why']})"
             for e in unchecked
         ),
     ]
@@ -284,8 +287,12 @@ def format_check_text(report: dict, *, quiet: bool = False, fail_on_unchecked: b
     return lines
 
 
-def _md_cell(text: str) -> str:
-    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+def _md_code(text: str) -> str:
+    """A code span for a cell: a file name or a string of the bindings may hold links, HTML or an @mention."""
+    text = re.sub(r"\r\n|\r|\n", " ", text).replace("|", "\\|")
+    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
+    pad = " " if len(fence) > 1 else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def format_check_markdown(report: dict, *, quiet: bool = False, fail_on_unchecked: bool = False) -> list[str]:
@@ -306,8 +313,7 @@ def format_check_markdown(report: dict, *, quiet: bool = False, fail_on_unchecke
             "| Declaration | Location | Differences |",
             "| --- | --- | --- |",
             *(
-                f"| `{_md_cell(entry_name(e))}` | `{_md_cell(e['file'])}:{e['line']}` "
-                f"| {_md_cell('; '.join(e['differences']))} |"
+                f"| {_md_code(entry_name(e))} | {_md_code(_place(e))} | {_md_code('; '.join(e['differences']))} |"
                 for e in report["incorrect"]
             ),
         ]
@@ -317,8 +323,8 @@ def format_check_markdown(report: dict, *, quiet: bool = False, fail_on_unchecke
             "| Declaration | Location | Reason |",
             "| --- | --- | --- |",
             *(
-                f"| `{_md_cell(entry_name(e))}` | `{_md_cell(e['file'])}:{e['line']}` "
-                f"| {_md_cell(e['why'])}{' (allowed)' if e.get('allowed') else ''} |"
+                f"| {_md_code(entry_name(e))} | {_md_code(_place(e))} "
+                f"| {_md_code(e['why'])}{' (allowed)' if e.get('allowed') else ''} |"
                 for e in unchecked
             ),
         ]

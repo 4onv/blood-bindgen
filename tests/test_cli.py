@@ -74,6 +74,31 @@ def test_generate_reports_counts_and_writes_the_package(header, tmp_path):
     assert report["skipped"] == [{"name": "log_all", "kind": "function", "why": "variadic"}]
 
 
+@pytest.mark.parametrize(
+    "link, target",
+    [
+        ("package.blood", "mine/file"),
+        ("package.blood", "mine/new"),
+        ("src/bindings.blood", "mine/new"),
+        ("src", "mine"),
+        ("native", "mine"),
+    ],
+)
+def test_generate_does_not_write_through_a_link(link, target, header, tmp_path):
+    """A folder of somebody else may hold links to files outside it."""
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine/file").write_text("mine\n")
+    header.write_text(HEADER + "extern int counter;\n")
+    command = ("generate", header, "--name", "geo", "--wrap", "-o", tmp_path / "out")
+    assert cli(*command)[0] == 0
+    path = tmp_path / "out" / link
+    shutil.rmtree(path) if path.is_dir() else path.unlink()
+    path.symlink_to(tmp_path / target)
+    code, out, _ = cli(*command)
+    assert (code, out["error"], out["details"]) == (2, "-o has symbolic links", [str(path)]), out
+    assert tree(tmp_path / "mine") == {"file": b"mine\n"}
+
+
 def test_generate_dry_run(header, tmp_path):
     code, out, _ = cli("generate", header, "--name", "geo", "--dry-run", cwd=tmp_path)
     assert code == 0
@@ -783,24 +808,42 @@ def test_format_check_markdown():
         "",
         "| Declaration | Location | Differences |",
         "| --- | --- | --- |",
-        r"| `bad_fn` | `a\|b.blood:12` | arg 1: i32 \| u32; return type differs |",
+        r"| `bad_fn` | `a\|b.blood:12` | `arg 1: i32 \| u32; return type differs` |",
         "",
         "| Declaration | Location | Reason |",
         "| --- | --- | --- |",
-        r"| `allowed_fn` | `b.blood:3` | a \| b c (allowed) |",
-        "| `MY_CONST` | `b.blood:7` | macro not scalar |",
+        r"| `allowed_fn` | `b.blood:3` | `a \| b c` (allowed) |",
+        "| `MY_CONST` | `b.blood:7` | `macro not scalar` |",
     ]
     assert format_check_markdown(report, quiet=True, fail_on_unchecked=True) == [
         "### blood-bindgen check",
         "",
         "| Declaration | Location | Differences |",
         "| --- | --- | --- |",
-        r"| `bad_fn` | `a\|b.blood:12` | arg 1: i32 \| u32; return type differs |",
+        r"| `bad_fn` | `a\|b.blood:12` | `arg 1: i32 \| u32; return type differs` |",
         "",
         "| Declaration | Location | Reason |",
         "| --- | --- | --- |",
-        "| `MY_CONST` | `b.blood:7` | macro not scalar |",
+        "| `MY_CONST` | `b.blood:7` | `macro not scalar` |",
     ]
+
+
+@pytest.mark.parametrize(
+    "text, cell",
+    [
+        ("[a](https://b.example) <img src=x> @c", "`[a](https://b.example) <img src=x> @c`"),
+        ("a` @c `b", "`` a` @c `b ``"),
+        ("```", "```` ``` ````"),
+        ("a\r\nb\rc\nd", "`a b c d`"),
+    ],
+)
+def test_markdown_shows_text_of_the_bindings_as_code(text, cell):
+    from blood_bindgen.cli import format_check_markdown
+
+    entry = {"file": text, "line": 1, "constant": "S", "differences": [text], "why": text}
+    lines = format_check_markdown({"correct": [], "incorrect": [entry], "unchecked": [entry]})
+    rows = [line for line in lines if line.startswith("| `S` |")]
+    assert len(rows) == 2 and all(row.endswith(f" | {cell} |") for row in rows), rows
 
 
 def test_check_format_markdown_cli(tmp_path):

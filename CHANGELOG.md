@@ -14,6 +14,10 @@
 - Keep surrounding text and Markdown code spans when dropping inline Doxygen raw-format blocks such as `@htmlonly` (by @jamalstingray).
 - `check` evaluates fields of named tuple constants such as `T.0` and `T.1` (by @mmelika).
 - `check` evaluates `minimum()`, `maximum()` and `round_ties_even()` on `f32` and `f64` constants (by @jamalstingray).
+- The GitHub Action no longer takes text of a header or a file name for a workflow command in its log.
+- `check --format markdown` and the summary of the GitHub Action show text of the bindings as code, so that it cannot add
+  links, HTML or mentions to a comment.
+- `generate` does not write through symbolic links in the folder of `-o`.
 
 ## 0.6.5
 

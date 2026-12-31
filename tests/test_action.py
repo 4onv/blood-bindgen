@@ -2,6 +2,7 @@
 
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -294,34 +295,34 @@ def test_only_and_exclude_inputs_and_separator(tmp_path):
     assert code_bad == 2 and any("only" in line for line in lines_bad), lines_bad
 
 
-def test_step_summary_normalizes_crlf_and_escapes_pipes(tmp_path):
-    """md_cell turns CRLF into one space (matching cli._md_cell) and still escapes pipes."""
-    pkg = tmp_path / "pkg" / "blood_bindgen"
-    pkg.mkdir(parents=True)
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    (pkg / "__main__.py").write_text(
-        "import json, sys\n"
-        "print(json.dumps({\n"
-        '    "ok": False,\n'
-        '    "correct": [],\n'
-        '    "incorrect": [{"file": "x.blood", "line": 2, "function": "a|b", '
-        '"differences": ["a\\r\\nb", "c\\rd", "e\\nf", "p|\\r\\nq"]}],\n'
-        '    "unchecked": [{"file": "x.blood", "line": 3, "constant": "C", '
-        '"why": "macro\\r\\nnot scalar | raw"}],\n'
-        "}))\n"
-        "sys.exit(1)\n",
-        encoding="utf-8",
-    )
+def test_text_of_a_pull_request_is_not_a_command(tmp_path):
+    """The runner reads commands from stdout and stderr: `::name::` at the start of a line, `##[name]` anywhere."""
+    (tmp_path / "x.h").write_text("int f(int a);\n")
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b/a\n::warning::1\r ::warning::2##[warning]3.blood").write_text("extern service L {\n    fn h()\n}\n")
     summary = tmp_path / "summary.md"
-    code, _ = step(
-        tmp_path,
-        "x.blood",
-        extra_env={"PYTHONPATH": str(tmp_path / "pkg"), "GITHUB_STEP_SUMMARY": str(summary)},
-    )
-    assert code == 1
-    lines = summary.read_text(encoding="utf-8").splitlines()
-    assert r"| `a\|b` | `x.blood:2` | a b; c d; e f; p\| q |" in lines, lines
-    assert r"| `C` | `x.blood:3` | macro not scalar \| raw |" in lines, lines
+    env = {**os.environ, "HEADER": "x.h", "BINDINGS": "b", "ARGS": "", "GITHUB_STEP_SUMMARY": str(summary)}
+
+    def output():
+        r = subprocess.run([sys.executable, STEP], cwd=tmp_path, env=env, capture_output=True, text=True)
+        lines = [line.strip() for line in (r.stdout + r.stderr).splitlines()]
+        return r.returncode, [x for x in lines if x.startswith("::") or "##[" in x], r.stdout + r.stderr
+
+    code, commands, text = output()
+    assert (code, commands) == (0, []) and "not checked: L.h (b/a" in text, text
+    assert "| `L.h` | `b/a ::warning::1  ::warning::2##[warning]3.blood:2` |" in summary.read_text()
+
+    (tmp_path / "x.h").write_text('_Static_assert(0, "a\\n::warning::1");\n#error ##[warning]2\n')
+    code, commands, text = output()
+    assert code == 2 and [x[:9] for x in commands] == ["::error::"], text
+
+
+def test_what_can_publish_is_pinned_and_alone():
+    text = (ROOT / ".github/workflows/publish.yml").read_text()
+    actions = re.findall(r"uses: (\S+)", text)
+    assert actions and all(re.search(r"@[0-9a-f]{40}$", x) for x in actions), actions
+    [job] = [x for x in re.split(r"\n(?=  \w+:\n)", text) if "id-token: write" in x]
+    assert "- run:" not in job and "checkout" not in job
 
 
 def test_std_and_struct_inputs_are_forwarded(tmp_path):

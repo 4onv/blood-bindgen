@@ -476,9 +476,12 @@ def publish(folder: pathlib.Path, files: dict[str, str]):
     """Write the package, but never over files that somebody else wrote."""
     if folder.exists() and not folder.is_dir():
         raise Failure("-o is not a folder", "pass a folder, new or not", [str(folder)])
+    paths = [folder / name for name in files]
+    if links := sorted({str(p) for path in paths for p in (path, path.parent) if p != folder and p.is_symlink()}):
+        raise Failure("-o has symbolic links", "delete them: generate would write where they point", links)
     bindings = folder / "src/bindings.blood"
     ours = bindings.is_file() and bindings.read_text(encoding="utf-8", errors="replace").startswith(GENERATED)
-    existing = [str(folder / name) for name in files if (folder / name).exists()]
+    existing = [str(path) for path in paths if path.exists()]
     if existing and not ours:
         raise Failure("-o has files that blood-bindgen did not generate", "pass another -o", existing)
     write(folder, files)

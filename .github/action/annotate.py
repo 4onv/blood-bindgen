@@ -2,9 +2,13 @@
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
+
+from blood_bindgen.cli import entry_name as name
+from blood_bindgen.cli import format_check_markdown
 
 
 def escape(text: str) -> str:
@@ -13,21 +17,19 @@ def escape(text: str) -> str:
 
 def annotation(level: str, entry: dict, text: str) -> str:
     # In a property, `:` and `,` have a meaning too.
-    file = escape(os.path.relpath(entry["file"])).replace(":", "%3A").replace(",", "%2C")
+    file = escape(entry["file"]).replace(":", "%3A").replace(",", "%2C")
     return f"::{level} file={file},line={entry['line']}::{escape(text)}"
 
 
-def name(entry: dict) -> str:
-    return entry.get("function") or entry.get("struct") or entry.get("enum") or entry["constant"]
+def inert(text: str) -> str:
+    """The runner obeys `::error::` at the start of any line and `##[error]` anywhere, and the text may come from a
+    header or a file name of a pull request."""
+    return re.sub(r"((?:^|[\r\n])\s*):(?=:)", r"\1: ", text).replace("##[", "## [")
 
 
 def fail(text: str, code: int = 2):
     print(f"::error::{escape(text)}")
     sys.exit(code)
-
-
-def md_cell(text: str) -> str:
-    return text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
 
 
 def write_output(out: dict):
@@ -41,40 +43,9 @@ def write_output(out: dict):
 
 
 def write_summary(out: dict):
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not path:
-        return
-    lines = [
-        "### blood-bindgen check",
-        "",
-        "| Status | Count |",
-        "| --- | ---: |",
-        *(f"| {k} | {len(out[k])} |" for k in ("correct", "incorrect", "unchecked")),
-    ]
-    if out["incorrect"]:
-        lines += [
-            "",
-            "| Declaration | Location | Differences |",
-            "| --- | --- | --- |",
-            *(
-                f"| `{md_cell(name(entry))}` | `{md_cell(os.path.relpath(entry['file']))}:{entry['line']}` "
-                f"| {md_cell('; '.join(entry['differences']))} |"
-                for entry in out["incorrect"]
-            ),
-        ]
-    if out["unchecked"]:
-        lines += [
-            "",
-            "| Declaration | Location | Reason |",
-            "| --- | --- | --- |",
-            *(
-                f"| `{md_cell(name(entry))}` | `{md_cell(os.path.relpath(entry['file']))}:{entry['line']}` "
-                f"| {md_cell(entry['why'])}{' (allowed)' if entry.get('allowed') else ''} |"
-                for entry in out["unchecked"]
-            ),
-        ]
-    with open(path, "a", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("\n".join(format_check_markdown(out)) + "\n")
 
 
 def main():
@@ -121,12 +92,15 @@ def main():
         *bindings,
         *options[end:],
     ]
-    r = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    r = subprocess.run(command, capture_output=True, text=True, errors="replace")
+    print(inert(r.stderr), end="", file=sys.stderr, flush=True)
     if not r.stdout.startswith("{"):  # `--help`, or libclang crashed
         fail(f"blood-bindgen check gave no result (exit code {r.returncode})")
     out = json.loads(r.stdout)
     if "error" in out:
         fail(". ".join([out["error"], *out["details"], out["fix"]]), r.returncode)
+    for entry in (*out["incorrect"], *out["unchecked"]):
+        entry["file"] = os.path.relpath(entry["file"])
     warn_on_unchecked = os.environ.get("WARN_ON_UNCHECKED", "").strip().lower() == "true"
     for entry in out["incorrect"]:
         print(annotation("error", entry, f"{name(entry)}: {'; '.join(entry['differences'])}"))
@@ -137,7 +111,7 @@ def main():
             print(annotation("warning", entry, f"{name(entry)}: {entry['why']}"))
         else:
             label = "not checked (allowed)" if entry.get("allowed") else "not checked"
-            print(f"{label}: {name(entry)} ({entry['file']}:{entry['line']}): {entry['why']}")
+            print(inert(f"{label}: {name(entry)} ({entry['file']}:{entry['line']}): {entry['why']}"))
     write_output(out)
     if os.environ.get("SUMMARY", "true").strip().lower() != "false":
         write_summary(out)
