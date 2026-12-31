@@ -227,10 +227,12 @@ def check(a) -> dict:
     pkg_config(a)
     report = module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct, a.std)
     names = [entry_name(entry) for kind in ("correct", "incorrect", "unchecked") for entry in report[kind]]
-    for option in ("only", "exclude"):
-        for pattern in dict.fromkeys(getattr(a, option)):
-            if not any(fnmatch.fnmatchcase(name, pattern) for name in names):
-                print(f"blood-bindgen: --{option} {pattern!r} matches nothing", file=sys.stderr)
+    if unmatched := [p for p in dict.fromkeys(a.only) if not any(fnmatch.fnmatchcase(n, p) for n in names)]:
+        details = [f"--only {p!r} matches nothing" for p in unmatched]
+        raise Failure("usage error", "run `blood-bindgen check --help`", details, code=2)
+    for pattern in dict.fromkeys(a.exclude):
+        if not any(fnmatch.fnmatchcase(name, pattern) for name in names):
+            print(f"blood-bindgen: --exclude {pattern!r} matches nothing", file=sys.stderr)
     if a.only or a.exclude:
         for kind in ("correct", "incorrect", "unchecked"):
             report[kind] = [

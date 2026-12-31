@@ -137,7 +137,8 @@ blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [-
   (repeatable) to accept known unchecked names while still failing on new unchecked entries and any `incorrect` entry.
 - `--only GLOB` (repeatable) makes `check` report only declarations whose names match, and `--exclude GLOB`
   (repeatable) skips matching declarations, overriding `--only`. Filtering happens before `--allow-unchecked` and
-  `--fail-on-unchecked` are evaluated, so a filtered-out incorrect declaration does not fail the check.
+  `--fail-on-unchecked` are evaluated, so a filtered-out incorrect declaration does not fail the check. An `--only`
+  pattern that matches nothing is a usage error (exit code 2).
 - `--std c23` reads the header as that standard of its language.
 - `check --format text` prints one line per problem instead of JSON, and `--format markdown`, tables for a pull request.
   With `-q` / `--quiet`, both show only declarations that fail the check, and nothing if it passes.

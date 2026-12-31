@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` fails with a usage error when an `--only` pattern matches nothing.
 - `check` reports the same constant mismatch for relative and absolute `--include` paths (by @mmelika).
 
 ## 0.7.0
