@@ -1223,3 +1223,12 @@ def test_html_br_line_breaks():
     assert doxygen.translated(["keep `<br>` literal"]) == ["keep `<br>` literal"]
     assert doxygen.translated(["```html", "a<br>b", "```"]) == ["```html", "a<br>b", "```"]
     assert doxygen.clean(["@code", "a<br/>b", "@endcode"]) == "```c\na<br/>b\n```"
+
+
+def test_html_inline_code_tags():
+    assert doxygen.translated(["Returns <tt>0</tt> on success."]) == ["Returns `0` on success."]
+    assert doxygen.translated(["Use <code>foo()</code> and <c>bar</c>."]) == ["Use `foo()` and `bar`."]
+    assert doxygen.translated(["Unmatched <tt>foo and <tt>bar</code>."]) == ["Unmatched <tt>foo and <tt>bar</code>."]
+    assert doxygen.translated(["keep `<tt>0</tt>` literal"]) == ["keep `<tt>0</tt>` literal"]
+    assert doxygen.translated(["```html", "<code>x</code>", "```"]) == ["```html", "<code>x</code>", "```"]
+    assert doxygen.clean(["@code", "<tt>x</tt>", "@endcode"]) == "```c\n<tt>x</tt>\n```"

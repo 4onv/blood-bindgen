@@ -159,6 +159,7 @@ INLINE = [
     (rf"(?<!\w){LINK}", target),
     (rf"(?<!\w){REF}", target),
     (r"\\([%#])", r"\1"),
+    (r"<(?P<tag>tt|code|c)>(.*?)</(?P=tag)>", r"`\2`"),
 ]
 
 
