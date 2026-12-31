@@ -1456,7 +1456,7 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
             continue
         if ch == ".":
             m = re.match(
-                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|ln|log2|log10|log1p|"
+                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|expm1|erf|erfc|ln|log2|log10|log1p|"
                 r"sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|"
                 r"fract|signum|min|max|hypot|copysign|clamp|pow|rem_euclid|lerp|fma|smoothstep|"
                 r"to_(?:[iu](?:8|16|32|64|size)|f32|f64))\s*\(",
@@ -1734,8 +1734,10 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                         raise ValueError
                     log_fn = {"ln": math.log, "log2": math.log2, "log10": math.log10}[name]
                     val = narrow(log_fn(val))
-                elif name in ("exp", "exp2"):
-                    exp_fn = math.exp if name == "exp" else math.exp2
+                elif name in ("erf", "erfc"):
+                    val = narrow(math.erf(val) if name == "erf" else math.erfc(val))
+                elif name in ("exp", "exp2", "expm1"):
+                    exp_fn = {"exp": math.exp, "exp2": math.exp2, "expm1": math.expm1}[name]
                     try:
                         val = narrow(exp_fn(val))
                     except OverflowError:
@@ -1961,6 +1963,9 @@ def _match_arms(tokens: list[str]) -> list[tuple[list[str], list[str]]] | None:
             depth -= 1
             if depth < 0:
                 return None
+        elif depth == 0 and tok == "if" and tokens[max(0, i - 2) : i] != ["=", ">"]:
+            # A guard can end in a literal. Do not mistake it for the arm's pattern.
+            return None
         elif depth == 0 and tok == "=" and i + 1 < len(tokens) and tokens[i + 1] == ">":
             arrows.append(i)
             i += 2
@@ -1978,7 +1983,14 @@ def _match_arms(tokens: list[str]) -> list[tuple[list[str], list[str]]] | None:
         if last < 0:
             return None
         start = last - 1 if last > 0 and tokens[last - 1] in ("-", "+") else last
+        while start > 0 and tokens[start - 1] == "|":
+            last = start - 2
+            if last < 0 or tokens[last] in ("|", ",", ">"):
+                return None
+            start = last - 1 if last > 0 and tokens[last - 1] in ("-", "+") else last
         starts.append(start)
+    if starts[0] != 0:
+        return None
     arms: list[tuple[list[str], list[str]]] = []
     for k, arrow in enumerate(arrows):
         end = starts[k + 1] if k + 1 < len(arrows) else len(tokens)
@@ -1992,6 +2004,17 @@ def _match_arms(tokens: list[str]) -> list[tuple[list[str], list[str]]] | None:
             return None
         arms.append((pattern, expr))
     return arms
+
+
+def _split_or_pattern(tokens: list[str]) -> list[list[str]]:
+    """Split an arm's pattern into its alternatives (`1i32 | 2i32`)."""
+    alternatives: list[list[str]] = [[]]
+    for tok in tokens:
+        if tok == "|":
+            alternatives.append([])
+        else:
+            alternatives[-1].append(tok)
+    return alternatives
 
 
 def _match_chosen(tokens: list[str]) -> list[str] | None:
@@ -2050,7 +2073,8 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
     if arms is None:
         return None
     cases: dict[object, list[str]] = {}
-    for pattern, expr in arms:
+    alternatives = [(pattern, expr) for alts, expr in arms for pattern in _split_or_pattern(alts)]
+    for pattern, expr in alternatives:
         if pattern == ["_"]:
             key: object = None
         elif cond_bool is not None:
