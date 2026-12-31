@@ -2526,6 +2526,11 @@ def test_const_references_earlier_consts(tmp_path):
     ), out
 
 
+def test_negative_constant_references():
+    constants = source.constants(["const LOW: i32 = -5i32\nconst FIRST: i32 = LOW\nconst HIGH: i32 = -LOW\n"])
+    assert [c.value for c in constants] == [-5, -5, 5]
+
+
 def test_check_float_exponent_underscores(tmp_path):
     """Decimal float constants with underscores in exponents are checked."""
     (tmp_path / "exp.h").write_text("#define BIG 1.0e10\n#define BIG_DEC 1000.0e10\n#define SMALL 1.0e-10\n")
@@ -3636,6 +3641,7 @@ def test_std_constants_and_unqualified_from_bits(kind, expr, expected):
         ("i32", "match true { true => 1, false => 0,}", 1),
         ("i32", "match true { yes => 1, false => 0 }", None),
         ("i32", "{ let a = 2; a + 3 }", 5),
+        ("i32", "{ let v = -3i32; v }", -3),
         ("i32", "{ let a = 2; let b = a * 3; a + b }", 8),
         ("i32", "{ let a: i32 = 2; a + 3 }", 5),
         ("f64", "{ let a: f64 = 1.5f64; a * 2.0f64 }", 3.0),
