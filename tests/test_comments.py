@@ -231,7 +231,29 @@ CASES = {
     ),
     "deprecated_no_comment": (
         '__attribute__((deprecated("use draw"))) int old_draw(int a);\n',
-        {"old_draw": "Deprecated."},
+        {"old_draw": "Deprecated: use draw"},
+    ),
+    "deprecated_macro": (
+        '#define OLD(name) __attribute__((deprecated("use " #name)))\n'
+        "/** Draws a line. */\nOLD(draw) void old(void);\nvoid old(void);\n",
+        {"old": "Draws a line.\nDeprecated: use draw"},
+    ),
+    "deprecated_empty_message": (
+        'void old(void) __attribute__((deprecated("")));\n',
+        {"old": "Deprecated."},
+    ),
+    "deprecated_line_break": (
+        'void old(void) __attribute__((deprecated("use\\ndraw")));\n',
+        {"old": "Deprecated: use draw"},
+    ),
+    "deprecated_already_documented": (
+        '/** @deprecated use draw instead. */\nvoid old(void) __attribute__((deprecated("use draw")));\n',
+        {"old": "Deprecated: use draw instead."},
+    ),
+    "deprecated_type_and_variable": (
+        'struct __attribute__((deprecated("use Point"))) Old { int x; };\n'
+        'extern int limit __attribute__((deprecated("use max")));\n',
+        {"Old": "Deprecated: use Point", "limit": "Deprecated: use max"},
     ),
     "deprecated_with_comment": (
         "/* Old. */\nvoid old(void) __attribute__((deprecated));\n",
@@ -244,6 +266,14 @@ CASES = {
     "deprecated_plain_note": (
         "/* Deprecated. */\nvoid old(void) __attribute__((deprecated));\n",
         {"old": "Deprecated."},
+    ),
+    "deprecated_bare_note_with_message": (
+        '/* Deprecated. */\nvoid old(void) __attribute__((deprecated("use g")));\n',
+        {"old": "Deprecated: use g"},
+    ),
+    "deprecated_keep_existing_explanation": (
+        '/* Deprecated. Use draw2 instead. */\nvoid old(void) __attribute__((deprecated("use g")));\n',
+        {"old": "Deprecated. Use draw2 instead."},
     ),
     "deprecated_with_replacement": (
         "/* Deprecated. Use draw2 instead. */\nvoid old(void) __attribute__((deprecated));\n",
