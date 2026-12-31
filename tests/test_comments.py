@@ -3,7 +3,7 @@
 import pytest
 from clang import cindex
 
-from blood_bindgen import comments
+from blood_bindgen import comments, doxygen
 
 
 def is_record(c):
@@ -448,7 +448,7 @@ def test_translated_italic(prefix, tag, source, expected):
     command = prefix + tag
     lines = source.replace("TAG", command).split("\n")
     expected_lines = expected.replace("TAG", command).split("\n")
-    assert comments.translated(lines) == expected_lines
+    assert doxygen.translated(lines) == expected_lines
 
 
 def test_the_last_define_wins(tmp_path):
@@ -479,21 +479,21 @@ def test_the_last_define_wins(tmp_path):
     ],
 )
 def test_internal_notes_dropped(lines, expected):
-    assert comments.translated(lines) == expected
+    assert doxygen.translated(lines) == expected
 
 
 def test_internal_notes_and_code_blocks():
     example = ["@code", "@internal", "x();", "@endinternal", "@endcode"]
     fence = "```c\n@internal\nx();\n@endinternal\n```"
-    assert comments.clean(["Public docs.", *example]) == f"Public docs.\n{fence}"
+    assert doxygen.clean(["Public docs.", *example]) == f"Public docs.\n{fence}"
     # A code block inside the notes goes with them, and does not end them.
-    assert comments.clean(["Public docs.", "@internal", *example, "secret", "@endinternal", "More."]) == (
+    assert doxygen.clean(["Public docs.", "@internal", *example, "secret", "@endinternal", "More."]) == (
         "Public docs.\nMore."
     )
 
 
 def test_section_headings():
-    assert comments.translated(
+    assert doxygen.translated(
         [
             "@section overview Overview",
             "@subsection usage Usage",
@@ -504,7 +504,7 @@ def test_section_headings():
         ]
     ) == ["## Overview", "### Usage", "#### Details", "## Intro", "### Setup", "#### Notes"]
     assert (
-        comments.clean(
+        doxygen.clean(
             [
                 "@section overview Overview",
                 "@code",
@@ -517,7 +517,7 @@ def test_section_headings():
 
 
 def test_anchor_and_headerfile_metadata_dropped():
-    assert comments.translated(
+    assert doxygen.translated(
         [
             "@headerfile foo.h",
             "\\headerfile bar.h",
@@ -527,7 +527,7 @@ def test_anchor_and_headerfile_metadata_dropped():
         ]
     ) == ["API docs."]
     assert (
-        comments.clean(
+        doxygen.clean(
             [
                 "@headerfile foo.h",
                 "@anchor my_id",
@@ -546,11 +546,11 @@ def test_anchor_and_headerfile_metadata_dropped():
 @pytest.mark.parametrize("command", ["noexcept", "noreturn", "nullptr"])
 def test_doxygen_n_commands_are_not_line_breaks(prefix, command):
     sentence = f"Before {prefix}{command} after."
-    assert comments.translated([f"{sentence}{prefix}nNext sentence."]) == [sentence, "Next sentence."]
+    assert doxygen.translated([f"{sentence}{prefix}nNext sentence."]) == [sentence, "Next sentence."]
 
 
 def test_doxygen_include_snippet_and_test_metadata_dropped_but_kept_in_code():
-    assert comments.translated(
+    assert doxygen.translated(
         [
             "@include ex.c",
             r"\include more.c",
@@ -562,7 +562,7 @@ def test_doxygen_include_snippet_and_test_metadata_dropped_but_kept_in_code():
         ]
     ) == ["API docs."]
     assert (
-        comments.clean(
+        doxygen.clean(
             [
                 "Summary.",
                 "@include outside.c",
@@ -581,74 +581,74 @@ def test_doxygen_include_snippet_and_test_metadata_dropped_but_kept_in_code():
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_images_and_dot_blocks(prefix):
     diagram = [f"{prefix}image html fig.png", f'{prefix}dot "Graph"', "digraph { A -> B }", f"{prefix}enddot"]
-    assert comments.translated(["Before.", *diagram, "After."]) == ["Before.", "After."]
-    assert comments.clean([*diagram, "@code", *diagram, "@endcode"]) == "\n".join(["```c", *diagram, "```"])
+    assert doxygen.translated(["Before.", *diagram, "After."]) == ["Before.", "After."]
+    assert doxygen.clean([*diagram, "@code", *diagram, "@endcode"]) == "\n".join(["```c", *diagram, "```"])
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_msc_blocks(prefix):
     block = [f"{prefix}msc", 'A -> B [label="hi"];', f"{prefix}endmsc"]
-    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
-    assert comments.translated([" ".join(block), "Summary."]) == ["Summary."]
-    assert comments.translated([f"{prefix}msc", "Still public."]) == [f"{prefix}msc", "Still public."]
-    assert comments.clean([*block, "@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    assert doxygen.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert doxygen.translated([" ".join(block), "Summary."]) == ["Summary."]
+    assert doxygen.translated([f"{prefix}msc", "Still public."]) == [f"{prefix}msc", "Still public."]
+    assert doxygen.clean([*block, "@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, fence]
-        assert comments.translated([*example, *block]) == example
+        assert doxygen.translated([*example, *block]) == example
 
 
 def test_doxygen_diagrams_leave_surrounding_docs_alone():
     lines = ["@dot", "digraph {}", "@enddot", "@note Read this.", r"  \dot digraph {} \enddot", "@dotfile graph.dot"]
-    assert comments.translated(lines) == ["Note: Read this."]
-    assert comments.translated(["@dot", "Still public."]) == ["@dot", "Still public."]
+    assert doxygen.translated(lines) == ["Note: Read this."]
+    assert doxygen.translated(["@dot", "Still public."]) == ["@dot", "Still public."]
 
 
 @pytest.mark.parametrize("fence", ["```", "~~~"])
 def test_diagrams_inside_markdown_examples(fence):
     example = [fence + "text", "@image html inside.png", "@dot", "digraph {}", "@enddot", fence]
-    assert comments.without_diagrams([*example, "@image html outside.png"]) == example
+    assert doxygen.without_diagrams([*example, "@image html outside.png"]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_display_math_blocks(prefix):
     block = [f"{prefix}f[", "x^2 + y^2 = z^2", f"{prefix}f]"]
-    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
-    assert comments.translated([f"{prefix}f[ x^2 {prefix}f]", "Summary."]) == ["Summary."]
-    assert comments.translated([f"{prefix}f[x^2{prefix}f]", "Summary."]) == ["Summary."]
-    assert comments.translated([f"{prefix}f[", "x^2", "Kept."]) == [f"{prefix}f[", "x^2", "Kept."]
-    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    assert doxygen.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert doxygen.translated([f"{prefix}f[ x^2 {prefix}f]", "Summary."]) == ["Summary."]
+    assert doxygen.translated([f"{prefix}f[x^2{prefix}f]", "Summary."]) == ["Summary."]
+    assert doxygen.translated([f"{prefix}f[", "x^2", "Kept."]) == [f"{prefix}f[", "x^2", "Kept."]
+    assert doxygen.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, fence]
-        assert comments.translated([*example, *block]) == example
+        assert doxygen.translated([*example, *block]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_inline_math(prefix):
     formula = f"{prefix}f$ x_0 {prefix}f$"
     gradient = f"{prefix}f$\\nabla f{prefix}f$"
-    assert comments.translated([f"Use {formula} and {gradient}."]) == ["Use `x_0` and `\\nabla f`."]
-    assert comments.translated([f"`{formula}`.", f"{formula} itself."]) == [
+    assert doxygen.translated([f"Use {formula} and {gradient}."]) == ["Use `x_0` and `\\nabla f`."]
+    assert doxygen.translated([f"`{formula}`.", f"{formula} itself."]) == [
         f"`{formula}`.",
         "`x_0` itself.",
     ]
     unmatched = f"An unmatched {prefix}f$x."
-    assert comments.translated([unmatched]) == [unmatched]
+    assert doxygen.translated([unmatched]) == [unmatched]
     empty = f"{prefix}f${prefix}f$"
-    assert comments.translated([f"{empty} and {formula}"]) == [f"{empty} and `x_0`"]
-    assert comments.clean(["@code", formula, "@endcode"]) == "\n".join(["```c", formula, "```"])
+    assert doxygen.translated([f"{empty} and {formula}"]) == [f"{empty} and `x_0`"]
+    assert doxygen.clean(["@code", formula, "@endcode"]) == "\n".join(["```c", formula, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", formula, fence]
-        assert comments.translated([*example, formula]) == [*example, "`x_0`"]
+        assert doxygen.translated([*example, formula]) == [*example, "`x_0`"]
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_inline_math_multiline(prefix):
     marker = f"{prefix}f$"
-    assert comments.translated([f"{marker} m_{{lcg}} =", f"2 {marker}, sets {marker} x_{{-r}} {marker}."]) == [
+    assert doxygen.translated([f"{marker} m_{{lcg}} =", f"2 {marker}, sets {marker} x_{{-r}} {marker}."]) == [
         "`m_{lcg} = 2`, sets `x_{-r}`."
     ]
     for blank in ("", "   "):
-        assert comments.translated([f"Unmatched {marker}x", blank, f"Next {marker}y{marker}."]) == [
+        assert doxygen.translated([f"Unmatched {marker}x", blank, f"Next {marker}y{marker}."]) == [
             f"Unmatched {marker}x",
             blank,
             "Next `y`.",
@@ -656,7 +656,7 @@ def test_doxygen_inline_math_multiline(prefix):
 
 
 def test_doxygen_inline_math_mixed_prefixes():
-    assert comments.translated([r"The size is @f$1@f$ and the rate is \f$r\f$."]) == [
+    assert doxygen.translated([r"The size is @f$1@f$ and the rate is \f$r\f$."]) == [
         "The size is `1` and the rate is `r`."
     ]
 
@@ -664,18 +664,18 @@ def test_doxygen_inline_math_mixed_prefixes():
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_latex_math_env_blocks(prefix):
     block = [f"{prefix}f{{eqnarray*}}{{", r"x &= 1 \\", f"{prefix}f}}"]
-    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
-    assert comments.translated([f"{prefix}f{{align}}{{ x = 1 {prefix}f}}", "Summary."]) == ["Summary."]
-    assert comments.translated([f"{prefix}f{{align}}{{x=1{prefix}f}}", "Summary."]) == ["Summary."]
-    assert comments.translated([f"{prefix}f{{align}}{{", "x = 1", "Kept."]) == [
+    assert doxygen.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert doxygen.translated([f"{prefix}f{{align}}{{ x = 1 {prefix}f}}", "Summary."]) == ["Summary."]
+    assert doxygen.translated([f"{prefix}f{{align}}{{x=1{prefix}f}}", "Summary."]) == ["Summary."]
+    assert doxygen.translated([f"{prefix}f{{align}}{{", "x = 1", "Kept."]) == [
         f"{prefix}f{{align}}{{",
         "x = 1",
         "Kept.",
     ]
-    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    assert doxygen.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, fence]
-        assert comments.translated([*example, *block]) == example
+        assert doxygen.translated([*example, *block]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
@@ -693,61 +693,61 @@ def test_doxygen_latex_math_env_blocks(prefix):
 def test_doxygen_raw_formats(prefix, tag, body):
     block = [f"{prefix}{tag}", body, f"{prefix}end{tag}"]
     inline = " ".join(block)
-    assert comments.translated([f"Sets {inline} the value."]) == ["Sets the value."]
-    assert comments.translated([f"{inline} After."]) == ["After."]
-    assert comments.translated([f"Before. {inline}"]) == ["Before."]
-    assert comments.translated([f"Keep {block[0]} raw"]) == [f"Keep {block[0]} raw"]
-    assert comments.translated([block[0], "Still public."]) == [block[0], "Still public."]
-    assert comments.clean(["@code", inline, "@endcode"]) == "\n".join(["```c", inline, "```"])
-    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
-    assert comments.translated([" ".join(block), "Summary."]) == ["Summary."]
-    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    assert doxygen.translated([f"Sets {inline} the value."]) == ["Sets the value."]
+    assert doxygen.translated([f"{inline} After."]) == ["After."]
+    assert doxygen.translated([f"Before. {inline}"]) == ["Before."]
+    assert doxygen.translated([f"Keep {block[0]} raw"]) == [f"Keep {block[0]} raw"]
+    assert doxygen.translated([block[0], "Still public."]) == [block[0], "Still public."]
+    assert doxygen.clean(["@code", inline, "@endcode"]) == "\n".join(["```c", inline, "```"])
+    assert doxygen.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert doxygen.translated([" ".join(block), "Summary."]) == ["Summary."]
+    assert doxygen.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, inline, fence]
-        assert comments.translated([*example, *block]) == example
+        assert doxygen.translated([*example, *block]) == example
 
 
 def test_inline_raw_formats_in_code_spans():
     line = "Use `@htmlonly` to `@endhtmlonly`."
-    assert comments.translated([line]) == [line]
+    assert doxygen.translated([line]) == [line]
     example = r"``\xmlonly `x` \endxmlonly``"
-    assert comments.translated([f"See {example} @htmlonly hidden @endhtmlonly here."]) == [f"See {example} here."]
+    assert doxygen.translated([f"See {example} @htmlonly hidden @endhtmlonly here."]) == [f"See {example} here."]
     lines = ["Use `this example:", "@htmlonly raw @endhtmlonly`."]
-    assert comments.translated(lines) == lines
-    assert comments.translated(["Keep @htmlonly and `@endhtmlonly`."]) == ["Keep @htmlonly and `@endhtmlonly`."]
+    assert doxygen.translated(lines) == lines
+    assert doxygen.translated(["Keep @htmlonly and `@endhtmlonly`."]) == ["Keep @htmlonly and `@endhtmlonly`."]
 
 
 def test_multiple_raw_formats_and_attached_end_commands():
     line = r"See \htmlonly&#x221E;\endhtmlonly infinity @xmlonly <x/>@endxmlonly."
-    assert comments.translated([line]) == ["See infinity."]
+    assert doxygen.translated([line]) == ["See infinity."]
 
 
 def test_doxygen_raw_formats_require_matching_end():
     lines = ["@htmlonly", "Still public.", "@endlatexonly", "More docs."]
-    assert comments.translated(lines) == lines
-    assert comments.translated([*lines, r"\latexonly", "raw", r"\endlatexonly"]) == lines
+    assert doxygen.translated(lines) == lines
+    assert doxygen.translated([*lines, r"\latexonly", "raw", r"\endlatexonly"]) == lines
     for tag in ("latexonly", "rtfonly", "docbookonly"):
-        assert comments.translated([f"@{tag}", "Summary."]) == [f"@{tag}", "Summary."]
-    assert comments.translated(["@htmlonly", "@dot", "digraph {}", "@enddot", "@endhtmlonly", "After."]) == ["After."]
+        assert doxygen.translated([f"@{tag}", "Summary."]) == [f"@{tag}", "Summary."]
+    assert doxygen.translated(["@htmlonly", "@dot", "digraph {}", "@enddot", "@endhtmlonly", "After."]) == ["After."]
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_license_and_name_metadata(prefix):
     tags = [f"{prefix}license MIT", f"{prefix}name Helpers"]
-    assert comments.translated([*tags, "Summary.", "@namespace api"]) == ["Summary."]
-    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    assert doxygen.translated([*tags, "Summary.", "@namespace api"]) == ["Summary."]
+    assert doxygen.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
 
 
 @pytest.mark.parametrize("fence", ["```", "~~~"])
 def test_license_and_name_inside_markdown_examples(fence):
     example = [fence + "text", "@license MIT", r"\name Helpers", fence]
-    assert comments.translated([*example, "@name Outside"]) == example
+    assert doxygen.translated([*example, "@name Outside"]) == example
 
 
 @pytest.mark.parametrize("fence", ["```", "~~~"])
 def test_license_and_name_literal_markdown_lines(fence):
     example = [fence, "@name Example @param x literal", r"\license MIT @ref xyz", fence]
-    assert comments.translated(["@license Outside", *example, "@name Outside"]) == example
+    assert doxygen.translated(["@license Outside", *example, "@name Outside"]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
@@ -758,8 +758,8 @@ def test_display_layout_markers_dropped_but_kept_in_code(prefix):
         f"{prefix}nosubgrouping",
         f"{prefix}tableofcontents",
     ]
-    assert comments.translated([*tags, "Summary."]) == ["Summary."]
-    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    assert doxygen.translated([*tags, "Summary."]) == ["Summary."]
+    assert doxygen.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
@@ -770,12 +770,12 @@ def test_doxygen_snippet_control_markers_dropped_but_kept_in_code(prefix):
         f"{prefix}skipline bar",
         f"{prefix}until baz",
     ]
-    assert comments.translated([*tags, f"{prefix}skipping kept", "Wait until ready.", "Summary."]) == [
+    assert doxygen.translated([*tags, f"{prefix}skipping kept", "Wait until ready.", "Summary."]) == [
         f"{prefix}skipping kept",
         "Wait until ready.",
         "Summary.",
     ]
-    assert comments.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
+    assert doxygen.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
         ["Summary.", "```c", *tags, "```", "More docs."]
     )
 
@@ -790,17 +790,17 @@ def test_doxygen_snippet_control_markers_kept_in_markdown_fences(fence):
         r"\until baz",
         fence,
     ]
-    assert comments.translated(["@dontinclude outside.c", *example, r"\until outside"]) == example
+    assert doxygen.translated(["@dontinclude outside.c", *example, r"\until outside"]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_visibility_markers_dropped_but_kept_in_code(prefix):
     tags = [f"{prefix}static", f"{prefix}private", f"{prefix}protected", f"{prefix}public"]
-    assert comments.translated([*tags, f"{prefix}static_note kept", "Summary."]) == [
+    assert doxygen.translated([*tags, f"{prefix}static_note kept", "Summary."]) == [
         f"{prefix}static_note kept",
         "Summary.",
     ]
-    assert comments.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
+    assert doxygen.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
         ["Summary.", "```c", *tags, "```", "More docs."]
     )
 
@@ -808,11 +808,11 @@ def test_doxygen_visibility_markers_dropped_but_kept_in_code(prefix):
 @pytest.mark.parametrize("fence", ["```", "~~~"])
 def test_doxygen_visibility_markers_kept_in_markdown_fences(fence):
     example = [fence + "text", "@static", r"\private", "@protected", r"\public", fence]
-    assert comments.translated(["@static", *example, r"\public"]) == example
+    assert doxygen.translated(["@static", *example, r"\public"]) == example
 
 
 def test_without_diagrams_drops_xmlonly_and_manonly_blocks():
-    from blood_bindgen.comments import without_diagrams
+    from blood_bindgen.doxygen import without_diagrams
 
     lines = [
         "Before",
@@ -907,18 +907,18 @@ def test_more_metadata_dropped_but_kept_in_code(prefix):
         f"{prefix}extended kept",
         f"{prefix}variables kept",
     ]
-    assert comments.translated([*tags, *keep, "Summary."]) == [*keep, "Summary."]
-    assert comments.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
+    assert doxygen.translated([*tags, *keep, "Summary."]) == [*keep, "Summary."]
+    assert doxygen.clean(["Summary.", *tags, "@code", *tags, "@endcode", "More docs."]) == "\n".join(
         ["Summary.", "```c", *tags, "```", "More docs."]
     )
     for fence in ("```", "~~~"):
         example = [fence + "text", *tags, fence]
-        assert comments.translated([*example, *tags]) == example
+        assert doxygen.translated([*example, *tags]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_more_title_translations(prefix):
-    assert comments.translated(
+    assert doxygen.translated(
         [
             f"{prefix}authors Alice, Bob",
             f"{prefix}maintainer Bob",
@@ -941,28 +941,28 @@ def test_more_title_translations(prefix):
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_external_diagram_files_dropped(prefix):
     tags = [f"{prefix}mscfile a.msc", f"{prefix}dotfile a.dot", f"{prefix}diafile a.dia"]
-    assert comments.translated([*tags, "Summary."]) == ["Summary."]
-    assert comments.translated([*tags, "@note kept"]) == ["Note: kept"]
-    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    assert doxygen.translated([*tags, "Summary."]) == ["Summary."]
+    assert doxygen.translated([*tags, "@note kept"]) == ["Note: kept"]
+    assert doxygen.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *tags, fence]
-        assert comments.translated([*example, *tags]) == example
+        assert doxygen.translated([*example, *tags]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_startuml_blocks(prefix):
     block = [f"{prefix}startuml", "A -> B", f"{prefix}enduml"]
-    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
-    assert comments.translated([f"{prefix}startuml A -> B {prefix}enduml", "Summary."]) == ["Summary."]
-    assert comments.translated([f"{prefix}startuml", "A -> B", "Kept."]) == [f"{prefix}startuml", "A -> B", "Kept."]
-    assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
+    assert doxygen.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert doxygen.translated([f"{prefix}startuml A -> B {prefix}enduml", "Summary."]) == ["Summary."]
+    assert doxygen.translated([f"{prefix}startuml", "A -> B", "Kept."]) == [f"{prefix}startuml", "A -> B", "Kept."]
+    assert doxygen.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, fence]
-        assert comments.translated([*example, *block]) == example
+        assert doxygen.translated([*example, *block]) == example
 
 
 def test_translated_prose_drops_callgraph_directives():
-    from blood_bindgen.comments import translated_prose
+    from blood_bindgen.doxygen import translated_prose
 
     lines = [
         "Summary.",
@@ -977,7 +977,7 @@ def test_translated_prose_drops_callgraph_directives():
 
 
 def test_without_diagrams_drops_startdot_blocks():
-    from blood_bindgen.comments import without_diagrams
+    from blood_bindgen.doxygen import without_diagrams
 
     lines = [
         "Before",
@@ -996,7 +996,7 @@ def test_without_diagrams_drops_startdot_blocks():
 
 
 def test_translated_prose_drops_qualifier_raisevalue_vhdlflow():
-    from blood_bindgen.comments import translated_prose
+    from blood_bindgen.doxygen import translated_prose
 
     assert translated_prose(["Keep", "@qualifier q", r"\raisevalue v", "@vhdlflow", "@qualifiers keep", "End"]) == [
         "Keep",
@@ -1006,7 +1006,7 @@ def test_translated_prose_drops_qualifier_raisevalue_vhdlflow():
 
 
 def test_without_diagrams_drops_secreflist_blocks():
-    from blood_bindgen.comments import without_diagrams
+    from blood_bindgen.doxygen import without_diagrams
 
     lines = [
         "Before",
@@ -1025,7 +1025,7 @@ def test_without_diagrams_drops_secreflist_blocks():
 
 
 def test_translated_prose_maps_throw_and_raises():
-    from blood_bindgen.comments import translated_prose
+    from blood_bindgen.doxygen import translated_prose
 
     assert translated_prose(["@throw std::bad_alloc OOM", r"\raises ValueError bad"]) == [
         "Throws: std::bad_alloc OOM",
@@ -1034,7 +1034,7 @@ def test_translated_prose_maps_throw_and_raises():
 
 
 def test_translated_prose_translates_arg_alias():
-    from blood_bindgen.comments import translated_prose
+    from blood_bindgen.doxygen import translated_prose
 
     assert translated_prose(["@arg x value", r"\arg y other", "@argument stays"]) == [
         "`x`: value",
@@ -1044,7 +1044,7 @@ def test_translated_prose_translates_arg_alias():
 
 
 def test_translated_prose_drops_refitem_and_emoji():
-    from blood_bindgen.comments import translated_prose
+    from blood_bindgen.doxygen import translated_prose
 
     assert translated_prose(["Keep", "@emoji :smile:", r"\refitem sec Label", "@emojis keep", "End"]) == [
         "Keep",
@@ -1054,7 +1054,7 @@ def test_translated_prose_drops_refitem_and_emoji():
 
 
 def test_translated_prose_headings_subsubsubsection_and_paragraph():
-    from blood_bindgen.comments import translated_prose
+    from blood_bindgen.doxygen import translated_prose
 
     assert translated_prose(["@subsubsubsection s4 Title", r"\paragraph p Heading"]) == [
         "##### Title",
@@ -1092,17 +1092,17 @@ def test_more_doxygen_metadata_and_headings(prefix):
         f"{prefix}lineinfo",
     ]
     keep = [f"{prefix}concepts kept", f"{prefix}showrefs_extra kept", f"{prefix}showdate_extra kept"]
-    assert comments.translated([*drop, *keep, "Summary."]) == [*keep, "Summary."]
-    assert comments.translated(
+    assert doxygen.translated([*drop, *keep, "Summary."]) == [*keep, "Summary."]
+    assert doxygen.translated(
         [
             f"{prefix}subparagraph p Title",
             f"{prefix}subsubparagraph s Title",
         ]
     ) == ["###### Title", "###### Title"]
-    assert comments.clean(["@code", *drop, "@endcode"]) == "\n".join(["```c", *drop, "```"])
+    assert doxygen.clean(["@code", *drop, "@endcode"]) == "\n".join(["```c", *drop, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *drop, fence]
-        assert comments.translated([*example, *drop]) == example
+        assert doxygen.translated([*example, *drop]) == example
 
 
 @pytest.mark.parametrize(
@@ -1111,15 +1111,15 @@ def test_more_doxygen_metadata_and_headings(prefix):
 )
 def test_mermaid_and_external_diagram_files(prefix):
     block = [f"{prefix}mermaid", "graph TD", f"{prefix}endmermaid"]
-    assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
-    assert comments.translated([f"{prefix}mermaid graph TD {prefix}endmermaid", "Summary."]) == ["Summary."]
-    assert comments.translated([f"{prefix}mermaid", "graph TD", "Kept."]) == [f"{prefix}mermaid", "graph TD", "Kept."]
+    assert doxygen.translated(["Before.", *block, "After."]) == ["Before.", "After."]
+    assert doxygen.translated([f"{prefix}mermaid graph TD {prefix}endmermaid", "Summary."]) == ["Summary."]
+    assert doxygen.translated([f"{prefix}mermaid", "graph TD", "Kept."]) == [f"{prefix}mermaid", "graph TD", "Kept."]
     tags = [f"{prefix}mermaidfile a.mmd", f"{prefix}plantumlfile a.puml"]
-    assert comments.translated([*tags, "Summary."]) == ["Summary."]
-    assert comments.clean(["@code", *block, *tags, "@endcode"]) == "\n".join(["```c", *block, *tags, "```"])
+    assert doxygen.translated([*tags, "Summary."]) == ["Summary."]
+    assert doxygen.clean(["@code", *block, *tags, "@endcode"]) == "\n".join(["```c", *block, *tags, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *block, *tags, fence]
-        assert comments.translated([*example, *block, *tags]) == example
+        assert doxygen.translated([*example, *block, *tags]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
@@ -1136,12 +1136,12 @@ def test_remaining_doxygen_entity_and_graph_markers(prefix):
         f"{prefix}hideinlinesource",
         f'{prefix}xrefitem alias "heading" "list"',
     ]
-    assert comments.translated([*tags, "Summary."]) == ["Summary."]
-    assert comments.translated([*tags, f"{prefix}records kept"]) == [f"{prefix}records kept"]
-    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    assert doxygen.translated([*tags, "Summary."]) == ["Summary."]
+    assert doxygen.translated([*tags, f"{prefix}records kept"]) == [f"{prefix}records kept"]
+    assert doxygen.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *tags, fence]
-        assert comments.translated([*example, *tags]) == example
+        assert doxygen.translated([*example, *tags]) == example
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
@@ -1158,13 +1158,13 @@ def test_doxygen_structural_and_conditional_directives(prefix):
         f"{prefix}else",
         f"{prefix}endif",
     ]
-    assert comments.translated([*tags, "content", "Summary."]) == ["content", "Summary."]
+    assert doxygen.translated([*tags, "content", "Summary."]) == ["content", "Summary."]
     keep = [f"{prefix}classified stays", f"{prefix}filename stays", f"{prefix}ifx stays", f"{prefix}elsewhere stays"]
-    assert comments.translated([*tags, *keep]) == keep
-    assert comments.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
+    assert doxygen.translated([*tags, *keep]) == keep
+    assert doxygen.clean(["@code", *tags, "@endcode"]) == "\n".join(["```c", *tags, "```"])
     for fence in ("```", "~~~"):
         example = [fence + "text", *tags, fence]
-        assert comments.translated([*example, *tags]) == example
+        assert doxygen.translated([*example, *tags]) == example
 
 
 @pytest.mark.parametrize(
@@ -1194,10 +1194,10 @@ def test_doxygen_structural_and_conditional_directives(prefix):
     ],
 )
 def test_block_and_inline_passes(source, expected):
-    assert comments.clean(source.split("\n")) == expected
+    assert doxygen.clean(source.split("\n")) == expected
 
 
 def test_each_command_has_one_meaning():
-    items, lines = comments.by_command(comments.ITEMS), comments.by_command(comments.LINES)
+    items, lines = doxygen.by_command(doxygen.ITEMS), doxygen.by_command(doxygen.LINES)
     assert not items.keys() & lines.keys()
-    assert not comments.DROPPED & comments.STARTS.keys()
+    assert not doxygen.DROPPED & doxygen.STARTS.keys()

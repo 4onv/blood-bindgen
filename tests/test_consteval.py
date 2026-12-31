@@ -40,21 +40,13 @@ VALUES = [
     ("u32", "(200u8 << 1).to_u32()", 144),
     ("i32", "1 << 31", -(2**31)),
     ("u8", "(0xFFu8 << 4u8) >> 4u8", 15),
-    ("u8", "1u8.leading_zeros()", 7),
-    ("u64", "16u64.trailing_zeros()", 4),
-    ("u32", "(~1u8.leading_zeros()).to_u32()", 248),
+    ("u32", "(~0x107u16.to_u8()).to_u32()", 248),
     ("bool", "1u8 < 256u32", True),
     ("bool", "1u32 << 3u32 == 8u32", True),
-    ("i32", "std.num.max((2i32 + 3i32) * 2i32, LOW)", 10),
     # Floats are rounded once, and to the type that they have at each step.
     ("f64", "1.0f32.to_f64() / 3.0", 1 / 3),
     ("f32", "9007199791611905i64.to_f32()", 9007200328482816.0),
-    ("f64", "0.1f64.fma(10.0f64, -1.0f64)", 2**-54),
     ("bool", "0.1f32 + 0.2f32 == 0.3f32", True),
-    ("f64", "(-0.5f64).ceil()", -0.0),
-    ("f64", "(0.0f64).min(-0.0f64)", -0.0),
-    ("f64", "(-0.0f64).max(0.0f64)", 0.0),
-    ("bool", "(0.0f64 / 0.0f64).min(1.0f64).is_nan()", False),
     ("u32", "-1.0f32.to_bits() & 0xFFFFFFFFu32", 0xBF800000),
     ("u32", "7u32 - 1.0f32.to_bits() % 5u32", 6),
     # `|` goes on with the line before, and so does a minus with a space after it.
@@ -68,9 +60,7 @@ REFUSED = [
     ("i32", "std.i32.MIN % -1"),
     ("i32", "1i32 << 2u8"),
     ("u32", "1u32 << 32u32"),
-    ("u32", "1u8.leading_zeros()"),
     ("u16", "ROW[3]"),
-    ("u8", "10u8.saturating_sub(20)"),
     ("u8", "MASK.to_u8()"),
     ("str", '"\\X41"'),
     ("i32", "match 3i32 { 1 => 1 }"),
@@ -145,14 +135,57 @@ def test_a_name_means_the_constant_of_its_namespace():
     ]
 
 
-def test_a_function_that_blood_computes_itself_is_not_compared(tmp_path):
-    """sinh(2) is 3.6268604078470186 in Blood, and 3.626860407847019 in most C libraries."""
-    (tmp_path / "m.h").write_text("#define S 3.626860407847019\n#define T 4.626860407847019\n#define ZERO 0.0\n")
-    text = "const S: f64 = 2.0f64.sinh()\nconst T: f64 = S + 1.0\nconst ZERO: f64 = 0.0f64.sinh()\n"
-    (tmp_path / "m.blood").write_text(text)
-    out = check(str(tmp_path / "m.h"), [str(tmp_path / "m.blood")], [], [], [], [])
-    assert [e["constant"] for e in out["unchecked"]] == ["S", "T"], out
-    assert ([e["constant"] for e in out["correct"]], out["incorrect"]) == (["ZERO"], [])
+# Blood has these methods too. `check` does not compute them: no bindings that we found use one.
+METHODS = [
+    (line.split(": ")[0], x)
+    for line in """
+u8: 1u8.wrapping_neg() 1u8.wrapping_add(1u8) 1u8.wrapping_sub(1u8) 1u8.wrapping_mul(1u8) 1u8.saturating_add(1u8)
+u8: 1u8.saturating_mul(1u8) 1u8.popcount() 1u8.leading_zeros() 1u8.trailing_zeros() 1u8.swap_bytes()
+u8: 1u8.reverse_bits() 1u8.rotate_left(1u8) 1u8.rotate_right(1u8) std.num.min(1u8,2u8) (-1i8).unsigned_abs()
+i32: 1i32.abs() -1i32.abs() 1i32.saturating_sub(1i32) std.num.max(1i32,2i32) std.num.clamp(1i32,2i32,3i32)
+bool: 1.0f64.is_nan() 1.0f64.is_infinite() 1.0f64.is_finite()
+f32: 1.5f32.abs() 4.0f32.sqrt() 2.0f32.sin() 2.0f32.pow(2.0f32)
+f64: 1.5f64.abs() 1.5f64.copysign(1.0) 1.5f64.signum() 1.5f64.min(2.0) 1.5f64.max(2.0) 1.5f64.minimum(2.0)
+f64: 1.5f64.maximum(2.0) 1.5f64.clamp(0.0,1.0) 4.0f64.sqrt() 1.5f64.fma(2.0,1.0) 1.5f64.rem_euclid(2.0)
+f64: 1.5f64.floor() 1.5f64.ceil() 1.5f64.trunc() 1.5f64.fract() 1.5f64.round() 1.5f64.round_ties_even()
+f64: 0.0f64.sin() 0.0f64.cos() 0.0f64.tan() 0.0f64.asin() 1.0f64.acos() 0.0f64.atan() 0.0f64.sinh() 0.0f64.cosh()
+f64: 0.0f64.tanh() 0.0f64.atan2(1.0) 3.0f64.hypot(4.0) 0.0f64.exp() 3.0f64.exp2() 0.0f64.expm1() 1.0f64.ln()
+f64: 8.0f64.log2() 100.0f64.log10() 0.0f64.log1p() 0.0f64.erf() 0.0f64.erfc() 2.0f64.pow(3.0) 8.0f64.cbrt()
+f64: 2.0f64.lerp(10.0,0.25) 0.0f64.smoothstep(1.0,0.5)
+""".strip().split("\n")
+    for x in line.split(" ")[1:]
+]
+WITH_ONE = [
+    ("i32", "FIRST + 1"),
+    ("i32", "1i32.abs() + 1"),
+    ("i32", "[1i32, 2i32.abs()][0]"),
+    ("u64", "[1i32.abs()].len()"),
+    ("i32", "if 1.0f64.is_finite() { 1 } else { 2 }"),
+    ("i32", "if true { 1i32.abs() } else { 2 }"),
+    ("i32", "match 1i32.abs() { 1i32 => 1, _ => 2 }"),
+    ("i32", "{ let a = 1i32.abs(); a }"),
+    ("i32", "1.5f64.floor().to_i32()"),
+    ("bool", "1i32.abs() == 1"),
+]
+
+
+def test_a_method_that_is_not_computed_is_unchecked(tmp_path):
+    """Never correct or incorrect, whatever C says, and nor is what uses it."""
+    rows = [("i32", "(-5i32).abs()"), *METHODS, *WITH_ONE]
+    names = ["FIRST", *(f"C{i}" for i in range(1, len(rows)))]
+    text = "".join(f"const {name}: {kind} = {x}\n" for name, (kind, x) in zip(names, rows, strict=True))
+    (tmp_path / "m.blood").write_text(text + "const LAST: i32 = 3\n")
+    for value in ("1", "1.5", "77"):
+        (tmp_path / "m.h").write_text("".join(f"#define {name} {value}\n" for name in names) + "#define LAST 3\n")
+        out = check(str(tmp_path / "m.h"), [str(tmp_path / "m.blood")], [], [], [], [])
+        assert [e["constant"] for e in out["unchecked"]] == names, out
+        assert ([e["constant"] for e in out["correct"]], out["incorrect"]) == (["LAST"], [])
+
+
+@needs_blood
+def test_blood_computes_what_check_does_not(tmp_path):
+    out = blood(tmp_path, written(METHODS) + 'test "value" {\n    assert C0 == C0\n}\n', "test")
+    assert out.startswith("0\n"), out
 
 
 def test_a_variant_is_not_a_string():

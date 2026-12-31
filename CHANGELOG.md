@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `check` no longer evaluates the numeric methods of Blood (`abs`, `max`, `sqrt`, `wrapping_add`...) or `std.num`: a constant that uses one is `unchecked`.
+- Internal: Doxygen translation moved to its own module (`doxygen.py`); no output changes.
 - `generate` names the C enum of a parameter in its documentation (by @wuqi296441342).
 - Internal: shared last-row, pointer and filter helpers; no output changes.
 - `verify` accepts correct bindings when two C functions share a symbol through `__asm__` or a macro.

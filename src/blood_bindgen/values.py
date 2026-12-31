@@ -152,8 +152,6 @@ def constants(reader: Reader, ours: list[source.Constant]):
             yield c, "unchecked", {"why": rejected[c.name] if cpp else f"C: {rejected[c.name]}"}
         elif c.name in values and c.value is None:
             yield c, "unchecked", {"why": "the value in Blood is not a literal of its type"}
-        elif c.name in values and not c.exact:
-            yield c, "unchecked", {"why": "Blood has its own code for this function: the last bit may differ"}
         elif c.name in values:
             theirs_is, file = values[c.name], theirs[c.name].location.file.name
             if same_value(c, theirs_is):

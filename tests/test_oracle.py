@@ -44,26 +44,8 @@ const X: i32 = ~5  // -6
 const X: i32 = -2147483648i32  // -2147483648
 const X: i32 = std.i32.MIN + 1  // -2147483647
 const X: i64 = std.i32.MAX.to_i64() + 1  // 2147483648
-const X: u8 = 200u8.wrapping_add(100)  // 44
-const X: i8 = (-128i8).wrapping_sub(1)  // 127
-const X: i32 = std.i32.MAX.wrapping_mul(3)  // 2147483645
-const X: i8 = (-128i8).wrapping_neg()  // -128
-const X: u8 = 200u8.saturating_add(100)  // 255
-const X: u32 = 10u32.saturating_sub(20)  // 0
-const X: i8 = (-100i8).saturating_mul(2)  // -128
-const X: u8 = 0x81u8.rotate_left(9)  // 3
-const X: i8 = (-127i8).rotate_right(1)  // -64
-const X: u32 = 0x12345678u32.swap_bytes()  // 2018915346
-const X: i16 = 1i16.reverse_bits()  // -32768
-const X: u8 = 255u8.popcount()  // 8
-const X: u32 = 8u32.leading_zeros()  // 28
-const X: u32 = 0u32.trailing_zeros()  // 32
-const X: i32 = (-5i32).abs()  // 5
-const X: i32 = -5i32.abs()  // 5
-const X: i32 = -(5i32).abs()  // -5
-const X: u32 = (-5i32).unsigned_abs()  // 5
-const X: i32 = std.num.clamp(9i32, 0i32, 5i32)  // 5
-const X: i32 = std.num.max(3i32, std.num.min(9i32, 7i32))  // 7
+const X: i32 = -5i32.to_u8().to_i32()  // 251
+const X: i32 = -(5i32).to_u8().to_i32()  // -5
 const X: u8 = 300i32.to_u8()  // 44
 const X: i32 = 200u8.to_i8().to_i32()  // -56
 const X: u64 = (-1i32).to_u64()  // 18446744073709551615
@@ -95,15 +77,6 @@ const X: f64 = -5.5 % 2.0  // -1.5
 const X: f64 = 1.0 / 3.0  // 0.3333333333333333
 const X: f64 = std.f64.PI / 180.0  // 0.017453292519943295
 const X: f32 = std.f32.MAX  // 3.4028234663852886e+38
-const X: f64 = 2.5f64.round()  // 3.0
-const X: f64 = 2.5f64.round_ties_even()  // 2.0
-const X: f64 = (-0.4f64).round()  // -0.0
-const X: f64 = -1.9f64.ceil()  // -1.0
-const X: f64 = -(1.9f64).ceil()  // -2.0
-const X: f64 = 2.0f64.sqrt()  // 1.4142135623730951
-const X: f64 = 3.0f64.hypot(4.0)  // 5.0
-const X: f64 = 1.0f64.copysign(-0.0)  // -1.0
-const X: f64 = (-5.5f64).rem_euclid(2.0)  // 0.5
 const X: bool = 1i32 | 2 == 3  // true
 const X: bool = true || false && false  // true
 const X: bool = !true == false  // true
@@ -113,7 +86,7 @@ const X: bool = 200u8 == 200u64  // true
 const X: bool = 0.1f64 + 0.2f64 == 0.3f64  // false
 const X: bool = std.f64.NAN != std.f64.NAN  // true
 const X: bool = std.f64.INFINITY > std.f64.MAX  // true
-const X: bool = (0.0f64 / 0.0).is_nan()  // true
+const X: bool = (0.0f64 / 0.0) != 0.0f64  // true
 const X: i32 = if 1i32 > 2 { 1 } else if true { 2 } else { 3 }  // 2
 const X: i32 = (if false { 1 } else { 2 }) + 3  // 5
 const X: i32 = 1 + if false { 1 } else { 2 } * 3  // 7
@@ -128,17 +101,17 @@ const X: str = "q\"\\\t\0\x41\u{e9}$$"  // 'q"\\\t\x00A\xe9$'
 const X: str = r"a\n$b"  // 'a\\n$b'
 const X: str = r#"a"b"#  // 'a"b'
 const A: str = "é"; const X: u64 = A.len()  // 2
-const A: i32 = -5; const X: i32 = -A.abs()  // -5
+const A: i32 = -5; const X: i32 = -A.to_u8().to_i32()  // -251
 const A: i32 = -5; const X: i32 = - A  // 5
 const A: u8 = 0x0F; const X: u32 = (~A).to_u32()  // 240
 const A: u32 = 1 << 0; const B: u32 = 1 << 1; const X: u32 = A | B  // 3
 const A: f32 = 0.1; const B: f32 = 0.2; const X: f32 = A + B  // 0.30000001192092896
 const A: [i32; 3] = [1, -2, 3]; const X: i32 = -A[1 + 1]  // -3
-const A: [i32; 3] = [1, -2, 3]; const X: i32 = -A[1].abs()  // -2
+const A: [i32; 3] = [1, -2, 3]; const X: i32 = -A[1].to_u8().to_i32()  // -254
 const A: [i32; 3] = [7; 3]; const X: i32 = A[2]  // 7
 const A: [i32; 3] = [1, 2, 3]; const X: u64 = A.len()  // 3
 const X: i32 = [1i32, 2i32, 3i32][1]  // 2
-const A: (f64, i32) = (0.1, -2); const X: i32 = -A.1.abs()  // -2
+const A: (f64, i32) = (0.1, -2); const X: i32 = -A.1.to_u8().to_i32()  // -254
 const X: i32 = (1i32, 2i32).1  // 2
 struct P { x: i32, y: i32 } const A: P = P { x: 1, y: 2 }; const X: i32 = A.x - A.y  // -1
 struct P { x: i32, y: i32 } const X: i32 = P { x: 1, y: 2 }.y  // 2
@@ -151,7 +124,6 @@ const X: i32 = 5u8  // refused
 const X: i32 = 1.5  // refused
 const X: u8 = 200u8 + 100u8  // refused
 const X: i32 = 1 / 0  // refused
-const X: i32 = std.i32.MIN.abs()  // refused
 const X: u32 = 1 << 32  // refused
 const X: u32 = 1u32 + 1u64  // refused
 const X: i32 = 1 +  // refused
@@ -175,16 +147,9 @@ const X: u32 = ~6 / 209i64.to_u32()  // 20550082
 const A: u32 = 0xFFFF_FFFF; const X: bool = A == ~0  // true
 const X: bool = 21845u16 / 34 > ~15  // false
 const X: bool = { let a = 200u8; ~a == 55 }  // true
-const X: i32 = -std.i32.MAX.abs()  // -2147483647
-const X: f64 = -std.f64.MAX.abs()  // -1.7976931348623157e+308
-const X: i32 = -std.num.max(3i32, 4i32).abs()  // -4
-struct P { x: i32 } const A: P = P { x: 5 }; const X: i32 = -A.x.abs()  // -5
-const X: f64 = (-0.5f64).ceil()  // -0.0
-const X: f64 = (-0.5f64).trunc()  // -0.0
-const X: f32 = (-0.0f32).floor()  // -0.0
-const X: f64 = (-0.0f64).fract()  // 0.0
-const X: f64 = (-0.0f64).max(0.0)  // 0.0
-const X: f64 = 0.0f64.min(-0.0)  // -0.0
+const X: i64 = -std.i32.MAX.to_i64()  // -2147483647
+const X: f64 = -std.f32.MAX.to_f64()  // -3.4028234663852886e+38
+struct P { x: i32 } const A: P = P { x: -5 }; const X: i32 = -A.x.to_u8().to_i32()  // -251
 const X: f32 = 9007199791611905u64.to_f32()  // 9007200328482816.0
 const X: f32 = 9007199791611905i64.to_f32()  // 9007200328482816.0
 const X: u32 = (0u8 - 5u8).to_u32()  // refused
@@ -196,8 +161,6 @@ const X: i16 = -32768i16 % -1i16  // refused
 const X: i32 = { let a = 200u8; let b = 100u8; (a + b).to_i32() }  // refused
 const X: i32 = 0xff_  // refused
 const X: i32 = 1_  // refused
-const X: u32 = 8u8.leading_zeros()  // refused
-const X: u8 = 10u8.saturating_sub(20)  // refused
 const X: str = "\xff"  // refused
 const X: str = "\X41"  // refused
 const X: str = "\u{d800}"  // refused
@@ -214,7 +177,6 @@ const X: str = "from $5"  // 'from $5'
 const X: str = ("a")  // 'a'
 const X: u32 = ~0  // 4294967295
 const X: i32 = 1 << 31  // -2147483648
-const X: u8 = 8u8.leading_zeros()  // 4
 const X: i32 = match 5i32 { 5 => 1, _ => 2 }  // 1
 const X: bool = "a" == "a"  // true
 const X: bool = 1i32 < 2 == true  // true
@@ -223,20 +185,10 @@ const X: i32 = if true { 1 } else  // refused
 
 # What is wrong today. Each group is one mistake: remove it from here, into CORRECT, when it is fixed.
 WRONG = {
-    "Python's math is not Blood's: the last bit differs": r"""
-const X: f32 = 0.3f32.exp()  // 1.3498587608337402
-const X: f64 = 0.5f64.exp2()  // 1.414213562373095
-const X: f64 = 0.5f64.cbrt()  // 0.7937005259840997
-const X: f64 = 0.5f64.pow(0.3)  // 0.8122523963562355
-const X: f64 = (-3.7f64).lerp(0.0, -2.5)  // -12.950000000000001
-""",
-    "Blood has no such method, operator or literal": r"""
+    "Blood has no such operator or literal": r"""
 const X: i32 = 300 as i32  // refused
 const X: i32 = +5  // refused
 const X: f64 = 0x1.8p1  // refused
-const X: u32 = 8i32.trailing_zeros()  // refused
-const X: i16 = 1i16.swap_bytes()  // refused
-const X: u8 = (-128i8).unsigned_abs()  // refused
 """,
     "Blood does not mix these types": r"""
 const X: f32 = 7  // refused
@@ -253,11 +205,11 @@ const X: f64 = 0.0 / 0.0  // nan
 const X: bool = 0.1f32 == 0.1  // true
 const A: (i32, (i32, i32)) = (5, (6, 7)); const X: i32 = A.1.0  // 6
 const X: u32 = std.u32.popcount(7)  // 3
+const X: i32 = (-5i32).abs()  // 5
+const X: i32 = std.num.max(3i32, 4i32)  // 4
+const X: f64 = 2.0f64.sqrt()  // 1.4142135623730951
 const X: u64 = std.mem.size_of<u32>()  // 4
 fn f(x: i32) -> i32 { x * 2 } const X: i32 = f(3)  // 6
-""",
-    "it raises an exception": r"""
-const X: f64 = 10.0f64.pow(400.0)  // inf
 """,
 }
 

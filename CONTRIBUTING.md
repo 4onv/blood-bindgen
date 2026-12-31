@@ -64,6 +64,7 @@ To add a library, add a line to `tests/libraries.txt` and its package to `tests/
 | `model.py` | What the header declares |
 | `names.py` | Names everything in Blood, without collisions |
 | `comments.py` | Finds the comment of each declaration |
+| `doxygen.py` | Turns a comment and its Doxygen commands into Markdown |
 | `wrap.py` | The C wrappers of `--wrap` |
 | `blood.py` | Blood's syntax and command line |
 | `verify.py` | `verify`: runs the checks of a generated package |

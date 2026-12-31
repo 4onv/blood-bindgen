@@ -2444,135 +2444,29 @@ def test_float_remainder_constants(kind, expr, expected):
     assert constant.value == expected
 
 
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("f64", "(-1.5f64).abs()", 1.5),
-        ("f64", "1.9f64.floor()", 1.0),
-        ("f64", "1.1f64.ceil()", 2.0),
-        ("f64", "(-1.9f64).ceil()", -1.0),
-        ("f64", "-1.9f64.ceil()", -1.0),
-        ("f64", "-(1.9f64).ceil()", -2.0),
-        ("f64", "-1.5f64.abs()", 1.5),
-        ("f64", "-(1.5f64).abs()", -1.5),
-        ("f64", "1.0f64 - 1.5f64.abs()", -0.5),
-        ("f64", "1.0f64 - -1.5f64.abs()", -0.5),
-        ("f64", "2.0f64 * -1.5f64.abs()", 3.0),
-        ("f64", "(-1.2f64).floor().abs()", 2.0),  # chaining
-        ("f32", "(-1.5f32).abs()", 1.5),
-        ("f64", "1.0 + 2.9f64.floor()", 3.0),
-        ("f64", "(1.0 + 2.9f64).floor()", 3.0),
-        ("f64", "1.5f64.abs(1)", None),  # wrong arity stays unchecked
-        ("f64", "1.5f64.unsupported()", None),
-        ("f64", "1.5f64.abs", None),
-        ("f64", "1.5f64.round()", 2.0),
-        ("f64", "2.5f64.round()", 3.0),  # half away from zero (not banker's rounding)
-        ("f64", "(-1.5f64).round()", -2.0),
-        ("f64", "(-2.5f64).round()", -3.0),
-        ("f64", "0.49999999999999994f64.round()", 0.0),
-        ("f64", "2.5f64.round_ties_even()", 2.0),
-        ("f64", "3.5f64.round_ties_even()", 4.0),
-        ("f32", "(-2.5f32).round_ties_even()", -2.0),
-        ("f64", "2.5f64.round_ties_even(1)", None),
-        ("f64", "1.9f64.trunc()", 1.0),
-        ("f64", "(-1.9f64).trunc()", -1.0),
-        ("f64", "4.0f64.sqrt()", 2.0),
-        ("f64", "0.0f64.sqrt()", 0.0),
-        ("f64", "-4.0f64.sqrt()", None),
-        ("f64", "-(4.0f64).sqrt()", -2.0),
-        ("f64", "(-4.0f64).sqrt()", None),  # negative sqrt is NaN -> unchecked
-        ("f32", "2.0f32.sqrt()", 1.4142135381698608),  # f32 narrowing
-        ("f64", "(-2.5f64).round().abs().sqrt().trunc()", 1.0),  # chaining
-        ("f64", "1.5f64.round(1)", None),  # wrong arity
-        ("f64", "1.5f64.trunc(1)", None),
-        ("f64", "4.0f64.sqrt(2)", None),
-        ("f64", "4.0f64.sqrt", None),  # missing parentheses
-    ],
-)
-def test_float_method_constants(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr}\n"])
-    assert constant.value == expected
-
-
-def test_float_method_signed_receivers():
+def test_method_signed_receivers():
     constants = source.constants(
         [
-            "const X: f64 = 1.5f64;\n"
-            "const NAME: f64 = -X .abs();\n"
-            "const LITERAL: f64 = - 1.5f64.abs();\n"
-            "const DOMAIN: bool = -4.0f64.sqrt().is_nan();\n"
+            "const X: i32 = 5i32;\n"
+            "const NAME: i32 = -X .to_u8().to_i32();\n"
+            "const LITERAL: i32 = - 5i32.to_u8().to_i32();\n"
+            "const PARENS: i32 = -(5i32).to_u8().to_i32();\n"
         ]
     )
-    assert [c.value for c in constants] == [1.5, -1.5, 1.5, 1]
+    assert [c.value for c in constants] == [5, -5, 251, -5]
 
 
-def test_float_method_on_signed_alias():
+def test_method_on_signed_alias():
     constants = source.constants(
         [
             "const X: f64 = -1.5f64;\n"
             "const A: f64 = X;\n"
-            "const C: f64 = A .ceil();\n"
+            "const C: i32 = A .to_i32();\n"
             "const B: f64 = -X;\n"
-            "const D: f64 = B .ceil();\n"
+            "const D: i32 = B .to_i32();\n"
         ]
     )
-    assert [c.value for c in constants] == [-1.5, -1.5, -1.0, 1.5, 2.0]
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("f64", "1.0f64.min(2.0f64)", 1.0),
-        ("f64", "1.0f64.max(2.0f64)", 2.0),
-        ("f64", "2.5f64.min(-3.5f64)", -3.5),
-        ("f64", "(-2.5f64).max(-3.5f64)", -2.5),
-        ("f64", "-1.0f64.max(2.0f64)", 2.0),
-        ("f64", "-(1.0f64).max(2.0f64)", -2.0),
-        ("f64", "(-1.0f64).max(2.0f64)", 2.0),
-        ("f64", "1.0f64.min(2.0f64 + 3.0f64).max(0.5f64)", 1.0),  # expression arg and chaining
-        ("f64", "1.0f64.max(2.0f64.min(1.5f64))", 1.5),  # nested
-        ("f32", "1.0f32.min(2.0f32)", 1.0),
-        ("f32", "1.0f32.max(0.1f32)", 1.0),
-        ("f32", "0.1f32.min(0.2f32)", 0.10000000149011612),
-        ("f64", "1.0f64.min()", None),  # wrong arity
-        ("f64", "1.0f64.max(2.0f64, 3.0f64)", None),  # wrong arity
-        ("f64", "1.0f64.min(2.0f32)", None),  # mismatched suffixes
-        ("f32", "1.0f32.max(1e39f32)", None),  # overflows f32 to inf
-        ("f64", "1.0f64.min(1.0f64 / 0.0f64)", None),  # non-finite arg
-        ("f64", "1.5f64.minimum(2.5f64)", 1.5),
-        ("f64", "1.5f64.maximum(2.5f64)", 2.5),
-        ("f32", "0.2f32.minimum(0.1f32)", 0.10000000149011612),
-        ("f32", "1.5f32.maximum(2.5f32).round_ties_even()", 2.0),
-        ("f64", "1.0f64.minimum(2.0f32)", None),
-        ("f64", "1.0f64.maximum()", None),
-    ],
-)
-def test_float_min_max_constants(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr}\n"])
-    assert constant.value == expected
-
-
-@pytest.mark.parametrize("method", ["minimum", "maximum"])
-def test_float_method_nan_operands(method):
-    constants = source.constants(
-        [
-            f"const L: bool = (0.0f64 / 0.0f64).{method}(1.0f64).is_nan();\n"
-            f"const R: bool = 1.0f32.{method}(0.0f32 / 0.0f32).is_nan();\n"
-        ]
-    )
-    assert [c.value for c in constants] == [1, 1]
-
-
-def test_float_method_signed_zeros():
-    constants = source.constants(
-        [
-            "const LO: f64 = 0.0f64.minimum(-0.0f64);\n"
-            "const HI: f64 = (-0.0f64).maximum(0.0f64);\n"
-            "const HALF: f32 = (-0.5f32).round_ties_even();\n"
-        ]
-    )
-    assert [c.value for c in constants] == [0.0, 0.0, 0.0]
-    assert [math.copysign(1, c.value) for c in constants] == [-1, 1, -1]
+    assert [c.value for c in constants] == [-1.5, -1.5, -1, 1.5, 1]
 
 
 def test_int_comparison_constants(tmp_path):
@@ -2628,20 +2522,19 @@ def test_bool_comparison_constants(tmp_path):
 def test_integer_references_preserve_the_declared_type(tmp_path):
     header = tmp_path / "mask.h"
     header.write_text(
-        "#define MASK 0xF0\n#define INV ((unsigned char)~MASK)\n#define REVERSED 15\n"
-        "#define NEG (-1)\n#define ALIAS NEG\n#define MAGNITUDE 1\n"
+        "#define MASK 0xF0\n#define INV ((unsigned char)~MASK)\n"
+        "#define NEG (-1)\n#define ALIAS NEG\n#define BYTE ((unsigned char)ALIAS)\n"
     )
     bindings = (
         "const MASK: u8 = 0xF0u8\n"
         "const INV: u32 = (~MASK).to_u32()\n"
-        "const REVERSED: u8 = MASK.reverse_bits()\n"
         "const NEG: i8 = -1i8\n"
         "const ALIAS: i8 = NEG\n"
-        "const MAGNITUDE: u8 = ALIAS.unsigned_abs()\n"
+        "const BYTE: u8 = ALIAS.to_u8()\n"
     )
     code, out = check(tmp_path, bindings, header)
     assert code == 0, out
-    assert [e["constant"] for e in out["correct"]] == ["MASK", "INV", "REVERSED", "NEG", "ALIAS", "MAGNITUDE"]
+    assert [e["constant"] for e in out["correct"]] == ["MASK", "INV", "NEG", "ALIAS", "BYTE"]
     assert out["incorrect"] == out["unchecked"] == []
 
 
@@ -2697,194 +2590,6 @@ def test_check_float_exponent_underscores(tmp_path):
         ["BIG", "BIG_DEC", "SMALL"],
         [],
         [],
-    ), out
-
-
-def test_int_const_methods(tmp_path):
-    """Typed integer wrapping, saturating, and abs const methods are evaluated."""
-    (tmp_path / "x.h").write_text(
-        "#define WADD_U32 3u\n"
-        "#define WADD_OVF 0u\n"
-        "#define WSUB_U32 0xFFFFFFFFu\n"
-        "#define WMUL_U32 6u\n"
-        "#define WMUL_OVF 0u\n"
-        "#define WADD_I32 (-2147483647 - 1)\n"
-        "#define WSUB_I32 2147483647\n"
-        "#define WMUL_I8 (-128)\n"
-        "#define SADD_U32 0xFFFFFFFFu\n"
-        "#define SSUB_U32 0u\n"
-        "#define SADD_I32 2147483647\n"
-        "#define SSUB_I32 (-2147483647 - 1)\n"
-        "#define ABS_NEG 5\n"
-        "#define ABS_POS 5\n"
-        "#define ABS_ZERO 0\n"
-        "#define ABS_PREC 5\n"
-        "#define ABS_NEXT 6\n"
-        "#define ABS_PARENS (-5)\n"
-        "#define CHAINED 9u\n"
-        "#define CAST_RECV 0xFFFFFFFFu\n"
-        "#define WRONG 10u\n"
-        "#define UNTYPED 3u\n"
-        "#define UNTYPED_ABS 5\n"
-        "#define MIN_ABS 0\n"
-        "#define MIN_I8_ABS 0\n"
-        "#define UNSIGNED_ABS 5u\n"
-        "#define TYPE_MISMATCH 3u\n"
-        "#define OUT_OF_RANGE_ARG 1u\n"
-        "#define UNKNOWN_METHOD 3u\n"
-        "#define BAD_ARITY 3u\n"
-        "#define BAD_ABS_ARITY 5\n"
-    )
-    bindings = (
-        "const WADD_U32: u32 = 1u32.wrapping_add(2u32)\n"
-        "const WADD_OVF: u32 = 0xFFFFFFFFu32.wrapping_add(1u32)\n"
-        "const WSUB_U32: u32 = 1u32.wrapping_sub(2u32)\n"
-        "const WMUL_U32: u32 = 2u32.wrapping_mul(3u32)\n"
-        "const WMUL_OVF: u32 = 0x10000u32.wrapping_mul(0x10000u32)\n"
-        "const WADD_I32: i32 = 2147483647i32.wrapping_add(1i32)\n"
-        "const WSUB_I32: i32 = (-2147483648i32).wrapping_sub(1i32)\n"
-        "const WMUL_I8: i8 = (-128i8).wrapping_mul(-1i8)\n"
-        "const SADD_U32: u32 = 0xFFFFFFFFu32.saturating_add(1u32)\n"
-        "const SSUB_U32: u32 = 0u32.saturating_sub(1u32)\n"
-        "const SADD_I32: i32 = 2147483647i32.saturating_add(10i32)\n"
-        "const SSUB_I32: i32 = (-2147483648i32).saturating_sub(10i32)\n"
-        "const ABS_NEG: i32 = (-5i32).abs()\n"
-        "const ABS_POS: i32 = 5i32.abs()\n"
-        "const ABS_ZERO: i32 = 0i32.abs()\n"
-        "const ABS_PREC: i32 = -5i32.abs()\n"
-        "const ABS_NEXT: i32 = -5i32.abs() + 1i32\n"
-        "const ABS_PARENS: i32 = -(5i32).abs()\n"
-        "const CHAINED: u32 = 1u32.wrapping_add(2u32).wrapping_mul(3u32)\n"
-        "const CAST_RECV: u32 = (1 as u32).wrapping_sub(2u32)\n"
-        "const WRONG: u32 = 1u32.wrapping_add(2u32)\n"
-        "const UNTYPED: u32 = 1.wrapping_add(2)\n"
-        "const UNTYPED_ABS: i32 = (-5).abs()\n"
-        "const MIN_ABS: i32 = (-2147483648i32).abs()\n"
-        "const MIN_I8_ABS: i8 = (-128i8).abs()\n"
-        "const UNSIGNED_ABS: u32 = 5u32.abs()\n"
-        "const TYPE_MISMATCH: u32 = 1u32.wrapping_add(2i32)\n"
-        "const OUT_OF_RANGE_ARG: u8 = 1u8.wrapping_add(300)\n"
-        "const UNKNOWN_METHOD: u32 = 1u32.unknown_method(2u32)\n"
-        "const BAD_ARITY: u32 = 1u32.wrapping_add()\n"
-        "const BAD_ABS_ARITY: i32 = (-5i32).abs(1i32)\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "x.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (
-        1,
-        [
-            "WADD_U32",
-            "WADD_OVF",
-            "WSUB_U32",
-            "WMUL_U32",
-            "WMUL_OVF",
-            "WADD_I32",
-            "WSUB_I32",
-            "WMUL_I8",
-            "SADD_U32",
-            "SSUB_U32",
-            "SADD_I32",
-            "SSUB_I32",
-            "ABS_NEG",
-            "ABS_POS",
-            "ABS_ZERO",
-            "ABS_PREC",
-            "ABS_NEXT",
-            "ABS_PARENS",
-            "CHAINED",
-            "CAST_RECV",
-        ],
-        ["WRONG"],
-        [
-            "UNTYPED",
-            "UNTYPED_ABS",
-            "MIN_ABS",
-            "MIN_I8_ABS",
-            "UNSIGNED_ABS",
-            "TYPE_MISMATCH",
-            "OUT_OF_RANGE_ARG",
-            "UNKNOWN_METHOD",
-            "BAD_ARITY",
-            "BAD_ABS_ARITY",
-        ],
-    ), out
-
-
-def test_saturating_mul_and_wrapping_neg_constants(tmp_path):
-    (tmp_path / "x.h").write_text(
-        "#define SMUL_U8 255\n"
-        "#define SMUL_U8_OK 30\n"
-        "#define SMUL_I8_HI 127\n"
-        "#define SMUL_I8_LO (-128)\n"
-        "#define SMUL_I8_NEG_NEG 127\n"
-        "#define WNEG_I8_MIN (-128)\n"
-        "#define WNEG_I32 2\n"
-        "#define WNEG_U8 255\n"
-        "#define WNEG_U8_ZERO 0\n"
-        "#define CHAINED 255\n"
-        "#define WRONG 1\n"
-        "#define UNTYPED_SMUL 10\n"
-        "#define UNTYPED_WNEG (-5)\n"
-        "#define TYPE_MISMATCH 10\n"
-        "#define OUT_OF_RANGE_RECV 1\n"
-        "#define OUT_OF_RANGE_ARG 1\n"
-        "#define BAD_SMUL_ARITY 1\n"
-        "#define BAD_WNEG_ARITY 1\n"
-    )
-    bindings = (
-        "const SMUL_U8: u8 = 0x41u8.saturating_mul(10u8)\n"
-        "const SMUL_U8_OK: u8 = 5u8.saturating_mul(6u8)\n"
-        "const SMUL_I8_HI: i8 = 20i8.saturating_mul(10i8)\n"
-        "const SMUL_I8_LO: i8 = (-20i8).saturating_mul(10i8)\n"
-        "const SMUL_I8_NEG_NEG: i8 = (-128i8).saturating_mul(-1i8)\n"
-        "const WNEG_I8_MIN: i8 = (-128i8).wrapping_neg()\n"
-        "const WNEG_I32: i32 = (-2i32).wrapping_neg()\n"
-        "const WNEG_U8: u8 = 1u8.wrapping_neg()\n"
-        "const WNEG_U8_ZERO: u8 = 0u8.wrapping_neg()\n"
-        "const CHAINED: u8 = 1u8.wrapping_neg().saturating_mul(2u8)\n"
-        "const WRONG: u8 = 0x41u8.saturating_mul(10u8)\n"
-        "const UNTYPED_SMUL: u8 = 5.saturating_mul(2)\n"
-        "const UNTYPED_WNEG: i32 = 5.wrapping_neg()\n"
-        "const TYPE_MISMATCH: u8 = 5u8.saturating_mul(2i8)\n"
-        "const OUT_OF_RANGE_RECV: u8 = 300u8.wrapping_neg()\n"
-        "const OUT_OF_RANGE_ARG: u8 = 1u8.saturating_mul(300)\n"
-        "const BAD_SMUL_ARITY: u8 = 1u8.saturating_mul()\n"
-        "const BAD_WNEG_ARITY: i32 = 1i32.wrapping_neg(1i32)\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "x.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (
-        1,
-        [
-            "SMUL_U8",
-            "SMUL_U8_OK",
-            "SMUL_I8_HI",
-            "SMUL_I8_LO",
-            "SMUL_I8_NEG_NEG",
-            "WNEG_I8_MIN",
-            "WNEG_I32",
-            "WNEG_U8",
-            "WNEG_U8_ZERO",
-            "CHAINED",
-        ],
-        ["WRONG"],
-        [
-            "UNTYPED_SMUL",
-            "UNTYPED_WNEG",
-            "TYPE_MISMATCH",
-            "OUT_OF_RANGE_RECV",
-            "OUT_OF_RANGE_ARG",
-            "BAD_SMUL_ARITY",
-            "BAD_WNEG_ARITY",
-        ],
     ), out
 
 
@@ -2982,143 +2687,6 @@ def test_float_comparison_constants(tmp_path):
         ["WRONG"],
         ["UNTYPED_LT", "UNTYPED_EQ", "HALF_TYPED", "MISMATCH", "MIXED_INT"],
     ), out
-
-
-def test_check_leading_and_trailing_zeros_constants(tmp_path):
-    """Typed .leading_zeros() and .trailing_zeros() const methods are checked; untyped receivers stay unchecked."""
-    (tmp_path / "bits.h").write_text(
-        "#define LZ_U8 7\n"
-        "#define TZ_U8 3\n"
-        "#define LZ_U32 31\n"
-        "#define TZ_U32 3\n"
-        "#define LZ_U64 63\n"
-        "#define TZ_U64 4\n"
-        "#define LZ_I32 31\n"
-        "#define TZ_I32 3\n"
-        "#define LZ_NEG_I32 0\n"
-        "#define TZ_NEG_I32 3\n"
-        "#define LZ_ZERO_U32 32\n"
-        "#define TZ_ZERO_U32 32\n"
-        "#define LZ_ZERO_U8 8\n"
-        "#define TZ_ZERO_U64 64\n"
-        "#define LZ_CAST 31\n"
-        "#define TZ_SHIFT 3\n"
-        "#define CHAINED 0\n"
-        "#define BAD 30\n"
-        "#define UNTYPED_LZ 31\n"
-        "#define UNTYPED_TZ 32\n"
-        "#define UNSUPPORTED 1\n"
-        "#define EXTRA_ARG 31\n"
-    )
-    bindings = (
-        "const LZ_U8: u8 = 0x01u8.leading_zeros()\n"
-        "const TZ_U8: u8 = 0x08u8.trailing_zeros()\n"
-        "const LZ_U32: u32 = 0x01u32.leading_zeros()\n"
-        "const TZ_U32: u32 = 0x08u32.trailing_zeros()\n"
-        "const LZ_U64: u64 = 0x01u64.leading_zeros()\n"
-        "const TZ_U64: u64 = 0x10u64.trailing_zeros()\n"
-        "const LZ_I32: u32 = 0x01i32.leading_zeros()\n"
-        "const TZ_I32: u32 = 0x08i32.trailing_zeros()\n"
-        "const LZ_NEG_I32: u32 = (-1i32).leading_zeros()\n"
-        "const TZ_NEG_I32: u32 = (-8i32).trailing_zeros()\n"
-        "const LZ_ZERO_U32: u32 = 0u32.leading_zeros()\n"
-        "const TZ_ZERO_U32: u32 = 0u32.trailing_zeros()\n"
-        "const LZ_ZERO_U8: u8 = 0u8.leading_zeros()\n"
-        "const TZ_ZERO_U64: u64 = 0u64.trailing_zeros()\n"
-        "const LZ_CAST: u32 = (0x01 as u32).leading_zeros()\n"
-        "const TZ_SHIFT: u8 = (1u8 << 3).trailing_zeros()\n"
-        "const CHAINED: u8 = 0x01u8.leading_zeros().trailing_zeros()\n"
-        "const BAD: u32 = 0x01u32.leading_zeros()\n"
-        "const UNTYPED_LZ: u32 = 0x01.leading_zeros()\n"
-        "const UNTYPED_TZ: u32 = 0.trailing_zeros()\n"
-        "const UNSUPPORTED: u32 = 0x01u32.count_ones()\n"
-        "const EXTRA_ARG: u32 = 0x01u32.leading_zeros(1)\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "bits.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (
-        1,
-        [
-            "LZ_U8",
-            "TZ_U8",
-            "LZ_U32",
-            "TZ_U32",
-            "LZ_U64",
-            "TZ_U64",
-            "LZ_I32",
-            "TZ_I32",
-            "LZ_NEG_I32",
-            "TZ_NEG_I32",
-            "LZ_ZERO_U32",
-            "TZ_ZERO_U32",
-            "LZ_ZERO_U8",
-            "TZ_ZERO_U64",
-            "LZ_CAST",
-            "TZ_SHIFT",
-            "CHAINED",
-        ],
-        ["BAD"],
-        ["UNTYPED_LZ", "UNTYPED_TZ", "UNSUPPORTED", "EXTRA_ARG"],
-    ), out
-
-
-def test_check_integer_bit_methods(tmp_path):
-    header = tmp_path / "bits.h"
-    header.write_text(
-        "#define SWAPPED 0x04030201\n#define REVERSED 240\n#define LEFT 3\n#define RIGHT 192\n"
-        "#define SIGNED -128\n#define CHAIN 192\n#define WRONG 0\n#define UNKNOWN 1\n"
-    )
-    bindings = (
-        "const SWAPPED: u32 = 0x01020304u32.swap_bytes()\n"
-        "const REVERSED: u8 = 0x0fu8.reverse_bits()\n"
-        "const LEFT: u8 = 0x81u8.rotate_left(1)\n"
-        "const RIGHT: u8 = 0x81u8.rotate_right(9)\n"
-        "const SIGNED: i8 = 1i8.rotate_right(1)\n"
-        "const CHAIN: u8 = 0x81u8.rotate_left(1).reverse_bits()\n"
-        "const WRONG: u16 = 1u16.swap_bytes()\n"
-        "const UNKNOWN: u32 = 1.reverse_bits()\n"
-    )
-    code, out = check(tmp_path, bindings, header)
-    assert code == 1
-    assert [e["constant"] for e in out["correct"]] == ["SWAPPED", "REVERSED", "LEFT", "RIGHT", "SIGNED", "CHAIN"]
-    assert [e["constant"] for e in out["incorrect"]] == ["WRONG"]
-    assert [e["constant"] for e in out["unchecked"]] == ["UNKNOWN"]
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("u8", "0xf0u8.swap_bytes()", 240),
-        ("i16", "(-256i16).swap_bytes()", 255),
-        ("u64", "1u64.swap_bytes()", 1 << 56),
-        ("usize", "1usize.swap_bytes().swap_bytes()", 1),
-        ("isize", "(-2isize).reverse_bits().reverse_bits()", -2),
-        ("i8", "1i8.reverse_bits()", -128),
-        ("i8", "(-128i8).rotate_left(9)", 1),
-        ("u16", "0x1234u16.rotate_right(16)", 0x1234),
-        ("u8", "1u8.rotate_left(0)", 1),
-        ("u8", "1u8.rotate_left(8 + 1u8)", 2),
-        ("u8", "1u8.reverse_bits().leading_zeros()", 0),
-        ("u8", "1.swap_bytes()", None),
-        ("u8", "1.rotate_left(1)", None),
-        ("u8", "1u8.reverse_bits(2)", None),
-        ("u8", "1u8.swap_bytes(1)", None),
-        ("u8", "1u8.rotate_right()", None),
-        ("i8", "1i8.rotate_left(-1)", None),
-        ("u8", "1u8.rotate_right(256)", None),
-        ("u8", "1u8.rotate_left(1u32)", None),
-        ("u8", "1u8.rotate_left(1u8 + 1u16)", None),
-        ("u8", "256u8.rotate_left(1)", None),
-        ("i8", "(-129i8).reverse_bits()", None),
-    ],
-)
-def test_integer_bit_method_values(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr}\n"])
-    assert constant.value == expected
 
 
 def test_check_const_if_else_expressions(tmp_path):
@@ -3284,54 +2852,6 @@ def test_numeric_to_conversions_in_constants(tmp_path):
     ) == (1, ["ALL", "LIMIT", "TWO", "HALF_F32"], ["BAD_INT"], ["BAD_ARG"]), out
 
 
-def test_check_unsigned_popcount(tmp_path):
-    """Unsigned typed .popcount() const methods are evaluated and keep the receiver type."""
-    (tmp_path / "pop.h").write_text(
-        "#define P_U8 4\n"
-        "#define P_U8_ZERO 0\n"
-        "#define P_U8_ALL 8\n"
-        "#define P_U16 8\n"
-        "#define P_U32 8\n"
-        "#define P_U64 16\n"
-        "#define P_U64_ALL 64\n"
-        "#define P_USIZE 3\n"
-        "#define P_CHAIN 1\n"
-        "#define P_BAD 9\n"
-        "#define P_SIGNED 3\n"
-        "#define P_UNTYPED 4\n"
-        "#define P_EXTRA_ARG 4\n"
-        "#define P_WRONG_TY 4\n"
-    )
-    bindings = (
-        "const P_U8: u8 = 0x0Fu8.popcount();\n"
-        "const P_U8_ZERO: u8 = 0u8.popcount();\n"
-        "const P_U8_ALL: u8 = 0xFFu8.popcount();\n"
-        "const P_U16: u16 = 0x00FFu16.popcount();\n"
-        "const P_U32: u32 = 0xF0F0u32.popcount();\n"
-        "const P_U64: u64 = 0xFFFF_0000u64.popcount();\n"
-        "const P_U64_ALL: u64 = 0xFFFF_FFFF_FFFF_FFFFu64.popcount();\n"
-        "const P_USIZE: usize = 0b1011usize.popcount();\n"
-        "const P_CHAIN: u8 = 0x0Fu8.popcount().popcount();\n"
-        "const P_BAD: u32 = 0xF0F0u32.popcount();\n"
-        "const P_SIGNED: i32 = 7i32.popcount();\n"
-        "const P_UNTYPED: u32 = 0x0F.popcount();\n"
-        "const P_EXTRA_ARG: u8 = 0x0Fu8.popcount(1);\n"
-        "const P_WRONG_TY: u32 = 0x0Fu8.popcount();\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "pop.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (
-        1,
-        ["P_U8", "P_U8_ZERO", "P_U8_ALL", "P_U16", "P_U32", "P_U64", "P_U64_ALL", "P_USIZE", "P_CHAIN"],
-        ["P_BAD"],
-        ["P_SIGNED", "P_UNTYPED", "P_EXTRA_ARG", "P_WRONG_TY"],
-    ), out
-
-
 def test_check_float_to_bits(tmp_path):
     """Typed floating-point .to_bits() const methods evaluate to u32/u64 bit patterns."""
     (tmp_path / "bits.h").write_text(
@@ -3373,321 +2893,6 @@ def test_check_float_to_bits(tmp_path):
 @pytest.mark.parametrize(
     "kind, expr, expected",
     [
-        ("f64", "27.0f64.cbrt()", 3.0),
-        ("f64", "(-8.0f64).cbrt()", -2.0),
-        ("f32", "(-27.0f32).cbrt()", -3.0),
-        ("f64", "0.0f64.cbrt()", 0.0),
-        ("f64", "3.0f64.hypot(4.0f64)", 5.0),
-        ("f32", "3.0f32.hypot(4.0f32)", 5.0),
-        ("f64", "(-8.0f64).cbrt().abs().hypot(0.0f64)", 2.0),
-        ("f64", "(3.0f64.hypot(4.0f64) + 3.0f64).cbrt()", 2.0),
-        ("f64", "27.0f64.cbrt(1.0f64)", None),
-        ("f64", "3.0f64.hypot()", None),
-        ("f64", "3.0f64.hypot(4.0f64, 5.0f64)", None),
-        ("f64", "3.0f64.hypot(4.0f32)", None),
-        ("f32", "3.4e38f32.hypot(3.4e38f32)", None),
-        ("f64", "1.5e308f64.hypot(1.5e308f64)", None),
-    ],
-)
-def test_float_cbrt_and_hypot_values(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
-    assert constant.value == expected
-
-
-def test_check_float_cbrt_and_hypot(tmp_path):
-    (tmp_path / "m.h").write_text("#define CBRT_27 3.0\n#define HYP 5.0\n#define BAD 4.0\n#define OVER 1.0\n")
-    bindings = (
-        "const CBRT_27: f64 = 27.0f64.cbrt();\n"
-        "const HYP: f64 = 3.0f64.hypot(4.0f64);\n"
-        "const BAD: f64 = 3.0f64.hypot(4.0f64);\n"
-        "const OVER: f32 = 3.4e38f32.hypot(3.4e38f32);\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "m.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (1, ["CBRT_27", "HYP"], ["BAD"], ["OVER"]), out
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("f64", "0.0f64.exp()", 1.0),
-        ("f32", "0.0f32.exp()", 1.0),
-        ("f64", "3.0f64.exp2()", 8.0),
-        ("f32", "4.0f32.exp2()", 16.0),
-        ("f64", "1.0f64.ln()", 0.0),
-        ("f32", "1.0f32.ln()", 0.0),
-        ("f64", "8.0f64.log2()", 3.0),
-        ("f32", "16.0f32.log2()", 4.0),
-        ("f64", "100.0f64.log10()", 2.0),
-        ("f32", "1000.0f32.log10()", 3.0),
-        ("f64", "3.0f64.exp2().log2()", 3.0),
-        ("f64", "0.0f64.exp().ln()", 0.0),
-        ("f64", "1.5f64.expm1()", math.expm1(1.5)),
-        ("f64", "1.0f64.erf()", math.erf(1.0)),
-        ("f64", "1.5f64.erfc()", math.erfc(1.5)),
-        ("f32", "1.5f32.expm1()", 3.481688976287842),
-        ("f32", "1.5f32.erf()", 0.9661051630973816),
-        ("f32", "1.5f32.erfc()", 0.0338948518037796),
-        ("f64", "1.0f64.expm1(2.0f64)", None),
-        ("f64", "1.0f64.erf(2.0f64)", None),
-        ("f32", "1.0f32.erfc(2.0f32)", None),
-        ("f32", "100.0f32.expm1()", None),
-        ("f64", "0.0f64.ln()", None),
-        ("f64", "(-1.0f64).ln()", None),
-        ("f64", "(-1.0f64).log2()", None),
-        ("f64", "0.0f64.log10()", None),
-        ("f64", "1000.0f64.exp()", None),
-        ("f32", "100.0f32.exp()", None),
-        ("f64", "2000.0f64.exp2()", None),
-        ("f32", "130.0f32.exp2()", None),
-        ("f64", "0.0f64.exp(1.0f64)", None),
-        ("f64", "8.0f64.log2(2.0f64)", None),
-    ],
-)
-def test_float_exp_and_log_values(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
-    assert constant.value == expected
-
-
-def test_check_float_exp_and_log(tmp_path):
-    (tmp_path / "exp.h").write_text(
-        "#define EXP0 1.0\n"
-        "#define EXP2_3 8.0\n"
-        "#define LN1 0.0\n"
-        "#define LOG2_8 3.0\n"
-        "#define LOG10_100 2.0\n"
-        "#define BAD 9.0\n"
-        "#define DOMAIN 0.0\n"
-        "#define OVER 1.0\n"
-    )
-    bindings = (
-        "const EXP0: f64 = 0.0f64.exp();\n"
-        "const EXP2_3: f64 = 3.0f64.exp2();\n"
-        "const LN1: f64 = 1.0f64.ln();\n"
-        "const LOG2_8: f64 = 8.0f64.log2();\n"
-        "const LOG10_100: f64 = 100.0f64.log10();\n"
-        "const BAD: f64 = 3.0f64.exp2();\n"
-        "const DOMAIN: f64 = 0.0f64.ln();\n"
-        "const OVER: f64 = 1000.0f64.exp();\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "exp.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (1, ["EXP0", "EXP2_3", "LN1", "LOG2_8", "LOG10_100"], ["BAD"], ["DOMAIN", "OVER"]), out
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("f64", "0.0f64.sin()", 0.0),
-        ("f32", "0.5f32.sin()", 0.4794255495071411),
-        ("f64", "-(0.0f64).cos()", -1.0),
-        ("f64", "-0.0f64.cos()", 1.0),
-        ("f32", "(-0.0f32).cos()", 1.0),
-        ("f32", "0.0f32.tan()", 0.0),
-        ("f64", "0.5f64.tan()", math.tan(0.5)),
-        ("f64", "1.0f64.asin()", math.pi / 2),
-        ("f32", "0.0f32.acos()", 1.5707963705062866),
-        ("f64", "1.0f64.atan()", math.pi / 4),
-        ("f64", "1.0f64.atan2(-1.0f64)", 3 * math.pi / 4),
-        ("f32", "0.0f32.sin().atan2(1.0f32 + 1.0f32)", 0.0),
-        ("f64", "(-0.0f64).atan2(-1.0f64)", -math.pi),
-        ("f32", "0.0f32.sinh().cosh()", 1.0),
-        ("f64", "-(0.0f64).cosh()", -1.0),
-        ("f64", "-1.0f64.cosh()", math.cosh(1.0)),
-        ("f64", "(-1.0f64).cosh()", math.cosh(1.0)),
-        ("f64", "-(1.0f64).cosh()", -math.cosh(1.0)),
-        ("f32", "-0.0f32.cosh()", 1.0),
-        ("f32", "-(0.0f32).cosh()", -1.0),
-        ("f64", "0.5f64.tanh()", math.tanh(0.5)),
-        ("f64", "2.0f64.asin()", None),
-        ("f32", "(-2.0f32).acos()", None),
-        ("f64", "1000.0f64.sinh()", None),
-        ("f32", "100.0f32.cosh()", None),
-        ("f32", "1.0f32.atan2(1.0f64)", None),
-        ("f32", "1.0f32.atan2()", None),
-        ("f64", "1.0f64.atan2(1.0f64, 2.0f64)", None),
-        ("f64", "0.0f64.cos(1.0f64)", None),
-        ("f32", "0.0f32.atan(1.0f32)", None),
-        ("f32", "1.0f32.tanh(0.0f32)", None),
-    ],
-)
-def test_float_trig_methods(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
-    assert constant.value == expected
-
-
-@pytest.mark.parametrize(
-    "expr, expected",
-    [
-        ("2.0f64.asin().is_nan()", 1),
-        ("(1.0f32 / 0.0f32).sin().is_nan()", 1),
-        ("(1.0f64 / 0.0f64).atan().is_finite()", 1),
-        ("100.0f32.cosh().is_infinite()", 1),
-        ("(-1000.0f64).sinh().tanh().is_finite()", 1),
-        ("(-1000.0f64).sinh().exp().is_finite()", 1),
-        ("(-1000.0f64).sinh().ln().is_nan()", 1),
-        ("(-1000.0f64).cosh().is_nan()", 0),
-    ],
-)
-def test_float_trig_predicates(expr, expected):
-    (constant,) = source.constants([f"const A: bool = {expr};\n"])
-    assert constant.value == expected
-
-
-def test_check_float_predicates(tmp_path):
-    """Floating-point .is_finite(), .is_infinite(), and .is_nan() const predicates evaluate cleanly."""
-    (tmp_path / "pred.h").write_text(
-        "#define FIN 1\n"
-        "#define FIN32 1\n"
-        "#define INF 1\n"
-        "#define NEG_INF 1\n"
-        "#define INF32 1\n"
-        "#define NAN_CHECK 1\n"
-        "#define NAN32 1\n"
-        "#define FIN_INF 0\n"
-        "#define NOT_FIN 1\n"
-        "#define COMPOUND 1\n"
-        "#define BAD 0\n"
-        "#define EXTRA_ARG 1\n"
-        "#define MISMATCH 1\n"
-        "#define UNSUP 1\n"
-    )
-    bindings = (
-        "const FIN: bool = 1.0f64.is_finite();\n"
-        "const FIN32: bool = 1.0f32.is_finite();\n"
-        "const INF: bool = (1.0f64 / 0.0f64).is_infinite();\n"
-        "const NEG_INF: bool = (-1.0f64 / 0.0f64).is_infinite();\n"
-        "const INF32: bool = (3.4e38f32 * 2.0f32).is_infinite();\n"
-        "const NAN_CHECK: bool = (0.0f64 / 0.0f64).is_nan();\n"
-        "const NAN32: bool = (0.0f32 / 0.0f32).is_nan();\n"
-        "const FIN_INF: bool = (1.0f64 / 0.0f64).is_finite();\n"
-        "const NOT_FIN: bool = !(1.0f64 / 0.0f64).is_finite();\n"
-        "const COMPOUND: bool = 1.0f64.is_finite() && !(0.0f64 / 0.0f64).is_finite();\n"
-        "const BAD: bool = 1.0f64.is_finite();\n"
-        "const EXTRA_ARG: bool = 1.0f64.is_finite(1);\n"
-        "const MISMATCH: bool = (1.0f64 + 1.0f32).is_finite();\n"
-        "const UNSUP: bool = 1.0f64.is_normal();\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "pred.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (
-        1,
-        ["FIN", "FIN32", "INF", "NEG_INF", "INF32", "NAN_CHECK", "NAN32", "FIN_INF", "NOT_FIN", "COMPOUND"],
-        ["BAD"],
-        ["EXTRA_ARG", "MISMATCH", "UNSUP"],
-    ), out
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("f64", "2.5f64.clamp(0.0f64, 2.0f64)", 2.0),
-        ("f64", "(-1.0f64).clamp(0.0f64, 2.0f64)", 0.0),
-        ("f32", "1.5f32.clamp(0.0f32, 2.0f32)", 1.5),
-        ("f64", "3.0f64.clamp(0.0f64, 1.0f64 + 1.0f64)", 2.0),
-        ("f64", "2.5f64.clamp(2.0f64, 0.0f64)", None),
-        ("f64", "2.5f64.clamp(0.0f64)", None),
-        ("f64", "2.5f64.clamp(0.0f64, 2.0f32)", None),
-        ("f64", "2.5f64.fract()", 0.5),
-        ("f64", "(-2.25f64).fract()", -0.25),
-        ("f32", "1.75f32.fract()", 0.75),
-        ("f64", "(-2.5f64).signum()", -1.0),
-        ("f64", "0.0f64.signum()", 1.0),
-        ("f64", "(-0.0f64).signum()", -1.0),
-        ("f64", "-2.5f64.signum()", -1.0),
-        ("f32", "(-3.0f32).signum()", -1.0),
-        ("f64", "2.5f64.fract(1.0f64)", None),
-        ("f64", "2.5f64.signum(1.0f64)", None),
-        ("f64", "(-2.5f64).copysign(1.0f64)", 2.5),
-        ("f64", "2.5f64.copysign(-1.0f64)", -2.5),
-        ("f32", "(-1.5f32).copysign(2.0f32)", 1.5),
-        ("f64", "2.5f64.copysign()", None),
-        ("f64", "2.5f64.copysign(-1.0f32)", None),
-    ],
-)
-def test_float_clamp_fract_signum_copysign_values(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
-    assert constant.value == expected
-
-
-def test_check_float_clamp_fract_signum_copysign(tmp_path):
-    (tmp_path / "fm.h").write_text(
-        "#define CL1 2.0\n#define FR1 0.5\n#define SG1 -1.0\n#define CS1 2.5\n#define BAD 9.0\n#define INV 1.0\n"
-    )
-    bindings = (
-        "const CL1: f64 = 2.5f64.clamp(0.0f64, 2.0f64);\n"
-        "const FR1: f64 = 2.5f64.fract();\n"
-        "const SG1: f64 = (-2.5f64).signum();\n"
-        "const CS1: f64 = (-2.5f64).copysign(1.0f64);\n"
-        "const BAD: f64 = 2.5f64.clamp(0.0f64, 2.0f64);\n"
-        "const INV: f64 = 2.5f64.clamp(2.0f64, 0.0f64);\n"
-    )
-    code, out = check(tmp_path, bindings, tmp_path / "fm.h")
-    assert (
-        code,
-        [e["constant"] for e in out["correct"]],
-        [e["constant"] for e in out["incorrect"]],
-        [e["constant"] for e in out["unchecked"]],
-    ) == (1, ["CL1", "FR1", "SG1", "CS1"], ["BAD"], ["INV"]), out
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("f64", "2.0f64.pow(3.0f64)", 8.0),
-        ("f64", "(-2.0f64).pow(3.0f64)", -8.0),
-        ("f64", "0.0f64.pow(0.0f64)", 1.0),
-        ("bool", "(-1.0f64).pow(0.5f64).is_nan()", 1),
-        ("f32", "2.0f32.pow(3.0f32)", 8.0),
-        ("f64", "2.0f32.pow(3.0f64)", None),
-        ("f64", "2.0f64.pow(3.0f64, 1.0f64)", None),
-        ("f64", "2.0f64.pow()", None),
-        ("f64", "(-1.0f64).rem_euclid(4.0f64)", 3.0),
-        ("f64", "(-1.0f64).rem_euclid(-4.0f64)", 3.0),
-        ("f64", "1.0f64.rem_euclid(4.0f64)", 1.0),
-        ("f64", "7.0f64.rem_euclid(-4.0f64)", 3.0),
-        ("bool", "1.0f64.rem_euclid(0.0f64).is_nan()", 1),
-        ("f32", "(-1.0f32).rem_euclid(4.0f32)", 3.0),
-        ("f64", "1.0f32.rem_euclid(4.0f64)", None),
-        ("f64", "1.0f64.rem_euclid(4.0f64, 1.0f64)", None),
-        ("f64", "2.0f64.lerp(10.0f64, 0.25f64)", 4.0),
-        ("f64", "0.0f64.lerp(10.0f64, 1.5f64)", 15.0),
-        ("f32", "2.0f32.lerp(10.0f32, 0.25f32)", 4.0),
-        ("f64", "2.0f32.lerp(10.0f64, 0.25f64)", None),
-        ("f64", "2.0f64.lerp(10.0f64)", None),
-        ("f64", "2.0f64.fma(3.0f64, 4.0f64)", 10.0),
-        ("f64", "(-2.0f64).fma(3.0f64, 1.0f64)", -5.0),
-        ("f32", "2.0f32.fma(3.0f32, 4.0f32)", 10.0),
-        ("f64", "2.0f32.fma(3.0f64, 4.0f64)", None),
-        ("f64", "2.0f64.fma(3.0f64)", None),
-        ("f64", "0.0f64.smoothstep(1.0f64, 0.5f64)", 0.5),
-        ("f64", "0.0f64.smoothstep(1.0f64, 0.25f64)", 0.15625),
-        ("f64", "0.0f64.smoothstep(1.0f64, -1.0f64)", 0.0),
-        ("f64", "0.0f64.smoothstep(1.0f64, 2.0f64)", 1.0),
-        ("f32", "0.0f32.smoothstep(1.0f32, 0.25f32)", 0.15625),
-        ("f64", "1.0f64.smoothstep(1.0f64, 0.5f64)", None),
-        ("f64", "0.0f32.smoothstep(1.0f64, 0.5f64)", None),
-        ("f64", "0.0f64.smoothstep(1.0f64)", None),
-        ("f64", "0.0f64.log1p()", 0.0),
-        ("f64", "1.0f64.log1p()", math.log1p(1.0)),
-        ("f32", "0.5f32.log1p()", 0.40546509623527527),
-        ("bool", "(-1.0f64).log1p().is_infinite()", 1),
-        ("bool", "(-2.0f64).log1p().is_nan()", 1),
-        ("f64", "(-1.0f64).log1p()", None),
-        ("f64", "(-2.0f64).log1p()", None),
-        ("f64", "1.0f64.log1p(1)", None),
         ("i32", "(-3.9f64).to_i32()", -3),
         ("u32", "3.9f64.to_u32()", 3),
         ("i8", "(-3.9f64).to_i8()", -3),
@@ -3704,7 +2909,7 @@ def test_check_float_clamp_fract_signum_copysign(tmp_path):
         ("u32", "3.9f64.to_i32()", None),
     ],
 )
-def test_more_float_method_constants(kind, expr, expected):
+def test_float_conversion_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr}\n"])
     assert constant.value == expected
 
@@ -3738,12 +2943,12 @@ def test_more_float_method_constants(kind, expr, expected):
         ("f32", "std.f32.PI + 1.0f32", 4.141592979431152),
         ("f64", "std.f32.PI", None),
         ("f32", "std.f64.PI", None),
-        ("bool", "std.f64.INFINITY.is_infinite()", 1),
-        ("bool", "std.f64.NEG_INFINITY.is_infinite()", 1),
-        ("bool", "std.f64.NAN.is_nan()", 1),
-        ("bool", "std.f32.INFINITY.is_infinite()", 1),
-        ("bool", "std.f32.NAN.is_nan()", 1),
-        ("bool", "std.f32.INFINITY.is_finite()", 0),
+        ("bool", "std.f64.INFINITY > std.f64.MAX", 1),
+        ("bool", "std.f64.NEG_INFINITY < std.f64.MIN", 1),
+        ("bool", "std.f64.NAN != std.f64.NAN", 1),
+        ("bool", "std.f32.INFINITY > std.f32.MAX", 1),
+        ("bool", "std.f32.NAN != std.f32.NAN", 1),
+        ("bool", "std.f32.INFINITY == std.f32.MAX", 0),
         ("f64", "std.f64.INFINITY", None),
         ("f64", "std.f64.NAN", None),
         ("f64", "std.f64.MAX", 1.7976931348623157e308),
@@ -3783,6 +2988,7 @@ def test_std_constants_and_unqualified_from_bits(kind, expr, expected):
         ("bool", "(1.0f64 / 0.0f64) > 1e300f64", 1),
         ("bool", "(-1.0f32 / 0.0f32) < 0.0f32", 1),
         ("bool", "(1.0f32 / 0.0f32) > 1e30f32", 1),
+        ("bool", "(3.4e38f32 * 2.0f32) > std.f32.MAX", 1),
         ("bool", "(1.0f64 / 0.0f64) > 1e300f32", None),
         ("bool", "(0.0 / 0.0) != (0.0 / 0.0)", None),
         ("i32", "match true { true => 1, false => 0 }", 1),
@@ -3835,15 +3041,9 @@ def test_nonfinite_comparisons_match_and_block_constants(kind, expr, expected):
         ("i32", "match 1i32 { | 1i32 | 2i32 => 1, _ => 0 }", None),
         ("i32", "match true { true | false => 4 }", 4),
         ("i32", "match false { true | false => 4 }", 4),
-        ("u32", "(-5i32).unsigned_abs()", 5),
-        ("u64", "(-5i64).unsigned_abs()", 5),
-        ("u32", "5i32.unsigned_abs()", 5),
-        ("u8", "(-128i8).unsigned_abs()", 128),
-        ("u32", "5u32.unsigned_abs()", None),
-        ("u32", "5i32.unsigned_abs(1)", None),
     ],
 )
-def test_integer_match_and_unsigned_abs_constants(kind, expr, expected):
+def test_integer_match_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
 
@@ -4045,7 +3245,6 @@ def test_enum_variant_match_constants(expr, expected):
         ("A[0]", 1),
         ("A[2] + 1i32", 4),
         ("A[1] == 2i32", 1),
-        ("std.num.max(A[0], 2i32)", 2),
         ("A[5]", None),
         ("A[-1]", None),
     ],
@@ -4072,9 +3271,9 @@ def test_const_array_index_expressions(expr, expected):
         ("i32", "R[3]", None),
         ("i32", "R[-1]", None),
         ("i32", "S[3]", -3),
-        ("i32", "-S[1].abs()", -3),
+        ("i32", "-S[1].to_u8().to_i32()", -253),
         ("f32", "F[1]", 1.25),
-        ("f32", "-F[1].abs()", -1.25),
+        ("f64", "-F[1].to_f64()", -1.25),
         ("i32", "Hex[3]", 7),
         ("u64", "Empty.len()", None),
     ],
@@ -4127,7 +3326,7 @@ def test_unsupported_array_repeats_stay_unchecked(body):
         ("u64", "[1i32, 2i32].len()", 2),
         ("u64", "[1i32, 2i32,].len()", 2),
         ("u64", "A.len() + [4i32].len()", 4),
-        ("bool", "[std.num.max(1i32, 2i32), 3i32].len() < A.len()", 1),
+        ("bool", "[[1i32, 2i32][1], 3i32].len() < A.len()", 1),
         ("i32", "A[A.len() - 1u64]", 3),
         ("i32", "A.len()", None),
         ("i32", "[1i32, 2i32].len()", None),
@@ -4288,7 +3487,6 @@ def test_inline_array_and_tuple_indexing(kind, expr, expected):
         ("i32", "T.0", 1),
         ("i32", "T.1", 2),
         ("i32", "T.0 + T.1 * 2i32", 5),
-        ("i32", "std.num.max(T.0, T.1)", 2),
         ("i32", "T.2", None),
         ("i32", "T.10", None),
         ("u32", "T.0", None),
@@ -4298,7 +3496,7 @@ def test_inline_array_and_tuple_indexing(kind, expr, expected):
         ("i32", "((M.2))", None),
         ("f32", "T.0", None),
         ("i32", "M.2", None),
-        ("i32", "-M.0.abs()", -3),
+        ("i32", "-M.0.to_u8().to_i32()", -253),
         ("f32", "M.1 + 0.5f32", 1.75),
         ("f32", "M.3", -2.5),
         ("bool", "M.2", 1),
@@ -4346,22 +3544,6 @@ def test_tuple_fields_require_a_valid_earlier_declaration():
 @pytest.mark.parametrize(
     "kind, expr, expected",
     [
-        ("i32", "std.num.max(1i32, 2i32)", 2),
-        ("i32", "std.num.clamp(5i32, 0i32, 3i32)", 3),
-        ("f64", "std.num.min(1.5f64, 2.5f64)", 1.5),
-        ("i32", "std.num.min(1i32, 2i32) + 1i32", 2),
-        ("i32", "std.num.max(1i32, 2f32)", None),
-        ("i32", "std.num.max(1i32)", None),
-    ],
-)
-def test_std_num_constant_calls(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
-    assert constant.value == expected
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
         ("i32", 'match "a" { "a" => 1, "b" => 2, _ => 3 }', 1),
         ("i32", 'match "b" { "a" => 1, "b" => 2, _ => 3 }', 2),
         ("i32", 'match "c" { "a" => 1, "b" => 2, _ => 3 }', 3),
@@ -4372,18 +3554,5 @@ def test_std_num_constant_calls(kind, expr, expected):
     ],
 )
 def test_string_match_constants(kind, expr, expected):
-    (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
-    assert constant.value == expected
-
-
-@pytest.mark.parametrize(
-    "kind, expr, expected",
-    [
-        ("i32", "std.num.max(std.num.min(1i32, 2i32), 3i32)", 3),
-        ("f64", "std.num.min(std.num.max(1.5f64, 2.5f64), 2.0f64)", 2.0),
-        ("i32", "std.num.clamp(std.num.clamp(5i32, 1i32, 3i32), 0i32, 10i32)", 3),
-    ],
-)
-def test_nested_std_num_constant_calls(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected

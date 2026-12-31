@@ -70,7 +70,6 @@ class Constant:
     type: str  # "" if Blood infers it
     value: int | float | str | bytes | None  # None if it is not known
     at: tuple
-    exact: bool = True  # whether Blood has the same value to the last bit
 
 
 def lex(text: str, at: int = 0, depth: float = math.inf):
@@ -468,7 +467,7 @@ def constant(t: Tokens, scope: Scope) -> tuple[Constant, Value | None] | None:
     value = evaluated(t, kind if kind.name else Type("i64"), scope)
     if t.peek() not in ("", ";") and "\n" not in t.gap(t.at):
         value = None
-    return Constant(name, kind.name, plain(value), at, not value or value.exact), value
+    return Constant(name, kind.name, plain(value), at), value
 
 
 def constants(texts: list[str]) -> list[Constant]:

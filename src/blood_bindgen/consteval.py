@@ -8,7 +8,7 @@ import math
 import operator
 import re
 import struct
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from fractions import Fraction
 
 
@@ -31,7 +31,6 @@ class Type:
 class Value:
     type: Type
     data: object  # {field: Value} of a struct, Values of a tuple or array (one if it repeats), a variant's name
-    exact: bool = True  # false if Blood may differ in the last bit
 
 
 @dataclass
@@ -379,152 +378,6 @@ def from_bits(kind: str, bits: int) -> float:
     return struct.unpack(code, struct.pack(size, bits))[0]
 
 
-def integer_method(kind: str, x: int, name: str, args: list[int]) -> tuple[str, int]:
-    """(type, value) of a method that takes and gives integers of one width."""
-    low, high = bounds(kind)
-    size, unsigned = BITS[kind], "u" + kind[1:]
-    bits = wrap(unsigned, x)
-    match name, args:
-        case ("wrapping_neg", []):
-            return kind, wrap(kind, -x)
-        case ("wrapping_add" | "saturating_add", [y]):
-            result = x + y
-        case ("wrapping_sub" | "saturating_sub", [y]) if name[0] == "w" or size > 16:  # Blood has no smaller one
-            result = x - y
-        case ("wrapping_mul" | "saturating_mul", [y]):
-            result = x * y
-        case ("abs", []) if low < x and low:
-            return kind, abs(x)
-        case ("unsigned_abs", []) if low:
-            return unsigned, abs(x)
-        case ("popcount", []) if not low:
-            return kind, x.bit_count()
-        case ("leading_zeros", []):
-            return unsigned, size - bits.bit_length()
-        case ("trailing_zeros", []):
-            return unsigned, (bits & -bits).bit_length() - 1 if bits else size
-        case ("swap_bytes", []):
-            return kind, wrap(kind, int.from_bytes(bits.to_bytes(size // 8, "little"), "big"))
-        case ("reverse_bits", []):
-            return kind, wrap(kind, int(f"{bits:0{size}b}"[::-1], 2))
-        case ("rotate_left" | "rotate_right", [y]) if y >= 0:
-            left = (y if name == "rotate_left" else -y) % size
-            return kind, wrap(kind, bits << left | bits >> size - left)
-        case _:
-            raise Unknown
-    return kind, wrap(kind, result) if name.startswith("wrapping") else max(low, min(high, result))
-
-
-def either(a: float, b: float, smallest: bool) -> float:
-    """The smallest or largest, where -0.0 is less than 0.0."""
-    return (min if smallest else max)(a, b, key=lambda x: (x, math.copysign(1.0, x)))
-
-
-def float_method(kind: str, x: float, name: str, args: list[float]) -> float:
-    """The methods that Blood defines by exact operations: each is rounded as there."""
-
-    def whole(number: float) -> float:
-        return math.copysign(number, x)
-
-    match name, args:
-        case ("abs", []):
-            return abs(x)
-        case ("copysign", [y]):
-            return math.copysign(x, y)
-        case ("signum", []):
-            return fit(kind, math.copysign(1.0, x) if x == x else x)
-        case ("min" | "max", [y]):
-            return y if x != x else x if y != y else either(x, y, name == "min")
-        case ("minimum" | "maximum", [y]):
-            return math.nan if x != x or y != y else either(x, y, name == "minimum")
-        case ("clamp", [low, high]) if low <= high:
-            return low if x < low else high if x > high else x
-        case ("sqrt", []):
-            return fit(kind, math.sqrt(x)) if x >= 0 else math.nan
-        case ("fma", [y, z]):
-            if not all(map(math.isfinite, (x, y, z))) or not x or not y:
-                return fit(kind, x * y + z)
-            return nearest(kind, Fraction(x) * Fraction(y) + Fraction(z))
-        case ("rem_euclid", [y]):
-            rest = remainder(x, y)
-            return fit(kind, rest + abs(y)) if rest < 0 else rest
-        case ("floor" | "ceil" | "trunc" | "round" | "round_ties_even" | "fract", []) if not math.isfinite(x):
-            return math.nan if name == "fract" else fit(kind, x)
-        case ("floor", []):
-            return whole(math.floor(x))
-        case ("ceil", []):
-            return whole(math.ceil(x))
-        case ("trunc", []):
-            return whole(math.trunc(x))
-        case ("fract", []):
-            return x - whole(math.trunc(x))
-        case ("round", []):  # half away from zero
-            return whole(math.trunc(x) + (abs(x - math.trunc(x)) >= 0.5) * whole(1.0))
-        case ("round_ties_even", []):
-            return whole(round(x))
-    raise Unknown
-
-
-def smoothstep(start: float, end: float, x: float) -> float:
-    t = max(0.0, min(1.0, (x - start) / (end - start)))
-    return t * t * (3.0 - 2.0 * t)
-
-
-def cbrt(x: float) -> float:
-    near = math.cbrt(x) if math.isfinite(x) else x
-    around = (near, math.nextafter(near, math.inf), math.nextafter(near, -math.inf))
-    return min(around, key=lambda y: abs(Fraction(y) ** 3 - Fraction(x))) if math.isfinite(x) else x
-
-
-# Blood has its own code for these. It is about as good as that of Python, but seldom the same to the last bit.
-APPROXIMATE = {name: getattr(math, name) for name in "sin cos tan asin acos atan sinh cosh tanh atan2 hypot".split()}
-APPROXIMATE |= {name: getattr(math, name) for name in "exp exp2 expm1 log2 log10 log1p erf erfc pow".split()}
-APPROXIMATE |= {"ln": math.log, "lerp": lambda a, b, t: a + (b - a) * t, "smoothstep": smoothstep, "cbrt": cbrt}
-
-
-def approximate(name: str, args: list[float]) -> float:
-    if len(args) != (3 if name in ("lerp", "smoothstep") else 1 + (name in ("atan2", "hypot", "pow"))):
-        raise Unknown
-    try:
-        return APPROXIMATE[name](*args)
-    except OverflowError:
-        if len(args) == 1:
-            return math.copysign(math.inf, args[0]) if name == "sinh" else math.inf
-    except (ValueError, ZeroDivisionError):
-        if name in ("ln", "log2", "log10", "log1p") and args[0] == (-1.0 if name == "log1p" else 0.0):
-            return -math.inf
-        if len(args) == 1 or name == "pow" and args[0]:
-            return math.nan
-    raise Unknown
-
-
-def certain(kind: str, name: str, args: list[float], result: float) -> bool:
-    """Whether Blood gives this very result: it is the exact one, or every close number rounds to it."""
-    if not all(map(math.isfinite, (result, *args))):
-        return False
-    if kind == "f32" and name not in ("exp", "exp2", "lerp", "smoothstep"):  # computed as an f64, and then rounded
-        return fit(kind, result * (1 - 2**-32)) == fit(kind, result * (1 + 2**-32))
-    x, *rest = map(Fraction, args)
-    match name:
-        case "cbrt":
-            return Fraction(result) ** 3 == x
-        case "exp2":
-            return x.denominator == 1
-        case "log2" | "log10":
-            return result.is_integer() and Fraction(int(name[3:])) ** int(result) == x
-        case "ln":
-            return x == 1
-        case "pow":
-            y = rest[0]
-            return y.denominator == 1 and abs(y) < 64 and x**y == Fraction(result)
-        case "hypot":  # of small whole numbers, whose squares are exact
-            whole = all(n.denominator == 1 and abs(n) < 1 << 26 for n in (x, *rest))
-            return whole and x**2 + rest[0] ** 2 == Fraction(result) ** 2
-        case "sin" | "cos" | "tan" | "exp" | "sinh" | "cosh" | "tanh" | "expm1" | "log1p" | "erf" | "erfc":
-            return x == 0
-    return False
-
-
 def dotted(node: tuple) -> list[str]:
     """The names of `a.b.c`, or nothing if it is another expression."""
     if node[0] == "name":
@@ -532,7 +385,6 @@ def dotted(node: tuple) -> list[str]:
     return (owner := dotted(node[1])) and [*owner, node[2]] if node[0] == "field" else []
 
 
-PREDICATES = {"is_nan": math.isnan, "is_infinite": math.isinf, "is_finite": math.isfinite}
 ARITHMETIC = {
     "+": operator.add,
     "-": operator.sub,
@@ -547,7 +399,7 @@ class Evaluator:
     def __init__(self, scope: Scope):
         self.scope = scope
         self.locals: dict[str, object] = {}  # Values, and (node, locals) of a `let` that has no type yet
-        self.exact = self.finite = True
+        self.finite = True
 
     def value(self, node: tuple, want: Type | None = None) -> Value:
         """`want` is the type that the place of the expression asks for: a literal takes it."""
@@ -645,7 +497,6 @@ class Evaluator:
     def named(self, names: list[str], missing=Unknown) -> Value | None:
         """A constant, a variant of an enum, or a limit of a number."""
         if found := self.scope.find(self.scope.values, ".".join(names)):
-            self.exact &= found.exact
             return found
         kind, variants = self.scope.find(self.scope.enums, ".".join(names[:-1])) or (None, ())
         if names[-1] in variants:
@@ -665,8 +516,6 @@ class Evaluator:
         names = dotted(callee)
         if not names or names[0] in self.locals:
             names = []
-        if names[:2] == ["std", "num"] and len(names) == 3:
-            return self.choice(names[2], self.same(args, want))
         if names[-1:] == ["from_bits"] and names[:-1] in (["f32"], ["f64"], ["std", "f32"], ["std", "f64"]):
             kind = names[-2]
             if len(args) != 1:
@@ -675,19 +524,6 @@ class Evaluator:
         if callee[0] != "field":
             raise Unknown
         return self.method(self.value(callee[1]), callee[2], args)
-
-    def choice(self, name: str, found: list[Value]) -> Value:
-        """`std.num.min`, `max` and `clamp`, which give one of their arguments."""
-        x, *rest = (v.data for v in found)
-        if found[0].type.name not in (*BITS, *FLOATS):
-            raise Unknown
-        match name, rest:
-            case ("min" | "max", [y]):
-                taken = x != x or y == y and (y < x if name == "min" else y > x)
-                return found[taken]
-            case ("clamp", [low, high]) if low <= high:
-                return found[1 if x < low else 2 if x > high else 0]
-        raise Unknown
 
     def method(self, owner: Value, name: str, args: list) -> Value:
         kind, x = owner.type.name, owner.data
@@ -699,21 +535,9 @@ class Evaluator:
             return Value(U8, data[index])
         if name == "len" and not args and kind in ("str", "[]"):
             return Value(U64, len(x.encode()) if kind == "str" else owner.type.extra)
-        if kind not in (*BITS, *FLOATS):
-            raise Unknown
-        if name.startswith("to_") and not args:
+        if kind in (*BITS, *FLOATS) and name.startswith("to_") and not args:
             return self.convert(kind, x, name[3:])
-        args = [self.value(node, owner.type).data for node in args]
-        if kind in BITS:
-            kind, x = integer_method(kind, x, name, args)
-            return Value(Type(kind), x)
-        if name in PREDICATES and not args:
-            return Value(BOOL, PREDICATES[name](x))
-        if name not in APPROXIMATE:
-            return Value(owner.type, float_method(kind, x, name, args))
-        result = approximate(name, [x, *args])
-        self.exact &= certain(kind, name, [x, *args], result)
-        return Value(owner.type, fit(kind, result))
+        raise Unknown
 
     def convert(self, kind: str, x: int | float, target: str) -> Value:
         if target == "bits" and kind in FLOATS:
@@ -844,11 +668,11 @@ def evaluate(node: tuple, want: Type | None, scope: Scope) -> Value:
     """The value of a constant of type `want`, or of the type that its value states."""
     run = Evaluator(scope)
     if want and want.name in BITS and node[0] in COMPARE:  # a C flag, written as 1 or 0
-        return Value(want, int(run.value(node, BOOL).data), run.exact)
+        return Value(want, int(run.value(node, BOOL).data))
     if want and want.name in FLOATS and node[0] == "number" and not node[2]:
         node = ("number", float(node[1]), "")
     found = run.value(node, want)
     written = node[0] == "call" and dotted(node[1])[-1:] == ["from_bits"]
     if found.type.name in FLOATS and not run.finite and not written:
         raise Unknown  # an infinity or a NaN that is not written as such is seldom meant
-    return replace(found, exact=run.exact)
+    return found
