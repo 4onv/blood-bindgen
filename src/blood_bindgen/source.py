@@ -2401,13 +2401,19 @@ def _substitute_consts(items: list[str], env: dict[str, tuple[str, int | float]]
     """Replace bare identifier tokens matching already-resolved numeric/bool constants."""
     changed = False
     out: list[str] = []
-    for tok in items:
-        entry = env.get(tok)
+    for i, tok in enumerate(items):
+        # The tokenizer keeps a dotted name like MASK.reverse_bits in one token.
+        name, dot, method = tok.partition(".")
+        entry = env.get(name)
+        if entry is not None and dot and (entry[0] not in _INT_TYPES or i + 1 == len(items) or items[i + 1] != "("):
+            entry = None
         if entry is not None:
             ckind, cval = entry
             if ckind == "bool":
                 out.append("true" if cval else "false")
-            elif ckind in ("", "f32", "f64") and isinstance(cval, float) and math.isfinite(cval):
+            elif (ckind in _INT_TYPES and isinstance(cval, int)) or (
+                ckind in ("", "f32", "f64") and isinstance(cval, float) and math.isfinite(cval)
+            ):
                 # Group the receiver so -X .abs() negates the result. Keep a leading minus
                 # as its own token for _parse_number when another constant aliases X.
                 val_s = f"{cval}{ckind}"
@@ -2419,6 +2425,8 @@ def _substitute_consts(items: list[str], env: dict[str, tuple[str, int | float]]
                 out.extend(["(", str(cval), ")"])
             else:
                 out.append(str(cval))
+            if dot:
+                out.extend([".", method])
             changed = True
         else:
             out.append(tok)

@@ -2469,6 +2469,26 @@ def test_bool_comparison_constants(tmp_path):
     assert [e["constant"] for e in out["unchecked"]] == ["MIXED"]
 
 
+def test_integer_references_preserve_the_declared_type(tmp_path):
+    header = tmp_path / "mask.h"
+    header.write_text(
+        "#define MASK 0xF0\n#define INV ((unsigned char)~MASK)\n#define REVERSED 15\n"
+        "#define NEG (-1)\n#define ALIAS NEG\n#define MAGNITUDE 1\n"
+    )
+    bindings = (
+        "const MASK: u8 = 0xF0u8\n"
+        "const INV: u32 = (~MASK).to_u32()\n"
+        "const REVERSED: u8 = MASK.reverse_bits()\n"
+        "const NEG: i8 = -1i8\n"
+        "const ALIAS: i8 = NEG\n"
+        "const MAGNITUDE: u8 = ALIAS.unsigned_abs()\n"
+    )
+    code, out = check(tmp_path, bindings, header)
+    assert code == 0, out
+    assert [e["constant"] for e in out["correct"]] == ["MASK", "INV", "REVERSED", "NEG", "ALIAS", "MAGNITUDE"]
+    assert out["incorrect"] == out["unchecked"] == []
+
+
 def test_const_references_earlier_consts(tmp_path):
     (tmp_path / "x.h").write_text(
         "#define READ (1 << 0)\n"
