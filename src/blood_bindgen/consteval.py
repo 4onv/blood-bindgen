@@ -694,6 +694,12 @@ class Evaluator:
 
     def method(self, owner: Value, name: str, args: list) -> Value:
         kind, x = owner.type.name, owner.data
+        if kind == "str" and name == "byte" and len(args) == 1:
+            index = self.value(args[0], U64).data
+            data = x.encode()
+            if index >= len(data):
+                raise Unknown
+            return Value(U8, data[index])
         if name == "len" and not args and kind in ("str", "[]"):
             return Value(U64, len(x.encode()) if kind == "str" else owner.type.extra)
         if kind not in (*BITS, *FLOATS):

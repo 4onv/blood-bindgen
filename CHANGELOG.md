@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` evaluates `.byte(i)` on string constants as the UTF-8 byte (by @77sorryz).
 - Internal: the reader of C headers has one skip path and `check` one callback comparator; no output changes.
 - A test fails if the source of `src` grows in lines or tokens; `.github/size.json` is the ceiling.
 - Internal: `verify` writes its temporary packages with one helper; no output changes.
