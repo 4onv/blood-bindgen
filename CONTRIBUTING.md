@@ -67,6 +67,7 @@ To add a library, add a line to `tests/libraries.txt` and its package to `tests/
 | `probes.py` | The C side of the checks, and how clang is run |
 | `abi.py` | Compares how Blood and clang pass arguments |
 | `source.py` | Reads Blood declarations |
+| `consteval.py` | Evaluates Blood constant expressions, with a type for every value |
 | `check.py` | Compares them with the header, for `check` and `verify` |
 | `cli.py` | The commands and their JSON |
 | `target.py` | What differs between platforms |

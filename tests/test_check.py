@@ -1196,7 +1196,7 @@ int f(void);
         ("BIG: i32 = 1 << 20", "correct"),
         ("BIG: u32 = 1u32 << 20", "correct"),
         ("BIG: i32 = 1 << 19", "incorrect"),
-        ("BIG: i32 = 1 << 31", "unchecked"),
+        ("BIG: i32 = 1 << 31", "incorrect"),
         ("BIG: i32 = 1 << 80", "unchecked"),
         ("FLAG_RW: u32 = (1 << 0) | (1 << 2)", "correct"),
         ("FLAG_RW: u32 = (1 << 0) | (1 << 3)", "incorrect"),
@@ -2888,23 +2888,23 @@ def test_check_leading_and_trailing_zeros_constants(tmp_path):
         "#define EXTRA_ARG 31\n"
     )
     bindings = (
-        "const LZ_U8: u32 = 0x01u8.leading_zeros()\n"
-        "const TZ_U8: u32 = 0x08u8.trailing_zeros()\n"
+        "const LZ_U8: u8 = 0x01u8.leading_zeros()\n"
+        "const TZ_U8: u8 = 0x08u8.trailing_zeros()\n"
         "const LZ_U32: u32 = 0x01u32.leading_zeros()\n"
         "const TZ_U32: u32 = 0x08u32.trailing_zeros()\n"
-        "const LZ_U64: u32 = 0x01u64.leading_zeros()\n"
-        "const TZ_U64: u32 = 0x10u64.trailing_zeros()\n"
+        "const LZ_U64: u64 = 0x01u64.leading_zeros()\n"
+        "const TZ_U64: u64 = 0x10u64.trailing_zeros()\n"
         "const LZ_I32: u32 = 0x01i32.leading_zeros()\n"
         "const TZ_I32: u32 = 0x08i32.trailing_zeros()\n"
         "const LZ_NEG_I32: u32 = (-1i32).leading_zeros()\n"
         "const TZ_NEG_I32: u32 = (-8i32).trailing_zeros()\n"
         "const LZ_ZERO_U32: u32 = 0u32.leading_zeros()\n"
         "const TZ_ZERO_U32: u32 = 0u32.trailing_zeros()\n"
-        "const LZ_ZERO_U8: u32 = 0u8.leading_zeros()\n"
-        "const TZ_ZERO_U64: u32 = 0u64.trailing_zeros()\n"
+        "const LZ_ZERO_U8: u8 = 0u8.leading_zeros()\n"
+        "const TZ_ZERO_U64: u64 = 0u64.trailing_zeros()\n"
         "const LZ_CAST: u32 = (0x01 as u32).leading_zeros()\n"
-        "const TZ_SHIFT: u32 = (1u8 << 3).trailing_zeros()\n"
-        "const CHAINED: u32 = 0x01u8.leading_zeros().trailing_zeros()\n"
+        "const TZ_SHIFT: u8 = (1u8 << 3).trailing_zeros()\n"
+        "const CHAINED: u8 = 0x01u8.leading_zeros().trailing_zeros()\n"
         "const BAD: u32 = 0x01u32.leading_zeros()\n"
         "const UNTYPED_LZ: u32 = 0x01.leading_zeros()\n"
         "const UNTYPED_TZ: u32 = 0.trailing_zeros()\n"
@@ -2979,7 +2979,7 @@ def test_check_integer_bit_methods(tmp_path):
         ("u16", "0x1234u16.rotate_right(16)", 0x1234),
         ("u8", "1u8.rotate_left(0)", 1),
         ("u8", "1u8.rotate_left(8 + 1u8)", 2),
-        ("u32", "1u8.reverse_bits().leading_zeros()", 0),
+        ("u8", "1u8.reverse_bits().leading_zeros()", 0),
         ("u8", "1.swap_bytes()", None),
         ("u8", "1.rotate_left(1)", None),
         ("u8", "1u8.reverse_bits(2)", None),

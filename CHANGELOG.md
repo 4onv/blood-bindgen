@@ -4,6 +4,11 @@
 
 - The tests run in parallel with `pytest -n auto`, and the CI fails when it skips a test that it expects to run.
 - `tests/test_oracle.py` checks the values of constants against Blood 0.0.25.
+- One typed evaluator computes the constants of Blood for `check`. Integers keep their width (`(200u8 << 1).to_u32()` is
+  144), a literal takes the type of its place, floats round once, and a name means the constant of its own namespace.
+  What Blood 0.0.25 refuses, such as an overflow, stays `unchecked`.
+- `check` leaves a constant `unchecked` if Blood computes its function (`sinh`, `ln`, `pow`...) with its own code and the
+  last bit may differ.
 - `generate` says how many functions are in headers that the given one includes, and so are not bound without `--allow`.
 - "header not found" names the header if it is in another folder, such as `/usr/include/x86_64-linux-gnu`.
 - A `--pointer` or `--array` that matches nothing lists the pointers of that function.

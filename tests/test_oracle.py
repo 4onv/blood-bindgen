@@ -159,58 +159,34 @@ const X: f64 = .5  // refused
 const A: [i32; 3] = [1, 2, 3]; const X: i32 = A[3]  // refused
 const X: str = "\q"  // refused
 const X: str = "\u{110000}"  // refused
-"""
-
-# What is wrong today. Each group is one mistake: remove it from here, into CORRECT, when it is fixed.
-WRONG = {
-    "f32 arithmetic is done in f64 and rounded once": r"""
 const X: f32 = 0.5 - 0.3  // 0.19999998807907104
 const X: f32 = 0.1 * 100.25  // 10.02500057220459
 const X: f32 = 3.7 % 0.3  // 0.09999990463256836
 const X: f32 = -(16777217.0 + 0.3)  // -16777216.0
 const X: f32 = 1.5 * 1e-40  // 1.499991915167214e-40
-""",
-    "an integer keeps the bits that its type drops": r"""
 const X: u8 = (0xFFu8 << 4u8) >> 4u8  // 15
 const X: u32 = 0xFFFF_FFFF << 8 >> 8  // 16777215
 const A: i32 = 0xFF; const X: i32 = (A << 24) >> 24  // -1
 const X: u16 = (0x16u8 << 4).to_u16()  // 96
 const X: bool = (11i8 << 7i8) < 12  // true
 const X: u8 = { let a = 200u8; (a << 1) >> 1 }  // 72
-""",
-    "`~` on a literal without a suffix is negative": r"""
 const X: u8 = ~0 / 2  // 127
 const X: u32 = ~6 / 209i64.to_u32()  // 20550082
 const A: u32 = 0xFFFF_FFFF; const X: bool = A == ~0  // true
 const X: bool = 21845u16 / 34 > ~15  // false
 const X: bool = { let a = 200u8; ~a == 55 }  // true
-""",
-    "a minus before a constant joins its value": r"""
 const X: i32 = -std.i32.MAX.abs()  // -2147483647
 const X: f64 = -std.f64.MAX.abs()  // -1.7976931348623157e+308
 const X: i32 = -std.num.max(3i32, 4i32).abs()  // -4
 struct P { x: i32 } const A: P = P { x: 5 }; const X: i32 = -A.x.abs()  // -5
-""",
-    "the sign of zero is lost": r"""
 const X: f64 = (-0.5f64).ceil()  // -0.0
 const X: f64 = (-0.5f64).trunc()  // -0.0
 const X: f32 = (-0.0f32).floor()  // -0.0
 const X: f64 = (-0.0f64).fract()  // 0.0
 const X: f64 = (-0.0f64).max(0.0)  // 0.0
 const X: f64 = 0.0f64.min(-0.0)  // -0.0
-""",
-    "an integer is rounded to f64 before f32": r"""
 const X: f32 = 9007199791611905u64.to_f32()  // 9007200328482816.0
 const X: f32 = 9007199791611905i64.to_f32()  // 9007200328482816.0
-""",
-    "Python's math is not Blood's: the last bit differs": r"""
-const X: f32 = 0.3f32.exp()  // 1.3498587608337402
-const X: f64 = 0.5f64.exp2()  // 1.414213562373095
-const X: f64 = 0.5f64.cbrt()  // 0.7937005259840997
-const X: f64 = 0.5f64.pow(0.3)  // 0.8122523963562355
-const X: f64 = (-3.7f64).lerp(0.0, -2.5)  // -12.950000000000001
-""",
-    "a trap inside the expression is ignored": r"""
 const X: u32 = (0u8 - 5u8).to_u32()  // refused
 const X: i32 = (200u8 + 100u8).to_i32()  // refused
 const X: i32 = (1 << 31) - 1  // refused
@@ -218,51 +194,62 @@ const X: i32 = 0 - 2147483648  // refused
 const X: i32 = -7i32 >> 42  // refused
 const X: i16 = -32768i16 % -1i16  // refused
 const X: i32 = { let a = 200u8; let b = 100u8; (a + b).to_i32() }  // refused
-""",
-    "Blood has no such method, operator or literal": r"""
-const X: i32 = 300 as i32  // refused
-const X: i32 = +5  // refused
 const X: i32 = 0xff_  // refused
 const X: i32 = 1_  // refused
-const X: f64 = 0x1.8p1  // refused
 const X: u32 = 8u8.leading_zeros()  // refused
-const X: u32 = 8i32.trailing_zeros()  // refused
-const X: i16 = 1i16.swap_bytes()  // refused
-const X: u8 = (-128i8).unsigned_abs()  // refused
 const X: u8 = 10u8.saturating_sub(20)  // refused
 const X: str = "\xff"  // refused
 const X: str = "\X41"  // refused
 const X: str = "\u{d800}"  // refused
-""",
-    "Blood does not mix these types": r"""
 const X: i32 = true  // refused
 const X: f64 = 1 / 3  // refused
-const X: f32 = 7  // refused
-const X: i32 = 1i32 == 1  // refused
 const X: i32 = 1f64  // refused
 const X: u8 = 1i32.to_u8().to_u8()  // refused
 const X: u32 = 1u32 << 4u64  // refused
 const X: bool = 1i32 < 2i64  // refused
-const X: bool = 1 == 1  // refused
-const X: bool = ~0 == 255u8  // refused
 const X: f64 = 1e400  // refused
-""",
-    "it is not read: `check` leaves it unchecked": r"""
 const X: u32 = 'a'  // 97
 const X: u16 = '\\'  // 92
-const X: u32 = A | 2; const A: u32 = 1  // 3
-const X: u32 = (std.u32.MAX_U64 - 1).to_u32()  // 4294967294
 const X: str = "from $5"  // 'from $5'
 const X: str = ("a")  // 'a'
 const X: u32 = ~0  // 4294967295
 const X: i32 = 1 << 31  // -2147483648
 const X: u8 = 8u8.leading_zeros()  // 4
 const X: i32 = match 5i32 { 5 => 1, _ => 2 }  // 1
+const X: bool = "a" == "a"  // true
+const X: bool = 1i32 < 2 == true  // true
+const X: i32 = if true { 1 } else  // refused
+"""
+
+# What is wrong today. Each group is one mistake: remove it from here, into CORRECT, when it is fixed.
+WRONG = {
+    "Python's math is not Blood's: the last bit differs": r"""
+const X: f32 = 0.3f32.exp()  // 1.3498587608337402
+const X: f64 = 0.5f64.exp2()  // 1.414213562373095
+const X: f64 = 0.5f64.cbrt()  // 0.7937005259840997
+const X: f64 = 0.5f64.pow(0.3)  // 0.8122523963562355
+const X: f64 = (-3.7f64).lerp(0.0, -2.5)  // -12.950000000000001
+""",
+    "Blood has no such method, operator or literal": r"""
+const X: i32 = 300 as i32  // refused
+const X: i32 = +5  // refused
+const X: f64 = 0x1.8p1  // refused
+const X: u32 = 8i32.trailing_zeros()  // refused
+const X: i16 = 1i16.swap_bytes()  // refused
+const X: u8 = (-128i8).unsigned_abs()  // refused
+""",
+    "Blood does not mix these types": r"""
+const X: f32 = 7  // refused
+const X: i32 = 1i32 == 1  // refused
+const X: bool = 1 == 1  // refused
+const X: bool = ~0 == 255u8  // refused
+""",
+    "it is not read: `check` leaves it unchecked": r"""
+const X: u32 = A | 2; const A: u32 = 1  // 3
+const X: u32 = (std.u32.MAX_U64 - 1).to_u32()  // 4294967294
 const X: u8 = 300.0f64.to_u8()  // 255
 const X: f64 = 1.0 / 0.0  // inf
 const X: f64 = 0.0 / 0.0  // nan
-const X: bool = "a" == "a"  // true
-const X: bool = 1i32 < 2 == true  // true
 const X: bool = 0.1f32 == 0.1  // true
 const A: (i32, (i32, i32)) = (5, (6, 7)); const X: i32 = A.1.0  // 6
 const X: u32 = std.u32.popcount(7)  // 3
@@ -271,7 +258,6 @@ fn f(x: i32) -> i32 { x * 2 } const X: i32 = f(3)  // 6
 """,
     "it raises an exception": r"""
 const X: f64 = 10.0f64.pow(400.0)  // inf
-const X: i32 = if true { 1 } else  // refused
 """,
 }
 
@@ -338,13 +324,11 @@ def test_constant(code, value):
     assert same(read(code), value)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="a name is looked up in every namespace")
 @pytest.mark.parametrize("a, b, x", NAMESPACES)
 def test_the_same_name_in_two_namespaces(a, b, x):
     assert read(f"namespace a\n{a}\n", f"namespace b\n{b}\n", f"namespace a\n{x}\n") in (1, None)
 
 
-@pytest.mark.xfail(strict=True, raises=subprocess.TimeoutExpired, reason="each level doubles the time")
 def test_nested_matches_end():
     code = f"from blood_bindgen import source; source.constants([{nested(30)!r}])"
     subprocess.run([sys.executable, "-c", code], check=True, timeout=3)
@@ -355,7 +339,6 @@ def test_too_large_for_f32():
     assert read(TOO_LARGE) is None
 
 
-@pytest.mark.xfail(strict=True, raises=RecursionError, reason="each level is several calls")
 def test_nested_parentheses():
     assert read(PARENTHESES) == 1
 
