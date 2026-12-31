@@ -72,3 +72,24 @@ def test_enum_parameter_doc_lines(tmp_path):
 def test_array_parameter_docs_claim_nothing_else(tmp_path):
     text, _ = generated((pathlib.Path(__file__).parent / "headers/array_parameter_doc.h").read_text(), tmp_path)
     assert text.count("C declares") == 3 and text.count("at least") == 2
+
+
+def test_result_must_use_doc_lines(tmp_path):
+    """warn_unused_result and C23 nodiscard add a doc line, keeping existing comments above it."""
+    header = pathlib.Path(__file__).parent / "headers" / "result_must_use_doc.h"
+    code, out, _ = cli("generate", header, "--name", "case", "--std", "c23", "-o", tmp_path)
+    assert code == 0, out
+    lines = (tmp_path / "src/bindings.blood").read_text().splitlines()
+    for line in (
+        "/// The result must be used.",
+        "/// The result must be used: must check.",
+        "/// The result must be used: leaks.",
+    ):
+        assert line in {s.lstrip() for s in lines}
+    documented = lines.index('    fn nd_documented() -> i32 = "nd_documented"')
+    assert lines[documented - 2 : documented] == [
+        "    /// Already documented.",
+        "    /// The result must be used.",
+    ]
+    plain = lines.index('    fn plain() -> i32 = "plain"')
+    assert "result must be used" not in lines[plain - 1]
