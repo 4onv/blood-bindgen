@@ -617,16 +617,40 @@ def test_doxygen_latex_math_env_blocks(prefix):
         ("latexonly", r"\alpha"),
         ("rtfonly", r"{\b raw}"),
         ("docbookonly", "<emphasis>raw</emphasis>"),
+        ("xmlonly", "<item/>"),
+        ("manonly", "raw"),
     ],
 )
 def test_doxygen_raw_formats(prefix, tag, body):
     block = [f"{prefix}{tag}", body, f"{prefix}end{tag}"]
+    inline = " ".join(block)
+    assert comments.translated([f"Sets {inline} the value."]) == ["Sets the value."]
+    assert comments.translated([f"{inline} After."]) == ["After."]
+    assert comments.translated([f"Before. {inline}"]) == ["Before."]
+    assert comments.translated([f"Keep {block[0]} raw"]) == [f"Keep {block[0]} raw"]
+    assert comments.translated([block[0], "Still public."]) == [block[0], "Still public."]
+    assert comments.clean(["@code", inline, "@endcode"]) == "\n".join(["```c", inline, "```"])
     assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
     assert comments.translated([" ".join(block), "Summary."]) == ["Summary."]
     assert comments.clean(["@code", *block, "@endcode"]) == "\n".join(["```c", *block, "```"])
     for fence in ("```", "~~~"):
-        example = [fence + "text", *block, fence]
+        example = [fence + "text", *block, inline, fence]
         assert comments.translated([*example, *block]) == example
+
+
+def test_inline_raw_formats_in_code_spans():
+    line = "Use `@htmlonly` to `@endhtmlonly`."
+    assert comments.translated([line]) == [line]
+    example = r"``\xmlonly `x` \endxmlonly``"
+    assert comments.translated([f"See {example} @htmlonly hidden @endhtmlonly here."]) == [f"See {example} here."]
+    lines = ["Use `this example:", "@htmlonly raw @endhtmlonly`."]
+    assert comments.translated(lines) == lines
+    assert comments.translated(["Keep @htmlonly and `@endhtmlonly`."]) == ["Keep @htmlonly and `@endhtmlonly`."]
+
+
+def test_multiple_raw_formats_and_attached_end_commands():
+    line = r"See \htmlonly&#x221E;\endhtmlonly infinity @xmlonly <x/>@endxmlonly."
+    assert comments.translated([line]) == ["See infinity."]
 
 
 def test_doxygen_raw_formats_require_matching_end():
