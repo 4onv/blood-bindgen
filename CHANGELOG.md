@@ -9,6 +9,7 @@
 - `check` evaluates `match` arms with or-patterns like `1i32 | 2i32 => 1` (by @sar-kaar).
 - Keep surrounding text and Markdown code spans when dropping inline Doxygen raw-format blocks such as `@htmlonly` (by @jamalstingray).
 - `check` evaluates fields of named tuple constants such as `T.0` and `T.1` (by @mmelika).
+- `check` evaluates `minimum()`, `maximum()` and `round_ties_even()` on `f32` and `f64` constants (by @jamalstingray).
 
 ## 0.6.5
 

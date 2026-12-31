@@ -2347,6 +2347,10 @@ def test_float_remainder_constants(kind, expr, expected):
         ("f64", "(-1.5f64).round()", -2.0),
         ("f64", "(-2.5f64).round()", -3.0),
         ("f64", "0.49999999999999994f64.round()", 0.0),
+        ("f64", "2.5f64.round_ties_even()", 2.0),
+        ("f64", "3.5f64.round_ties_even()", 4.0),
+        ("f32", "(-2.5f32).round_ties_even()", -2.0),
+        ("f64", "2.5f64.round_ties_even(1)", None),
         ("f64", "1.9f64.trunc()", 1.0),
         ("f64", "(-1.9f64).trunc()", -1.0),
         ("f64", "4.0f64.sqrt()", 2.0),
@@ -2412,11 +2416,40 @@ def test_float_method_on_signed_alias():
         ("f64", "1.0f64.min(2.0f32)", None),  # mismatched suffixes
         ("f32", "1.0f32.max(1e39f32)", None),  # overflows f32 to inf
         ("f64", "1.0f64.min(1.0f64 / 0.0f64)", None),  # non-finite arg
+        ("f64", "1.5f64.minimum(2.5f64)", 1.5),
+        ("f64", "1.5f64.maximum(2.5f64)", 2.5),
+        ("f32", "0.2f32.minimum(0.1f32)", 0.10000000149011612),
+        ("f32", "1.5f32.maximum(2.5f32).round_ties_even()", 2.0),
+        ("f64", "1.0f64.minimum(2.0f32)", None),
+        ("f64", "1.0f64.maximum()", None),
     ],
 )
 def test_float_min_max_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr}\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize("method", ["minimum", "maximum"])
+def test_float_method_nan_operands(method):
+    constants = source.constants(
+        [
+            f"const L: bool = (0.0f64 / 0.0f64).{method}(1.0f64).is_nan();\n"
+            f"const R: bool = 1.0f32.{method}(0.0f32 / 0.0f32).is_nan();\n"
+        ]
+    )
+    assert [c.value for c in constants] == [1, 1]
+
+
+def test_float_method_signed_zeros():
+    constants = source.constants(
+        [
+            "const LO: f64 = 0.0f64.minimum(-0.0f64);\n"
+            "const HI: f64 = (-0.0f64).maximum(0.0f64);\n"
+            "const HALF: f32 = (-0.5f32).round_ties_even();\n"
+        ]
+    )
+    assert [c.value for c in constants] == [0.0, 0.0, 0.0]
+    assert [math.copysign(1, c.value) for c in constants] == [-1, 1, -1]
 
 
 def test_int_comparison_constants(tmp_path):
