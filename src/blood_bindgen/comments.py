@@ -404,6 +404,26 @@ def line_breaks(lines: list[str]) -> list[str]:
     return out
 
 
+RAW_FORMAT = re.compile(r"(?<!\w)[@\\](htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b.*?[@\\]end\1\b")
+
+
+def without_inline_raw(line: str) -> str:
+    """Keep the text on both sides, with only one gap where a block stood."""
+    parts = []
+    start = 0
+    for match in RAW_FORMAT.finditer(line):
+        before = line[start : match.start()]
+        after = line[match.end() : match.end() + 1]
+        if not after or after.isspace() or after in ".,;:!?":
+            before = before.rstrip()
+        parts.append(before)
+        start = match.end()
+        if len(parts) == 1 and not before:
+            while start < len(line) and line[start].isspace():
+                start += 1
+    return "".join(parts) + line[start:] if parts else line
+
+
 def without_diagrams(lines: list[str]) -> list[str]:
     """Drop images and complete Dot, MSC, math, and raw-format blocks, keeping text after an unmatched opener."""
     out: list[str] = []
@@ -418,6 +438,8 @@ def without_diagrams(lines: list[str]) -> list[str]:
         if match := re.match(MARKDOWN_FENCE, line):
             fence = match["fence"]
         if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile|mermaidfile|plantumlfile)\b", line):
+            continue
+        if line.strip() and not (line := without_inline_raw(line)).strip():
             continue
         if match := re.match(
             r"\s*[@\\](startdot|dot|msc|mermaid|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b",
