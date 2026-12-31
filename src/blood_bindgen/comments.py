@@ -79,6 +79,7 @@ MARK = r"(?:(?<![\w@\\])|(?<=[@\\]n))[@\\]"
 END_INTERNAL = re.compile(rf"{MARK}(?P<end>end)internal\b[ \t]*")
 # Markdown code is matched so that a command in it does not start a note.
 MARKDOWN_FENCE = r"^[ \t]*(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})"
+CODE_SPAN = r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)"
 INTERNAL = re.compile(
     rf"{MARKDOWN_FENCE}.*?(?:^[ \t]*(?P=fence)|\Z)"
     r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)"
@@ -404,12 +405,36 @@ def line_breaks(lines: list[str]) -> list[str]:
     return out
 
 
+RAW_FORMAT = re.compile(r"(?<!\w)[@\\](htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b.*?[@\\]end\1\b")
+
+
+def without_inline_raw(line: str, prose: str) -> str:
+    """Keep the text on both sides, with only one gap where a block stood."""
+    parts = []
+    start = 0
+    for match in RAW_FORMAT.finditer(prose):
+        before = line[start : match.start()]
+        after = line[match.end() : match.end() + 1]
+        if not after or after.isspace() or after in ".,;:!?":
+            before = before.rstrip()
+        parts.append(before)
+        start = match.end()
+        if len(parts) == 1 and not before:
+            while start < len(line) and line[start].isspace():
+                start += 1
+    return "".join(parts) + line[start:] if parts else line
+
+
 def without_diagrams(lines: list[str]) -> list[str]:
     """Drop images and complete Dot, MSC, math, and raw-format blocks, keeping text after an unmatched opener."""
     out: list[str] = []
     starts: dict[str, int] = {}
     fence = None
-    for line in lines:
+    # Code spans can cross lines. Hide both opening and closing commands in
+    # them without changing offsets into the original text.
+    joined = "\n".join(lines)
+    prose = re.sub(CODE_SPAN, lambda m: m[0].replace("@", " ").replace("\\", " "), joined, flags=re.S).split("\n")
+    for i, line in enumerate(lines):
         if fence:
             out.append(line)
             if line.lstrip().startswith(fence):
@@ -418,6 +443,8 @@ def without_diagrams(lines: list[str]) -> list[str]:
         if match := re.match(MARKDOWN_FENCE, line):
             fence = match["fence"]
         if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile|mermaidfile|plantumlfile)\b", line):
+            continue
+        if line.strip() and not (line := without_inline_raw(line, prose[i])).strip():
             continue
         if match := re.match(
             r"\s*[@\\](startdot|dot|msc|mermaid|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b",
@@ -543,7 +570,7 @@ def translated_prose(lines: list[str]) -> list[str]:
         out.append(line)
     # Match code spans first so their contents stay literal, including across lines.
     text = re.sub(
-        r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(?<!\w)[@\\](?:em|e|i) (\w+(?:-\w+)*)",
+        CODE_SPAN + r"|(?<!\w)[@\\](?:em|e|i) (\w+(?:-\w+)*)",
         lambda m: m[0] if m[1] else f"*{m[2]}*",
         "\n".join(out),
         flags=re.S,
