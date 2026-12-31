@@ -751,6 +751,7 @@ class _ConstArray:
 
 
 _ARRAY_CTX: dict[str, _ConstArray] | None = None
+_STR_CTX: dict[str, str] | None = None
 
 
 def _split_elements(body: str) -> list[str] | None:
@@ -801,6 +802,71 @@ def _parse_const_array(decl: Type, items: list[str]) -> _ConstArray | None:
             return None
         values.append(val)
     return _ConstArray(elem_ty, length, values)
+
+
+def _string_value(token: str) -> str | None:
+    """The text of a string literal, as `literal` reads it, or None if it holds an expression."""
+    inside = quoted(token)
+    if inside is None:
+        return None
+    if token.startswith("r"):
+        return inside
+    escapes = list(ESCAPE.finditer(inside))
+    if any(m[3] and m[3] not in PLAIN or m[4] and m[4] != "$" for m in escapes):
+        return None
+    try:
+        return ESCAPE.sub(
+            lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else PLAIN[m[3]] if m[3] else "$",
+            inside,
+        )
+    except ValueError:  # an escape past the last code point, like \u{110000}
+        return None
+
+
+_LEN_SUFFIX = re.compile(r"\s*\.\s*len\s*\(\s*\)")
+_RAW_STRING = re.compile(r"r(#*)\"")
+
+
+def _replace_string_len(text: str) -> str:
+    """Replace `"abc".len()` and `NAME.len()` for a `const NAME: str` with the byte length as u64.
+
+    Other methods, unknown names and strings with `${...}` in them are left alone,
+    so they stay unchecked. A string that is not replaced is copied whole, so
+    `.len()` written inside a string is never mistaken for a call.
+    """
+    out, i, n = [], 0, len(text)
+    while i < n:
+        start, value = i, None
+        raw = _RAW_STRING.match(text, i) if text[i] == "r" else None
+        if raw and not (i and (text[i - 1].isalnum() or text[i - 1] in "._")):
+            close = text.find('"' + raw[1], raw.end())
+            end = n if close < 0 else close + 1 + len(raw[1])
+            value = _string_value(text[i:end])
+        elif text[i] == '"':
+            end = string_end(text, i)
+            # A byte string `b"..."` is not a `str`, so its `.len()` stays unchecked.
+            if not (i and (text[i - 1].isalnum() or text[i - 1] in "._")):
+                value = _string_value(text[i:end])
+        elif text[i].isalpha() or text[i] == "_":
+            name = re.match(r"[^\W\d]\w*", text[i:])
+            end = i + len(name[0])
+            if _STR_CTX is not None and not (i and text[i - 1] == "."):
+                value = _STR_CTX.get(name[0])
+        else:
+            out.append(text[i])
+            i += 1
+            continue
+        suffix = _LEN_SUFFIX.match(text, end)
+        if suffix and isinstance(value, str):
+            try:
+                out.append(f"{len(value.encode())}u64")
+            except UnicodeEncodeError:  # a lone surrogate from \u{...} has no bytes
+                out.append(text[start : suffix.end()])
+            i = suffix.end()
+        else:
+            out.append(text[start:end])
+            i = end
+    return "".join(out)
 
 
 def _replace_array_access(text: str) -> str:
@@ -967,6 +1033,7 @@ def _eval_bit_method(val: int, ty: str | None, method: str, count: int | None = 
 
 def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
     """Safely evaluate constant integer expressions with operators, `as` casts, and typed integer methods."""
+    text = _replace_string_len(text)
     text = _replace_num_calls(
         _replace_inline_access(
             _replace_struct_field(
@@ -2570,10 +2637,11 @@ def constants(texts: list[str]) -> list[Constant]:
     env: dict[str, tuple[str, int | float]] = {}
     tuples = {name: entry for name, entry in tuples.items() if declarations[name] == 1}
     pending_by_idx = dict(pending)
-    global _ENUM_CTX, _ARRAY_CTX, _STRUCT_CTX
+    global _ENUM_CTX, _ARRAY_CTX, _STRUCT_CTX, _STR_CTX
     try:
         # A bare name cannot identify which file's array to read.
         _ARRAY_CTX = {name: array for name, array in arrays.items() if declarations[name] == 1}
+        _STR_CTX = {}
         parsed = read(texts)
         structs = parsed[1]
         _STRUCT_CTX = {
@@ -2613,11 +2681,14 @@ def constants(texts: list[str]) -> list[Constant]:
                     c.value = val
             if isinstance(c.value, (int, float)):
                 env[c.name] = (c.type, c.value)
+            elif c.type == "str" and isinstance(c.value, str) and declarations[c.name] == 1:
+                _STR_CTX[c.name] = c.value
     finally:
         _ENUM_CTX = None
         _STRUCT_CTX = None
         _STRUCT_VALUES.clear()
         _ARRAY_CTX = None
+        _STR_CTX = None
     return found
 
 
