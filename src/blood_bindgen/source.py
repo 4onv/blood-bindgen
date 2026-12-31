@@ -1942,6 +1942,9 @@ def _match_arms(tokens: list[str]) -> list[tuple[list[str], list[str]]] | None:
             depth -= 1
             if depth < 0:
                 return None
+        elif depth == 0 and tok == "if" and tokens[max(0, i - 2) : i] != ["=", ">"]:
+            # A guard can end in a literal. Do not mistake it for the arm's pattern.
+            return None
         elif depth == 0 and tok == "=" and i + 1 < len(tokens) and tokens[i + 1] == ">":
             arrows.append(i)
             i += 2

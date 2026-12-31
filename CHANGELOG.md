@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check` leaves guarded `match` constants unchecked instead of using the last token of a guard as the pattern (by @jamalstingray).
+
 ## 0.6.5
 
 - `check` evaluates field access on inline struct literals like `Point { x: 1i32, y: 2i32 }.x` (by @jamalstingray).
