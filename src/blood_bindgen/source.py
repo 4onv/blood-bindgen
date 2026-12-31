@@ -1244,6 +1244,9 @@ def _parse_number(tokens: list[str]) -> int | float | None:
             break
     if lo >= hi or not (number := NUMBER.fullmatch("".join(tokens[lo:hi]))):
         return None
+    # A substituted negative integer has its minus sign in the same token.
+    if number[1] == "-":
+        sign = -sign
     digits = number[2].replace("_", "")
     if digits.lower().startswith("0x") and "p" in digits.lower():
         return sign * float.fromhex(digits)
