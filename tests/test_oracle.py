@@ -334,7 +334,6 @@ def test_nested_matches_end():
     subprocess.run([sys.executable, "-c", code], check=True, timeout=3)
 
 
-@pytest.mark.xfail(sys.version_info < (3, 13), strict=True, reason="struct.pack('f') gave infinity, not an error")
 def test_too_large_for_f32():
     assert read(TOO_LARGE) is None
 
