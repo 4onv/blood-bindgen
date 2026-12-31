@@ -3,6 +3,8 @@
 ## Unreleased
 
 - `check` evaluates `expm1()`, `erf()` and `erfc()` on `f32` and `f64` constants (by @jamalstingray).
+- `check` leaves guarded `match` constants unchecked instead of using the last token of a guard as the pattern (by @jamalstingray).
+- `check` evaluates `match` arms with or-patterns like `1i32 | 2i32 => 1` (by @sar-kaar).
 
 ## 0.6.5
 
