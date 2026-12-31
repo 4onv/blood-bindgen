@@ -1437,7 +1437,7 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
             continue
         if ch == ".":
             m = re.match(
-                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|ln|log2|log10|log1p|"
+                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|expm1|erf|erfc|ln|log2|log10|log1p|"
                 r"sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|"
                 r"fract|signum|min|max|hypot|copysign|clamp|pow|rem_euclid|lerp|fma|smoothstep|"
                 r"to_(?:[iu](?:8|16|32|64|size)|f32|f64))\s*\(",
@@ -1715,8 +1715,10 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                         raise ValueError
                     log_fn = {"ln": math.log, "log2": math.log2, "log10": math.log10}[name]
                     val = narrow(log_fn(val))
-                elif name in ("exp", "exp2"):
-                    exp_fn = math.exp if name == "exp" else math.exp2
+                elif name in ("erf", "erfc"):
+                    val = narrow(math.erf(val) if name == "erf" else math.erfc(val))
+                elif name in ("exp", "exp2", "expm1"):
+                    exp_fn = {"exp": math.exp, "exp2": math.exp2, "expm1": math.expm1}[name]
                     try:
                         val = narrow(exp_fn(val))
                     except OverflowError:
