@@ -3838,6 +3838,39 @@ def test_const_array_index_expressions(expr, expected):
 
 
 @pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("u64", "A.len()", 3),
+        ("bool", "A.len() == 3u64", 1),
+        ("u64", "Empty.len()", 0),
+        ("u64", "[].len()", 0),
+        ("u64", "[1i32, 2i32].len()", 2),
+        ("u64", "[1i32, 2i32,].len()", 2),
+        ("u64", "A.len() + [4i32].len()", 4),
+        ("bool", "[std.num.max(1i32, 2i32), 3i32].len() < A.len()", 1),
+        ("i32", "A[A.len() - 1u64]", 3),
+        ("i32", "A.len()", None),
+        ("i32", "[1i32, 2i32].len()", None),
+        ("u64", "S.len()", None),
+        ("u64", "Missing.len()", None),
+        ("u64", "A[0].len()", None),
+        ("u64", "A.len(1u64)", None),
+        ("u64", "[1i32, 2f32].len()", None),
+        ("u64", "[1i32,, 2i32].len()", None),
+    ],
+)
+def test_array_length_expressions(kind, expr, expected):
+    src = (
+        "const A: [i32; 3] = [1i32, 2i32, 3i32]\n"
+        "const Empty: [u8; 0] = []\n"
+        "const S: i32 = 1i32\n"
+        f"const X: {kind} = {expr}\n"
+    )
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] == expected
+
+
+@pytest.mark.parametrize(
     "expr, expected",
     [
         ("P.x", 1),
