@@ -180,21 +180,12 @@ def doc(lib: Library, *key: str, indent: str = "") -> str:
 
 def omission(c) -> str | None:
     """Why a constant cannot be written in Blood."""
-    if why := unwritable(c.name):
-        return why
-    return "string that is not UTF-8" if constant_value(c) is None else None
+    return unwritable(c.name) or ("string that is not UTF-8" if constant_value(c) is None else None)
 
 
-def constants(lib: Library):
-    """Constant declarations, plus the constants that Blood cannot spell."""
-    lines, skipped = [], []
-    for c in lib.constants:
-        if why := omission(c):
-            skipped.append({"name": c.name, "kind": "macro", "why": why})
-        else:
-            kind = "str" if c.kind == "string" else c.kind
-            lines.append(doc(lib, "constant", c.name) + f"pub const {ident(c.blood)}: {kind} = {constant_value(c)}")
-    return lines, skipped
+def declaration_of_constant(lib, c) -> str:
+    kind = "str" if c.kind == "string" else c.kind
+    return doc(lib, "constant", c.name) + f"pub const {ident(c.blood)}: {kind} = {constant_value(c)}"
 
 
 def declaration(function) -> str:
@@ -440,7 +431,7 @@ def heading(name: str, header: str) -> str:
 
 def package(name: str, header: str, cflags: list[str], libs: list[str], lib: Library):
     """The package for the user: ({relative path: content}, report)."""
-    constant_lines, skipped = constants(lib)
+    constant_lines = [declaration_of_constant(lib, c) for c in lib.constants if not omission(c)]
     link = "libs: [" + ", ".join(string_literal(x.encode()) for x in libs) + "]"
     wrapped = any(f.body for f in lib.functions)
     if wrapped:
@@ -457,7 +448,7 @@ def package(name: str, header: str, cflags: list[str], libs: list[str], lib: Lib
         "structs": len(lib.structs),
         "opaque": len(lib.opaque),
         "constants": len(constant_lines),
-        "skipped": sorted(lib.skipped + skipped, key=lambda s: (s["kind"], s["why"], s["name"])),
+        "skipped": sorted(lib.skipped, key=lambda s: (s["kind"], s["why"], s["name"])),
     }
     return files, report
 

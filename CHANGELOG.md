@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `generate` gives the file and line of each skipped declaration in `report.json` and suggests a fix when available.
 - `generate` names the C enum of a parameter in its documentation (by @wuqi296441342).
 - Internal: shared last-row, pointer and filter helpers; no output changes.
 - `verify` accepts correct bindings when two C functions share a symbol through `__asm__` or a macro.

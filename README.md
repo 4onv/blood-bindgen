@@ -161,6 +161,10 @@ blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [-
 `DIR` gets `package.blood`, `src/bindings.blood`, `report.json` and, with `--wrap`, `native/wrappers.c`. `generate`
 replaces the files that it wrote before, with your changes to them. It does not replace a package that it did not write.
 
+Each entry in `report.json` under `skipped` gives the declaration's `file` and one-based `line` (both null when clang
+has no source file). If there is a suggested `fix`, try it when generating again. For example, `--wrap` lets
+`generate` bind a `static inline` function.
+
 `generate` and `check` run nothing from the header (clang only compiles it). `verify` builds and runs the package in
 `DIR` with C from the header: run it only on a header and a folder that you trust.
 
