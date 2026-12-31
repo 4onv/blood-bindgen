@@ -3898,6 +3898,36 @@ def test_const_struct_field_expressions(expr, expected):
 @pytest.mark.parametrize(
     "kind, expr, expected",
     [
+        ("i32", "Point { x: 1i32, y: 2i32 }.x", 1),
+        ("i32", "Point { x: 1i32, y: 2i32 }.y + 1i32", 3),
+        ("bool", "Point { x: 1i32, y: 2i32 }.x < Point { x: 0i32, y: 2i32 }.y", 1),
+        ("i32", "Point { x: (2i32 + 3i32), y: 0i32 }.x", 5),
+        ("u32", "Point { x: 1i32, y: 2i32 }.x", None),
+        ("i32", "Point { x: 1i32, y: 2i32 }.missing", None),
+        ("i32", "Point { x: 1i32 }.y", None),
+        ("i32", "Point { x: 1i32 }.x", None),
+        ("i32", "Point { x: 1i32, x: 2i32, y: 3i32 }.x", None),
+        ("i32", "Point { x: -1i32, y: 0i32 }.x * 2i32", -2),
+        ("bool", "Flag { value: true }.value", 1),
+        ("i32", "Other { x: 1i32 }.x", None),
+        ("f32", "Sample { value: 1.5f32 }.value + 0.5f32", 2.0),
+        ("f64", "Sample { value: 1.5f32 }.value", None),
+        ("bool", "Sample { value: 1.5f32 }.value > 1.0f32", 1),
+    ],
+)
+def test_inline_struct_field_expressions(kind, expr, expected):
+    src = (
+        "@repr(C) struct Point { x: i32 y: i32 }\n"
+        "@repr(C) struct Flag { value: bool }\n"
+        "@repr(C) struct Sample { value: f32 }\n"
+        f"const Q: {kind} = {expr}\n"
+    )
+    assert source.constants([src])[0].value == expected
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
         ("i32", "[1i32, 2i32, 3i32][1]", 2),
         ("i32", "[1i32, 2i32, 3i32][1] + 2i32", 4),
         ("bool", "[1i32, 2i32][0] == 1i32", 1),
