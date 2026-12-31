@@ -9,7 +9,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from .comments import kind
-from .model import Array, Scalar
+from .model import FIXED, Array, Scalar
 
 INTS = {
     T.SCHAR: "i8",
@@ -28,7 +28,6 @@ INTS = {
     T.FLOAT: "f32",
     T.DOUBLE: "f64",
 }
-FIXED = {"long": "i64", "ulong": "u64", "size_t": "u64", "ssize_t": "i64", "off_t": "i64"}
 NAMED = {t: t for t in ("size_t", "ssize_t", "off_t")} | {t: "off_t" for t in ("__off_t", "__off64_t", "off64_t")}
 CHARS = (T.CHAR_S, T.CHAR_U)  # plain `char`: signed, or unsigned as on arm64 Linux
 FUNCTION_TYPES = (T.FUNCTIONPROTO, T.FUNCTIONNOPROTO)

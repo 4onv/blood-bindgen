@@ -103,11 +103,7 @@ def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[
         # An error inside an inline function of the header does not say which wrapper uses it.
         if not build([]).returncode and (blamed := [f for f in left if build([f]).returncode]):
             return blamed
-        raise Failure(
-            "clang could not compile the wrappers",
-            "check that the header compiles on its own with clang",
-            r.stderr.strip().splitlines()[-10:],
-        )
+        raise probes.broken("clang could not compile the wrappers", r.stderr)
 
     wrapped = [f for f in functions if f.body]
     left, _ = probes.drop_failing(wrapped, build, "<stdin>", 3 + probes.KEYWORDS.count("\n"), orphans)

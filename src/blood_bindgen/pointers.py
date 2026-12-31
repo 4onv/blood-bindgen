@@ -2,7 +2,6 @@
 
 import fnmatch
 import re
-from dataclasses import replace
 
 from clang.cindex import TypeKind as T
 
@@ -48,13 +47,13 @@ def params(reader, function) -> list[Param]:
         pointer = t.kind in (T.POINTER, *ARRAY_TYPES) and t.get_pointee().kind not in FUNCTION_TYPES
         hits = [(x, how) for x, how in reader.overrides if pointer and fnmatch.fnmatchcase(key, x)]
         how, near = hits[-1][1] if hits else None, any(counts[max(i - 1, 0) : i] + counts[i + 1 : i + 2])
-        param = parameter(reader, function, i, near, any(counts), how)
-        lends = "slice" in param.how or "bytes" in param.how
-        if hits and not (lends if how == "array" else param.how == "nullable"):
+        passed, kind = parameter(reader, function, i, near, any(counts), how)
+        lends = "slice" in passed or "bytes" in passed
+        if hits and not (lends if how == "array" else passed == "nullable"):
             raise Failure("--pointer or --array cannot apply here", "fix the pattern", [key])
         reader.matched.update(x for x, _ in hits)
-        params.append(param)
-    return [replace(p, name=n) for p, n in zip(params, given, strict=True)]
+        params.append(Param(given[i], passed, kind))
+    return params
 
 
 def pointee(t):
@@ -117,7 +116,7 @@ def lendable(reader, p, const: bool) -> bool:
     return not ((not const or usr in reader.written) and holds_pointer(p))
 
 
-def parameter(reader, function, i: int, near: bool, counted: bool, how: str | None) -> Param:
+def parameter(reader, function, i: int, near: bool, counted: bool, how: str | None) -> tuple[str, object]:
     """`near`: a count is next to it. `counted`: the function has one. `how`: what the user wants."""
     argument = list(function.get_arguments())[i]
     name, t = argument.spelling, argument.type
@@ -125,35 +124,35 @@ def parameter(reader, function, i: int, near: bool, counted: bool, how: str | No
     if is_va_list(t):
         raise Skip("va_list")
     if c.kind in FUNCTION_TYPES:  # `int f(int g(int))` is a pointer too
-        return Param(name, "value", reader.callback(c))
+        return "value", reader.callback(c)
     if c.kind in ARRAY_TYPES:
         p = c.element_type
     elif c.kind == T.POINTER:
         p = c.get_pointee()
     else:
-        return Param(name, "move" if c.kind == T.RECORD else "value", reader.value(t))
+        return "move" if c.kind == T.RECORD else "value", reader.value(t)
     const = read_only(t)
     p = p.get_canonical()
     if c.kind in ARRAY_TYPES and p.kind not in (*INTS, T.ENUM, T.RECORD, T.POINTER, T.CONSTANTARRAY):
         raise Skip("array parameter")
     if p.kind in FUNCTION_TYPES:
-        return Param(name, "value", reader.callback(p))
+        return "value", reader.callback(p)
     # Not the canonical pointee, which would turn size_t into unsigned long.
     element = c.element_type if c.kind in ARRAY_TYPES else t.get_pointee() if t.kind == T.POINTER else p
-    raw = Param(name, "nullable", Pointer(const, fixed(reader.pointee(element))))
+    raw = "nullable", Pointer(const, fixed(reader.pointee(element)))
     if how == "pointer" or p.kind == T.CONSTANTARRAY:  # C may keep it, as a plan of FFTW does
         return raw
     if p.kind == T.POINTER and p.get_pointee().kind in FUNCTION_TYPES:
         if not reader.package or const or counted or not name or c.kind in ARRAY_TYPES or PLURAL.search(name):
             raise Skip("pointer to a function pointer")
-        return Param(name, "out_callback", reader.callback(p.get_pointee()))
+        return "out_callback", reader.callback(p.get_pointee())
     if not how and keeps(function, i, p):
         return raw
     if p.kind == T.POINTER:  # `T **` is one pointer that C writes, unless it looks like an array
         array = near and p.get_pointee().get_canonical().kind != T.RECORD or PLURAL.search(name)
-        return raw if const or array or not name or c.kind in ARRAY_TYPES else Param(name, "out", reader.pointer(p))
+        return raw if const or array or not name or c.kind in ARRAY_TYPES else ("out", reader.pointer(p))
     if p.kind == T.VOID:
-        return Param(name, "bytes" if const else "mut_bytes") if how or near or const else raw
+        return ("bytes" if const else "mut_bytes", None) if how or near or const else raw
     if p.kind == T.RECORD:
         target = reader.pointee(element)
         defined = isinstance(target, Record) and target.name in reader.lib.structs
@@ -163,8 +162,8 @@ def parameter(reader, function, i: int, near: bool, counted: bool, how: str | No
             return raw
         # A slice also holds one struct, so it is the safe guess.
         if how or counted or c.kind in ARRAY_TYPES or PLURAL.search(name):
-            return Param(name, "slice" if const else "mut_slice", target)
-        return Param(name, "nullable" if const else "out", target)
+            return "slice" if const else "mut_slice", target
+        return "nullable" if const else "out", target
     if const and p.kind in CHARS:  # text, or bytes: `char tag[4]`, or what the user asked for
-        return Param(name, "bytes") if how or c.kind == T.CONSTANTARRAY else Param(name, "nullable", CString())
-    return Param(name, "slice" if const else "mut_slice", reader.pointee(element))
+        return ("bytes", None) if how or c.kind == T.CONSTANTARRAY else ("nullable", CString())
+    return "slice" if const else "mut_slice", reader.pointee(element)

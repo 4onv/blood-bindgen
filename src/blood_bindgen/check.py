@@ -277,7 +277,6 @@ class Checker:
                 self.parameters[symbol] = names
         self.clashing = {key for key, found in types.items() if len(set(found.values())) > 1}
         self.variables: set[str] = set()
-        self.macros: set[str] = set()
         self.handles: dict = {}  # `typedef struct a *b;`: b -> struct a
         for c in reader.top:
             if c.kind == K.TYPEDEF_DECL:
@@ -288,8 +287,6 @@ class Checker:
                     add(typedefs, c.spelling, unqualified(c.underlying_typedef_type))
             elif c.kind == K.VAR_DECL:
                 self.variables.update(filter(None, (c.spelling, target.symbol(c.mangled_name))))
-            elif c.kind == K.MACRO_DEFINITION and c.location.file:
-                self.macros.add(c.spelling)
         for c in comments.walk(reader.top, CLASSES):  # those declared inside others are global in C too
             tagged = comments.kind(c) == K.ENUM_DECL and c.spelling
             if comments.kind(c) in CLASSES:
@@ -1079,7 +1076,7 @@ class Checker:
                 why += f"; C calls {' and '.join(sorted(map(str, other)))} instead"
             elif f.symbol in self.variables:
                 why += ": it is a variable"
-            elif f.symbol in self.macros:
+            elif (macro := self.reader.macros.get(f.symbol)) and macro.location.file:
                 why += ": it is a macro"
             elif matches := difflib.get_close_matches(f.symbol, known, n=1, cutoff=0.75):
                 why += f"; did you mean {matches[0]}?"

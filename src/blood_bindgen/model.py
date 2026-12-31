@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass, field
 
+# The types whose size C leaves open, with the one that they have on every supported platform.
+FIXED = {"long": "i64", "ulong": "u64", "size_t": "u64", "ssize_t": "i64", "off_t": "i64"}
+
 
 class Failure(Exception):
     """An error reported to the caller as JSON."""

@@ -20,7 +20,6 @@ from .comments import RECORDS, SCOPES, kind, walk
 from .ctype import (
     ARRAY_TYPES,
     CHARS,
-    FIXED,
     FUNCTION_TYPES,
     INTS,
     NAMED,
@@ -34,6 +33,7 @@ from .ctype import (
     read_only,
 )
 from .model import (
+    FIXED,
     Address,
     Array,
     Callback,
@@ -182,7 +182,9 @@ class Reader:
         self.named: dict[tuple, str] = {}  # (is a typedef, C name) of a record -> its name in Blood
         self.records: dict[str, str] = {}  # record USR -> the same, for its comments
         self.aliases: set[str] = set()  # every typedef name
+        self.macros: dict = {}  # name -> its last definition
         self.scan()
+        self.lib.macros = set(self.macros)
 
     def parse(self, intrinsics: tuple = ("-D__IMMINTRIN_H", "-D__ARM_NEON_H")):
         try:
@@ -249,14 +251,11 @@ class Reader:
 
     def allowed(self, c) -> bool:
         """Without --allow: only what the header itself declares, not what it includes."""
-        if self.exclude:
-            excluded = [p for p in self.exclude if fnmatch.fnmatchcase(c.spelling, p)]
-            if excluded:
-                self.excluded_used.update(excluded)
-                return False
-        if self.allow:
-            found = [p for p in self.allow if fnmatch.fnmatchcase(c.spelling, p)]
-            self.used.update(found)
+        excluded = {p for p in self.exclude if fnmatch.fnmatchcase(c.spelling, p)}
+        self.excluded_used |= excluded
+        found = set() if excluded else {p for p in self.allow if fnmatch.fnmatchcase(c.spelling, p)}
+        self.used |= found
+        if excluded or self.allow:
             return bool(found)
         return c.location.file is not None and c.location.file.name == self.header
 
@@ -289,7 +288,7 @@ class Reader:
             if c.kind in (K.FUNCTION_DECL, K.VAR_DECL):
                 self.linked.update((c.spelling, target.symbol(c.mangled_name) or c.spelling))
             elif c.kind == K.MACRO_DEFINITION:
-                self.lib.macros.add(c.spelling)
+                self.macros[c.spelling] = c
             if c.kind == K.TYPEDEF_DECL:
                 self.aliases.add(c.spelling)
                 t = c.underlying_typedef_type.get_canonical()
@@ -306,10 +305,8 @@ class Reader:
                     self.symbols[c.spelling] = target.symbol(c.mangled_name)
                 args = [a.type.get_canonical() for a in c.get_arguments()]
                 for t in (a.type for a in c.get_arguments()):
-                    k = t.get_canonical()
                     with contextlib.suppress(ValueError):  # a type that this libclang does not know: `_Float16`
-                        if k.kind in (T.POINTER, *ARRAY_TYPES) and not read_only(t):
-                            p = k.element_type if k.kind in ARRAY_TYPES else k.get_pointee()
+                        if (p := pointers.pointee(t)) and not read_only(t):
                             self.written.add(p.get_declaration().get_usr())
                 # `S *new()` or `int open(S **out)`: S belongs to C, so a copy of it must never go back.
                 pointers.lend(self.lent, [c.result_type.get_canonical(), *(t.get_pointee() for t in args)], c, allowed)
@@ -538,7 +535,6 @@ class Reader:
 
     def constants(self, macros: dict, seen: set):
         """Enum constants, and the object-like macros that are still defined after the header."""
-        definitions = {c.spelling: c for c in self.top if c.kind == K.MACRO_DEFINITION}
         enumerators = [
             (e, c.enum_type)
             for c in self.enums()
@@ -550,7 +546,7 @@ class Reader:
         function_like = cindex.conf.lib.clang_Cursor_isMacroFunctionLike
         widths = {}  # enumerator -> (its kind, the bits of its enum)
         for e, t in enumerators:
-            name, macro = e.spelling, definitions.get(e.spelling)
+            name, macro = e.spelling, self.macros.get(e.spelling)
             itself = ([name], ["(", name, ")"])
             if name in defined and macro and not function_like(macro) and body(macro) not in itself:
                 macros[name] = macro  # C code gets the macro, not the enum constant
@@ -569,12 +565,12 @@ class Reader:
                 self.skip(name, "macro", Skip("function-like macro"))
             elif len(list(macro.get_tokens())) == 1:
                 continue
-            elif not balanced(name, definitions, brackets):
+            elif not balanced(name, self.macros, brackets):
                 self.skip(name, "macro", Skip("not a value"))  # it would break the lines after it in C
             else:
                 values.append(name)
         constants, rejected = probes.evaluate_constants(self.header, self.cflags, values)
-        calls = {n for n, m in definitions.items() if function_like(m)}
+        calls = {n for n, m in self.macros.items() if function_like(m)}
         for name in self.function_aliases([n for n, why in rejected.items() if why == "function alias"], calls):
             del rejected[name]
         for name, why in rejected.items():

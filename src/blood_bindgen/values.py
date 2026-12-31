@@ -11,7 +11,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import comments, probes, source
-from .ctype import CHARS, INTS, innermost
+from .ctype import INTS, innermost
 from .header import Reader, balanced, body
 from .model import Failure
 
@@ -51,10 +51,7 @@ def cpp_names(reader: Reader, cflags: list[str], wanted: list, macros: dict):
         system = cindex.conf.lib.clang_Location_isInSystemHeader(c.location)
         if c.spelling in wanted and not (system and qualified.count("::") > 1):  # not the insides of `std`
             declared.setdefault(c.spelling, {})[qualified] = c
-    test = "".join(f"#ifdef {n}\nbindgen_defined_{n}\n#endif\n" for n in macros)
-    out = probes.clang("-E", "-P", *cflags, "-", source=f'#include "{reader.header}"\n{test}').stdout
-    defined = set(re.findall(r"^bindgen_defined_(\S+)$", out, re.M))
-    definitions = {c.spelling: c for c in reader.top if c.kind == K.MACRO_DEFINITION}
+    defined = probes.defined(reader.header, cflags, macros)
     brackets: dict = {}
     theirs, exprs, why = {}, {}, {}
     for name in wanted:
@@ -62,7 +59,7 @@ def cpp_names(reader: Reader, cflags: list[str], wanted: list, macros: dict):
         itself = macro and body(macro) in ([name], ["(", name, ")"])
         if macro and not itself and (name in defined or not found):  # the macro replaces the name everywhere
             theirs[name] = macro
-            if balanced(name, definitions, brackets):
+            if balanced(name, reader.macros, brackets):
                 exprs[name] = name
             else:  # it would break the lines after it
                 why[name] = "not a value"
@@ -133,7 +130,7 @@ def constants(reader: Reader, ours: list[source.Constant]):
                 and c.location.file
                 and c.storage_class == cindex.StorageClass.STATIC
                 and c.type.is_const_qualified()
-                and c.type.get_canonical().kind in (*INTS, T.BOOL, T.FLOAT, T.DOUBLE, T.ENUM, *CHARS)
+                and c.type.get_canonical().kind in (*INTS, T.ENUM)
             ):
                 theirs.setdefault(c.spelling, c)
     names = [n for n in wanted if n in theirs]

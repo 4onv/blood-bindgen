@@ -86,6 +86,10 @@ def clang(*args: str, source: str | None = None, errors: str = "replace", env: d
     return subprocess.run(["clang", "-w", *args], **run)
 
 
+def broken(error: str, stderr: str) -> Failure:
+    return Failure(error, "check that the header compiles on its own with clang", stderr.strip().splitlines()[-10:])
+
+
 def drop_failing(
     items: list, build, where: str, first: int, orphans
 ) -> tuple[list, subprocess.CompletedProcess | None]:
@@ -124,11 +128,7 @@ def compile_constants(header: str, cflags: list[str], names: list[str], macro: s
             return clang("-ferror-limit=0", *cflags, "-S", "-emit-llvm", "-O0", str(source), "-o", "-", env=env)
 
         def orphans(some, r):
-            raise Failure(
-                "could not evaluate constants",
-                "check that the header compiles on its own with clang",
-                r.stderr.replace(tmp, "<tmp>").strip().splitlines()[-10:],
-            )
+            raise broken("could not evaluate constants", r.stderr.replace(tmp, "<tmp>"))
 
         left, r = drop_failing(names, build, str(lines_file), first_line, orphans)
         if not left:
@@ -399,13 +399,9 @@ def makers(header: str, lib) -> str:
 
 def compile_c(source: str, *args: str, env: dict | None = None) -> str:
     # surrogateescape: the bytes of a string in the header that is not UTF-8 go through as they are.
-    r = clang(*args, "-x", "c", "-", "-o", "-", source=source, errors="surrogateescape", env=env)
+    r = clang("-x", "c", *args, "-", "-o", "-", source=source, errors="surrogateescape", env=env)
     if r.returncode:
-        raise Failure(
-            "clang could not compile the checks",
-            "check that the header compiles on its own with clang",
-            r.stderr.strip().splitlines()[-10:],
-        )
+        raise broken("clang could not compile the checks", r.stderr)
     return r.stdout
 
 

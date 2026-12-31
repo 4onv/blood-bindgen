@@ -106,6 +106,12 @@ def read(options: dict, docs: bool = True):
     return reader, reader.read(docs)
 
 
+def warn_unused(option: str, patterns: list[str], used: set[str]):
+    for pattern in dict.fromkeys(patterns):
+        if pattern not in used:
+            print(f"blood-bindgen: --{option} {pattern!r} matches nothing", file=sys.stderr)
+
+
 def pkg_config(a):
     """Add what pkg-config says to -I, -D and --lib, so that `verify` does not need it."""
     names, ignored = a.pkg_config, []
@@ -173,12 +179,8 @@ def generate(a) -> dict:
             "the declarations may be in an included header: name them with --allow 'prefix*'",
             [reader.header],
         )
-    for pattern in dict.fromkeys(a.allow):
-        if pattern not in reader.used:
-            print(f"blood-bindgen: --allow {pattern!r} matches nothing", file=sys.stderr)
-    for pattern in dict.fromkeys(a.exclude):
-        if pattern not in reader.excluded_used:
-            print(f"blood-bindgen: --exclude {pattern!r} matches nothing", file=sys.stderr)
+    warn_unused("allow", a.allow, reader.used)
+    warn_unused("exclude", a.exclude, reader.excluded_used)
     if left_out := reader.left_out():
         some = f"{len(left_out)} functions, such as {left_out[0]}, are in headers that this one includes"
         print(f"blood-bindgen: {some}: bind them by name with --allow", file=sys.stderr)
@@ -231,26 +233,24 @@ def matches(entry: dict, patterns: list[str]) -> list[str]:
     return [p for p in patterns if fnmatch.fnmatchcase(entry_name(entry), p)]
 
 
+def matched(entries: list[dict], patterns: list[str]) -> set[str]:
+    """The globs that name some entry."""
+    return {p for entry in entries for p in matches(entry, patterns)}
+
+
 def check(a) -> dict:
     pkg_config(a)
     report = module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct, a.std)
-
-    def warn(option: str, patterns: list[str], entries: list[dict]):
-        used = {p for entry in entries for p in matches(entry, patterns)}
-        for pattern in dict.fromkeys(patterns):
-            if pattern not in used:
-                print(f"blood-bindgen: --{option} {pattern!r} matches nothing", file=sys.stderr)
-
     every = [entry for kind in KINDS for entry in report[kind]]
-    unmatched = [p for p in dict.fromkeys(a.only) if not any(fnmatch.fnmatchcase(entry_name(e), p) for e in every)]
+    unmatched = [p for p in dict.fromkeys(a.only) if not matched(every, [p])]
     if unmatched:
         details = [f"--only {p!r} matches nothing" for p in unmatched]
         raise Failure("usage error", "run `blood-bindgen check --help`", details, code=2)
-    warn("exclude", a.exclude, every)
+    warn_unused("exclude", a.exclude, matched(every, a.exclude))
     for kind in KINDS:
         named = [entry for entry in report[kind] if not a.only or matches(entry, a.only)]
         report[kind] = [entry for entry in named if not matches(entry, a.exclude)]
-    warn("allow-unchecked", a.allow_unchecked, report["unchecked"])
+    warn_unused("allow-unchecked", a.allow_unchecked, matched(report["unchecked"], a.allow_unchecked))
     for entry in report["unchecked"]:
         if matches(entry, a.allow_unchecked):
             entry["allowed"] = True

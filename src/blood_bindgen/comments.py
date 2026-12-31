@@ -69,7 +69,6 @@ class Source:
         self.starts = [0] + [m.end() for m in re.finditer(rb"\n", data)]
         code = bytearray(data)
         self.on: dict[int, list] = defaultdict(list)  # line -> (start, end, text) of each comment that starts there
-        self.first: dict[int, tuple] = {}  # line -> the first of them
         self.first_ending: dict[int, tuple] = {}  # line -> the first comment that ends there
         for m in TOKEN.finditer(data):
             if m[0][:1] != b"/":
@@ -83,8 +82,8 @@ class Source:
                 comment = m[0].decode("latin-1")
             c = (m.start(), m.end(), comment.replace("\r\n", "\n"))
             self.on[self.line(c[0])].append(c)
-            self.first.setdefault(self.line(c[0]), c)
             self.first_ending.setdefault(self.line(c[1] - 1), c)
+        self.first = {line: found[0] for line, found in self.on.items()}
         self.data, self.code, self.raw = data, bytes(code), data.split(b"\n")
         self.lines = [line.strip() for line in self.code.split(b"\n")]
         self.preprocessor, continued = set(), False
@@ -102,13 +101,13 @@ class Source:
     def blank(self, i: int) -> bool:
         return i >= len(self.raw) or not self.raw[i].strip()
 
+    def rest(self, offset: int) -> bytes:
+        """The code from there to the end of its line."""
+        return self.code[offset : self.code.find(b"\n", offset)]
+
     def alone(self, c) -> bool:
         """Nothing but the comment on its lines."""
-        end = self.code.find(b"\n", c[1])
-        return not (
-            self.code[self.starts[self.line(c[0])] : c[0]].strip()
-            or self.code[c[1] : end if end >= 0 else len(self.code)].strip()
-        )
+        return not (self.code[self.starts[self.line(c[0])] : c[0]].strip() or self.rest(c[1]).strip())
 
     def above(self, line: int) -> list[str]:
         """The comment that touches the line from above: one block, or a run of `//` lines."""
@@ -136,8 +135,7 @@ class Source:
     def after(self, end: int, closers: bytes) -> tuple[list[str], int]:
         """The comment after the code on the line where the declaration ends, and that line."""
         line = self.line(end)
-        stop = self.code.find(b"\n", end)
-        rest = self.code[end : stop if stop >= 0 else len(self.code)]
+        rest = self.rest(end)
         # The first of `closers` that the line has: `;` before `,` for a field, unless its comment follows the `,`.
         found = next((i for i in map(rest.find, closers) if i >= 0), -1)
         comma = rest.find(b",") if b"," in closers else -1
@@ -164,7 +162,7 @@ class Source:
         c = next((c for c in self.on.get(line, ()) if c[0] >= end), None)
         if not c or self.data[end : c[0]].strip():
             return [], line
-        if self.line(c[1] - 1) > line and self.code[c[1] : self.code.find(b"\n", c[1])].strip():
+        if self.line(c[1] - 1) > line and self.rest(c[1]).strip():
             return [], line  # it ends next to other code
         texts, i = [c[2]], self.line(c[1] - 1) + 1
         while (n := self.first.get(i)) and self.alone(n) and n[2].startswith("//") and c[2].startswith("//"):
@@ -204,8 +202,7 @@ class Source:
     def shared(self, start: int, end: int) -> bool:
         """Another enumerator or field is on the same line, so a comment above is not only about this one."""
         before = self.code[self.starts[self.line(start)] : start].rstrip()
-        stop = self.code.find(b"\n", end)
-        after = self.code[end : stop if stop >= 0 else len(self.code)]
+        after = self.rest(end)
         while (bare := re.sub(rb"\([^()]*\)", b"", after)) != after:  # commas of a macro's arguments
             after = bare
         return before.endswith((b",", b";")) or re.match(rb"[^,;{}]*[,;]\s*[^\s}]", after) is not None
@@ -613,10 +610,9 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
             add(("constant", c.spelling), c, "constant")
         elif kind(c) == K.ENUM_DECL:
             for e in c.get_children():
-                if kind(e) != K.ENUM_CONSTANT_DECL:
-                    continue
-                add(("constant", e.spelling), e, "constant")
-        elif kind(c) in (K.STRUCT_DECL, K.UNION_DECL):
+                if kind(e) == K.ENUM_CONSTANT_DECL:
+                    add(("constant", e.spelling), e, "constant")
+        elif kind(c) in RECORDS:
             # `records`: struct USR -> Blood name. One that was not read must not document another of the same name.
             name = records.get(c.get_usr(), "")
             if c.is_definition():
@@ -635,7 +631,7 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
         if c.kind == K.TYPEDEF_DECL:
             d = c.underlying_typedef_type.get_canonical().get_declaration()
             # Not another alias, such as `typedef const struct s const_s`.
-            if kind(d) in (K.STRUCT_DECL, K.UNION_DECL) and c.spelling == typedefs.get(d.get_usr()):
+            if kind(d) in RECORDS and c.spelling == typedefs.get(d.get_usr()):
                 add(("struct", records.get(d.get_usr(), "")), c, "typedef")
     # One word on many functions is a build marker, as `generated` in ncurses.
     markers = Counter(v for k, v in docs.items() if k[0] == "function" and " " not in v)

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Internal: shared last-row, pointer and filter helpers; no output changes.
 - `verify` accepts correct bindings when two C functions share a symbol through `__asm__` or a macro.
 - Internal: one constant compiler for C and C++, and more of the C and Blood type helpers shared between modules.
 - `check` evaluates `.byte(i)` on string constants as the UTF-8 byte (by @77sorryz).

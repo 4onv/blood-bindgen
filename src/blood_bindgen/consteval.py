@@ -236,13 +236,13 @@ class Parser:
         if token == "match":
             return self.match()
         if token in ("true", "false"):
-            return "bool", token == "true"
+            return "known", Value(BOOL, token == "true")
         if token == "b" and quoted(self.t.peek()) is not None and self.glued(self.t.at):
             return "bytes", unescape(quoted(self.t.take()), of_bytes=True).encode("latin-1")
         if token[0] == "'" and len(letter := unescape(token[1:-1])) == 1 and letter.isascii():
             return "number", ord(letter), ""
         if (inside := quoted(token)) is not None:
-            return "str", inside if token[0] == "r" else unescape(inside)
+            return "known", Value(STR, inside if token[0] == "r" else unescape(inside))
         if not re.match(r"[^\W\d]", token):
             raise Unknown
         node, *names = token.replace("r#", "").split(".")
@@ -310,7 +310,7 @@ class Parser:
     def pattern(self) -> tuple:
         """A literal, a constant or a variant. `_` is a name like any other."""
         node = self.unary() if self.t.peek() != "(" else ()
-        if not node or node[0] not in ("number", "bool", "str", "name", "field"):
+        if not node or node[0] not in ("number", "known", "name", "field"):
             raise Unknown
         return node
 
@@ -586,11 +586,8 @@ class Evaluator:
             return Value(Type(kind), number)
         raise Unknown
 
-    def on_bool(self, data, want):
-        return Value(BOOL, data)
-
-    def on_str(self, data, want):
-        return Value(STR, data)
+    def on_known(self, value, want):
+        return value
 
     def on_bytes(self, data, want):
         return Value(Type("[]", (U8,), len(data)), data)

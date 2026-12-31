@@ -9,6 +9,7 @@ import unicodedata
 
 from . import probes, wrap
 from .model import (
+    FIXED,
     Address,
     Array,
     Callback,
@@ -41,14 +42,7 @@ SCALARS = {
     "ssize_t": "std.ffi.CSsize",
     "off_t": "std.ffi.COff",
 }
-CONVERSIONS = {
-    "long": ".to_i64()",
-    "ulong": ".to_u64()",
-    "size_t": ".to_u64()",
-    "ssize_t": ".to_i64()",
-    "off_t": ".to_i64()",
-    "address": ".raw()",
-}
+CONVERSIONS = {name: f".to_{kind}()" for name, kind in FIXED.items()} | {"address": ".raw()"}
 
 # Param.how -> (passed with @ptr, mode keyword, type template)
 PARAMS = {
@@ -288,7 +282,7 @@ def zero(lib: Library, t, fill: int = 0) -> str:
         case Address():
             return "Address.null()"
         case Scalar() if t.kind in SCALARS:
-            return f"{SCALARS[t.kind]}.from_{'u' if t.kind in ('ulong', 'size_t') else 'i'}64(0)"
+            return f"{SCALARS[t.kind]}.from_{FIXED[t.kind]}(0)"
         case Scalar():
             return {"bool": "false", "f32": "0.0", "f64": "0.0"}.get(t.kind, "0")
     raise TypeError(t)

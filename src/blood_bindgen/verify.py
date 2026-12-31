@@ -33,13 +33,11 @@ ABI = "bindgen_abi_"
 def layers(functions: list) -> list[list]:
     """The functions in groups in which a symbol has one C name. `__asm__` can give two names one symbol, as glibc
     does for `pthread_mutexattr_getrobust_np`, and each must be compared with its own declaration."""
-    names: dict[str, list] = {}  # symbol -> C names
+    names: dict[str, dict] = {}  # symbol -> {C name: its group}
     out: list[list] = []
     for f in functions:
-        known = names.setdefault(f.symbol, [])
-        if f.c_name not in known:
-            known.append(f.c_name)
-        i = known.index(f.c_name)
+        known = names.setdefault(f.symbol, {})
+        i = known.setdefault(f.c_name, len(known))
         if i == len(out):
             out.append([])
         out[i].append(f)
