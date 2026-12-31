@@ -638,6 +638,16 @@ def test_doxygen_raw_formats(prefix, tag, body):
         assert comments.translated([*example, *block]) == example
 
 
+def test_inline_raw_formats_in_code_spans():
+    line = "Use `@htmlonly` to `@endhtmlonly`."
+    assert comments.translated([line]) == [line]
+    example = r"``\xmlonly `x` \endxmlonly``"
+    assert comments.translated([f"See {example} @htmlonly hidden @endhtmlonly here."]) == [f"See {example} here."]
+    lines = ["Use `this example:", "@htmlonly raw @endhtmlonly`."]
+    assert comments.translated(lines) == lines
+    assert comments.translated(["Keep @htmlonly and `@endhtmlonly`."]) == ["Keep @htmlonly and `@endhtmlonly`."]
+
+
 def test_multiple_raw_formats_and_attached_end_commands():
     line = r"See \htmlonly&#x221E;\endhtmlonly infinity @xmlonly <x/>@endxmlonly."
     assert comments.translated([line]) == ["See infinity."]
