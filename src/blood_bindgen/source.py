@@ -101,6 +101,19 @@ def string_end(text: str, start: int) -> int:
     return len(text)
 
 
+def _array_length(token: str) -> int:
+    number = re.fullmatch(
+        r"(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64))?",
+        token,
+    )
+    digits = number[1].replace("_", "") if number else ""
+    base = {"0x": 16, "0o": 8, "0b": 2}.get(digits[:2].lower(), 10)
+    body = digits[2:] if base != 10 else digits
+    if not number or not body or len(body) > {2: 64, 8: 22, 10: 20, 16: 16}[base]:
+        raise Unreadable(f"array length {token}")
+    return int(body, base)
+
+
 class Tokens:
     def __init__(self, text: str, labels: dict | None = None, file: int = 0, space: str = ""):
         self.labels = labels or {}  # of the files read together
@@ -159,16 +172,7 @@ class Tokens:
         if token == "[":
             element, length = self.type(), None
             if self.accept(";"):
-                number = re.fullmatch(
-                    r"(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64))?",
-                    self.peek(),
-                )
-                digits = number[1].replace("_", "") if number else ""
-                base = {"0x": 16, "0o": 8, "0b": 2}.get(digits[:2].lower(), 10)
-                body = digits[2:] if base != 10 else digits
-                if not number or not body or len(body) > {2: 64, 8: 22, 10: 20, 16: 16}[base]:
-                    raise Unreadable(f"array length {self.peek()}")
-                length = int(body, base)
+                length = _array_length(self.peek())
                 self.take()
             self.take("]")
             return Type("[]", (element,), length)
@@ -734,12 +738,19 @@ def _replace_struct_field(text: str) -> str:
     return _STRUCT_FIELD.sub(repl, text)
 
 
-_ARRAY_CONST = re.compile(
-    r"\bconst\s+([A-Za-z_]\w*)\s*:\s*\[\s*([iu](?:8|16|32|64|size)|f32|f64)\s*;\s*([^\]]+?)\s*\]\s*=\s*\[([^\]]*)\]"
-)
 _ARRAY_SUFFIX = r"\s*(?:\[\s*([^\[\]]+?)\s*\]|\.\s*len\s*\(\s*\))"
 _ARRAY_ACCESS = re.compile(r"(?<![\w.])([A-Za-z_]\w*)" + _ARRAY_SUFFIX)
-_ARRAY_CTX: dict[str, tuple[list[int | float], str]] | None = None
+
+
+@dataclass(frozen=True)
+class _ConstArray:
+    elem_ty: str
+    length: int
+    # Store a repeated literal once, regardless of the declared length.
+    values: list[int | float]
+
+
+_ARRAY_CTX: dict[str, _ConstArray] | None = None
 
 
 def _split_elements(body: str) -> list[str] | None:
@@ -757,30 +768,39 @@ def _split_elements(body: str) -> list[str] | None:
     return parts
 
 
-def _parse_const_arrays(texts: list[str]) -> dict[str, tuple[list[int | float], str]]:
-    arrays: dict[str, tuple[list[int | float], str]] = {}
-    for text in texts:
-        for m in _ARRAY_CONST.finditer(text):
-            name, elem_ty, length_s, body = m[1], m[2], m[3], m[4]
-            try:
-                length = int(length_s)
-            except ValueError:
-                continue
-            parts = _split_elements(body)
-            if parts is None or len(parts) != length:
-                continue
-            values = []
-            ok = True
-            for part in parts:
-                tokens = Tokens(part).items
-                val = typed(tokens, elem_ty) if tokens else None
-                if val is None or isinstance(val, (str, bytes)):
-                    ok = False
-                    break
-                values.append(val)
-            if ok:
-                arrays[name] = (values, elem_ty)
-    return arrays
+def _parse_const_array(decl: Type, items: list[str]) -> _ConstArray | None:
+    elem_ty, length = decl.args[0].name, decl.extra
+    if length is None or (elem_ty not in _INT_TYPES and elem_ty not in ("f32", "f64")):
+        return None
+    if not items or items[0] != "[" or items[-1] != "]":
+        return None
+    body = items[1:-1]
+    if len(body) >= 3 and body[-2] == ";":
+        # Joining the tokens of a float must not turn two literals into one.
+        literal = "".join(body[:-2])
+        if not NUMBER.fullmatch(literal) or Tokens(literal).items != body[:-2]:
+            return None
+        try:
+            if length == 0 or _array_length(body[-1]) != length:
+                return None
+        except Unreadable:
+            return None
+        parts = [body[:-2]]
+    else:
+        parts = _split_tokens(body, ",")
+        if parts is None:
+            return None
+        if not parts[-1]:
+            parts.pop()
+        if len(parts) != length:
+            return None
+    values = []
+    for part in parts:
+        val = typed(part, elem_ty) if part else None
+        if not isinstance(val, (int, float)):
+            return None
+        values.append(val)
+    return _ConstArray(elem_ty, length, values)
 
 
 def _replace_array_access(text: str) -> str:
@@ -792,16 +812,15 @@ def _replace_array_access(text: str) -> str:
         entry = _ARRAY_CTX.get(name)
         if entry is None:
             return m[0]
-        values, elem_ty = entry
         if idx_text is None:
-            return f"{len(values)}u64"
+            return f"{entry.length}u64"
         idx = _eval_int_expr_typed(idx_text.strip())
-        if idx is None or not (0 <= idx[0] < len(values)):
+        if idx is None or not (0 <= idx[0] < entry.length):
             return m[0]
-        value = values[idx[0]]
-        if isinstance(value, float):
-            return f"{value!r}{elem_ty}"
-        return f"{value}{elem_ty}"
+        value = entry.values[0 if len(entry.values) == 1 else idx[0]]
+        literal = f"{value!r}{entry.elem_ty}"
+        # Keep a leading minus outside a method call on the indexed value.
+        return f"({literal})" if text[m.end() :].lstrip().startswith(".") else literal
 
     return _ARRAY_ACCESS.sub(repl, text)
 
@@ -1427,7 +1446,7 @@ _TRIG_METHODS = {
 
 def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
     """Safely evaluate float arithmetic and const methods, preserving the literal suffix."""
-    text = _replace_num_calls(_replace_int_to_float(_replace_std_constants(text)))
+    text = _replace_num_calls(_replace_int_to_float(_replace_array_access(_replace_std_constants(text))))
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
     saw_float = False
@@ -2523,6 +2542,7 @@ def constants(texts: list[str]) -> list[Constant]:
     tuples: dict[str, _ConstTuple] = {}
     declarations: collections.Counter[str] = collections.Counter()
     pending: list[tuple[int, list[str]]] = []
+    arrays: dict[str, _ConstArray] = {}
     for i, text in enumerate(texts):
         t, off, depth = Tokens(text, file=i), False, 0
         while t.peek():
@@ -2536,7 +2556,7 @@ def constants(texts: list[str]) -> list[Constant]:
                 if not off:
                     declarations[t.peek().removeprefix("r#")] += 1
                 try:
-                    constant(t, text, found, off, pending)
+                    constant(t, text, found, off, pending, arrays)
                 except Unreadable:
                     # Tuple types are not C declarations, but their fields can be used by one.
                     if not off and t.items[t.at + 1 : t.at + 3] == [":", "("]:
@@ -2552,8 +2572,8 @@ def constants(texts: list[str]) -> list[Constant]:
     pending_by_idx = dict(pending)
     global _ENUM_CTX, _ARRAY_CTX, _STRUCT_CTX
     try:
-        arrays = _parse_const_arrays(texts)
-        _ARRAY_CTX = arrays
+        # A bare name cannot identify which file's array to read.
+        _ARRAY_CTX = {name: array for name, array in arrays.items() if declarations[name] == 1}
         parsed = read(texts)
         structs = parsed[1]
         _STRUCT_CTX = {
@@ -2646,13 +2666,17 @@ def constant(
     found: list[Constant],
     off: bool,
     pending: list[tuple[int, list[str]]] | None = None,
+    arrays: dict[str, _ConstArray] | None = None,
 ):
     start = t.at
     try:
         at, name = t.place(), t.take().removeprefix("r#")
-        kind = t.type().name if t.accept(":") else ""
+        decl = t.type() if t.accept(":") else Type("")
+        kind = decl.name
         if t.accept("=") and t.peek() and not off:
             items = _collect_const_tokens(t, text)
+            if arrays is not None and kind == "[]" and (array := _parse_const_array(decl, items)) is not None:
+                arrays[name] = array
             value = typed(items, kind)
             found.append(Constant(name, kind, value, at))
             if value is None and pending is not None:

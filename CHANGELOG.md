@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `check` applies the sign to a negative integer literal before its methods, so `-5i32.abs()` gives 5 (by @jamalstingray).
+- `check` evaluates indexing and `.len()` on repeated array constants such as `[7i32; 3]` (by @mmelika).
 - `check` evaluates `expm1()`, `erf()` and `erfc()` on `f32` and `f64` constants (by @jamalstingray).
 - `check` keeps the integer width and signedness of earlier constants in expressions like `(~MASK).to_u32()` (by @jamalstingray).
 - `check` leaves guarded `match` constants unchecked instead of using the last token of a guard as the pattern (by @jamalstingray).
