@@ -828,7 +828,7 @@ def _replace_string_len(text: str) -> str:
             if not (i and (text[i - 1].isalnum() or text[i - 1] in "._")):
                 value = _string_value(text[i:end])
         elif text[i].isalpha() or text[i] == "_":
-            name = re.match(r"[A-Za-z_]\w*", text[i:])
+            name = re.match(r"[^\W\d]\w*", text[i:])
             end = i + len(name[0])
             if _STR_CTX is not None and not (i and text[i - 1] == "."):
                 value = _STR_CTX.get(name[0])
