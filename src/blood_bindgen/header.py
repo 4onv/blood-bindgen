@@ -151,6 +151,74 @@ def parameter_note(name: str, t) -> str | None:
     return f"`{name}` needs at least {elements}." if least else f"C declares `{name}` with {elements}."
 
 
+_NO_NONNULL = object()
+
+
+def _declaration_statements(tu, cursors) -> list[tuple[str, int, int, list[str]]]:
+    """(file, start, end, spellings) for each semicolon-terminated statement in the header."""
+    spans: dict[str, tuple[object, int]] = {}
+    for c in cursors:
+        file = c.extent.start.file
+        if not file:
+            continue
+        name = file.name
+        end = max(spans[name][1], c.extent.end.offset) if name in spans else c.extent.end.offset
+        spans[name] = (file, end)
+    out: list[tuple[str, int, int, list[str]]] = []
+    for name, (file, end) in spans.items():
+        start = cindex.SourceLocation.from_offset(tu, file, 0)
+        stop = cindex.SourceLocation.from_offset(tu, file, end)
+        tokens = list(tu.get_tokens(extent=cindex.SourceRange.from_locations(start, stop)))
+        begin = 0
+        for i, token in enumerate(tokens):
+            if token.spelling != ";":
+                continue
+            statement = tokens[begin:i]
+            begin = i + 1
+            if statement:
+                out.append(
+                    (name, statement[0].extent.start.offset, token.extent.end.offset, [t.spelling for t in statement])
+                )
+    return out
+
+
+def _nonnull_indices(words: list[str]):
+    """1-based parameter indices from __attribute__((nonnull(...))); None = plain nonnull."""
+    for i, word in enumerate(words):
+        if word not in ("nonnull", "__nonnull__"):
+            continue
+        if i + 1 >= len(words) or words[i + 1] != "(":
+            return None
+        indices: set[int] = set()
+        j = i + 2
+        while j < len(words) and words[j] != ")":
+            if words[j].isdigit():
+                indices.add(int(words[j]))
+            j += 1
+        return indices
+    return _NO_NONNULL
+
+
+def nonnull_parameters(statements, c, arguments) -> set[int]:
+    """1-based indices of pointer parameters that C declares must not be null."""
+    file = c.extent.start.file
+    name = file.name if file else ""
+    offset = c.extent.start.offset
+    attr = _NO_NONNULL
+    for f, start, end, words in statements:
+        if f == name and start <= offset <= end:
+            attr = _nonnull_indices(words)
+            break
+    out: set[int] = set()
+    for idx, arg in enumerate(arguments, 1):
+        if arg.type.get_canonical().kind != T.POINTER:
+            continue
+        marked = any(t.spelling in ("_Nonnull", "__nonnull", "__nonnull__") for t in arg.get_tokens())
+        if marked or (attr is not _NO_NONNULL and (attr is None or idx in attr)):
+            out.add(idx)
+    return out
+
+
 class Reader:
     def __init__(
         self,
@@ -727,6 +795,7 @@ class Reader:
             raise Failure("not a C header", "only `check` reads C++ and Objective-C", [self.header])
         lib = self.lib
         self.seen, macros, variables = {}, {}, []
+        statements = _declaration_statements(self.tu, self.top)
         for c in self.top:
             name = c.spelling
             tag = c.kind in (K.STRUCT_DECL, K.UNION_DECL)  # tags are a namespace of their own in C
@@ -760,7 +829,13 @@ class Reader:
                     f = Function(name, symbol, pointers.params(self, d), self.result(c.result_type))
                     arguments = list(d.get_arguments())
                     given = names.parameters([a.spelling for a in arguments])
-                    notes = [note for x, a in zip(given, arguments, strict=True) if (note := parameter_note(x, a.type))]
+                    nonnull = nonnull_parameters(statements, c, arguments)
+                    notes = [
+                        note
+                        for i, (x, a) in enumerate(zip(given, arguments, strict=True), 1)
+                        for note in (parameter_note(x, a.type), f"`{x}` must not be null." if i in nonnull else None)
+                        if note
+                    ]
                     if notes:
                         self.parameter_notes[name] = notes
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
