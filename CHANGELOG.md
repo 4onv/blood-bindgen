@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check` evaluates `.len()` on string literals and named `str` constants as the byte length (by @Saksham576).
+
 ## 0.6.5
 
 - `check` evaluates field access on inline struct literals like `Point { x: 1i32, y: 2i32 }.x` (by @jamalstingray).

@@ -3871,6 +3871,37 @@ def test_array_length_expressions(kind, expr, expected):
 
 
 @pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
+        ("u64", '"abc".len()', 3),
+        ("u64", '"".len()', 0),
+        ("u64", "S.len()", 3),
+        ("u64", "Empty.len()", 0),
+        ("bool", "S.len() == 3u64", 1),
+        ("u64", 'S.len() + "de".len()', 5),
+        ("u64", r'"a\nb".len()', 3),
+        ("u64", '"é".len()', 2),  # bytes, not characters
+        ("u64", r'r"a\nb".len()', 4),
+        ("u64", "Missing.len()", None),
+        ("u64", "N.len()", None),
+        ("u64", "S.other()", None),
+        ("u64", "S.len(1u64)", None),
+        ("i32", "S.len()", None),
+        ("u64", '"${S}".len()', None),
+    ],
+)
+def test_string_length_expressions(kind, expr, expected):
+    src = (
+        'const S: str = "abc"\n'
+        'const Empty: str = ""\n'
+        "const N: i32 = 1i32\n"
+        f"const X: {kind} = {expr}\n"
+    )
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] == expected
+
+
+@pytest.mark.parametrize(
     "expr, expected",
     [
         ("P.x", 1),
