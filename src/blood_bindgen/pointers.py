@@ -7,7 +7,7 @@ from dataclasses import replace
 from clang.cindex import TypeKind as T
 
 from . import names
-from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, fixed, is_va_list, read_only
+from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, contains, fixed, is_va_list, read_only
 from .model import CString, Failure, Param, Pointer, Record
 
 # An integer with one of these names counts the pointer next to it.
@@ -72,17 +72,11 @@ def count(a) -> bool:
 
 
 def holds_pointer(t) -> bool:
-    t = t.get_canonical()
-    if t.kind in ARRAY_TYPES:
-        return holds_pointer(t.element_type)
-    return t.kind == T.POINTER or any(holds_pointer(f.type) for f in t.get_fields())
+    return contains(t, lambda x: x.kind == T.POINTER)
 
 
 def holds_callback(t) -> bool:
-    t = t.get_canonical()
-    if t.kind in ARRAY_TYPES:
-        return holds_callback(t.element_type)
-    return t.get_pointee().kind in FUNCTION_TYPES or any(holds_callback(f.type) for f in t.get_fields())
+    return contains(t, lambda x: x.get_pointee().kind in FUNCTION_TYPES)
 
 
 def keeps(function, i: int, element) -> bool:

@@ -104,6 +104,11 @@ class Function:
     fixed: int | None = None  # then, how many parameters come before `...`
     sizes: str = ""  # `[2][3]`, if it gives the first element of an array of arrays
 
+    @property
+    def c_name(self) -> str:
+        """The name under which the header, or the prototype of a wrapper, declares what it calls."""
+        return self.symbol if self.body else self.variadic or self.name
+
 
 @dataclass
 class Struct:

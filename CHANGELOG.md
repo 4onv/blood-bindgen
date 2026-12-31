@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `verify` accepts correct bindings when two C functions share a symbol through `__asm__` or a macro.
+- Internal: one constant compiler for C and C++, and more of the C and Blood type helpers shared between modules.
 - `check` evaluates `.byte(i)` on string constants as the UTF-8 byte (by @77sorryz).
 - Internal: the reader of C headers has one skip path and `check` one callback comparator; no output changes.
 - A test fails if the source of `src` grows in lines or tokens; `.github/size.json` is the ceiling.

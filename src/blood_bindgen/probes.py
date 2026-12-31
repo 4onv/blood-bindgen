@@ -23,6 +23,15 @@ GLOBALS = r"""
 // Every name here has a prefix: a macro of the header may be called `n` or `v`. These would change the result.
 #undef static
 #undef _Bool
+#ifdef __cplusplus
+#undef bool
+#undef constexpr
+#define _Bool bool
+// Before C++11, each line is an error, so nothing is told.
+#define BINDGEN_STATIC static constexpr
+#else
+#define BINDGEN_STATIC static
+#endif
 #undef _Generic
 #undef __builtin_bit_cast
 // A second argument is an error: `#define RGB 1, 2, 3` is not one value.
@@ -30,30 +39,36 @@ static void bindgen_one(_Bool bindgen_v) {}
 // The kind and the value: integers are extended to 64 bits and floats are their bits, so nothing is lost.
 // `+ 0` promotes the narrow types that a cast gives, so they are matched first. No braces around `x`: a macro
 // with a `;` would end the function there, and the next line would be blamed too.
-#define BINDGEN_NUMBER(i, x) { (void)sizeof((bindgen_one(x), 0)); static int bindgen_k##i = \
+// In C++, a class or union (12 and 13) that converts to a number is not one.
+#define BINDGEN_NUMBER(i, x) { (void)sizeof((bindgen_one(x), 0)); \
+    _Static_assert(__builtin_classify_type(x) < 12, ""); BINDGEN_STATIC int bindgen_k##i = \
     _Generic((x), char: (char)-1 < 0 ? 1 : 2, signed char: 1, unsigned char: 2, short: 3, unsigned short: 4, \
     _Bool: 5, default: _Generic((x) + 0, int: 6, unsigned: 7, long: 8, long long: 8, unsigned long: 9, \
-    unsigned long long: 9, float: 10, double: 11)); static unsigned long long bindgen_v##i = _Generic((x) + 0, \
+    unsigned long long: 9, float: 10, double: 11)); BINDGEN_STATIC unsigned long long bindgen_v##i = _Generic((x) + 0, \
     float: __builtin_bit_cast(unsigned, _Generic((x) + 0, float: (x), default: 0.f)), \
     double: __builtin_bit_cast(unsigned long long, _Generic((x) + 0, double: (x), default: 0.)), \
     default: (x)); }
 // Only a string literal can initialize an array.
-#define BINDGEN_STRING(i, x) { (void)sizeof(x); static const char bindgen_v##i[] = x; }
+#define BINDGEN_STRING(i, x) { (void)sizeof(x); BINDGEN_STATIC const char bindgen_v##i[] = x; }
+#ifdef __cplusplus
+extern "C"
+#endif
 void bindgen_constants(void) {
 """
 # A variable in the IR. An address, as in `(long)&errno`, is not a number, so it does not match.
-VARIABLE = r"^@bindgen_constants\.bindgen_{}(\d+) = internal (?:global|constant) "
+# C++ mangles its name.
+VARIABLE = r"^@(?:bindgen_constants\.|_ZZ17bindgen_constantsE\d+)bindgen_{}(\d+) = internal (?:global|constant) "
 
 
-def evaluate(header: str, cflags: list[str], names: list[str], cpp: tuple = ()) -> tuple[dict, set]:
+def evaluate(header: str, cflags: list[str], names: list[str]) -> tuple[dict, set]:
     """({name: Constant} of what is one number or string, the names whose value depends on where they are)."""
     values, checks = {}, []
     with ThreadPoolExecutor() as pool:  # each run of clang reads the whole header again
         for macro in ("BINDGEN_NUMBER", "BINDGEN_STRING"):
-            first = compile_constants(header, cflags, [n for n in names if n not in values], macro, cpp=cpp)
+            first = compile_constants(header, cflags, [n for n in names if n not in values], macro)
             values |= first
             # A second time, as if from another file, line and day: `__LINE__` and friends are not constants.
-            again = pool.submit(compile_constants, header, cflags, list(first), macro, moved=True, cpp=cpp)
+            again = pool.submit(compile_constants, header, cflags, list(first), macro, moved=True)
             checks.append((first, again))
         return values, {n for first, again in checks for n, c in first.items() if again.result().get(n) != c}
 
@@ -88,36 +103,27 @@ def drop_failing(
     return items, None
 
 
-def compile_constants(
-    header: str, cflags: list[str], names: list[str], macro: str, moved: bool = False, cpp: tuple = ()
-) -> dict:
-    """Compile one line per name, drop the lines that fail, and read the values of the rest.
-
-    `cpp`, for a C++ header, is the suffix of its language and what defines the macros there."""
-    suffix, macros = cpp or (".c", GLOBALS)
-    head = f'#include "{header}"\n{macros}'
-    # `GLOBALS` opens a function, and the lines of C++ are global.
-    shift, foot = ("enum { bindgen_moved = __COUNTER__ };", "") if cpp else ("(void)__COUNTER__;", "}\n")
+def compile_constants(header: str, cflags: list[str], names: list[str], macro: str, moved: bool = False) -> dict:
+    """Compile one line per name, drop the lines that fail, and read the values of the rest."""
+    head = f'#include "{header}"\n{GLOBALS}'
     epoch = "86401" if os.environ.get("SOURCE_DATE_EPOCH") == "0" else "0"
     env = {**os.environ, "SOURCE_DATE_EPOCH": epoch} if moved else None
     with tempfile.TemporaryDirectory() as tmp:
-        source = pathlib.Path(tmp, f"constants{suffix}")
+        source = pathlib.Path(tmp, "constants.c")
         # Moved, the lines are in an included file: another `__INCLUDE_LEVEL__`, `__FILE__` and `__LINE__`.
         lines_file = pathlib.Path(tmp, "elsewhere.h") if moved else source
         first_line = 9000 if moved else head.count("\n") + 1
 
         def build(some):
-            body = "".join(f"{macro}({i}, {n})\n" for i, n in enumerate(some)) + foot
+            body = "".join(f"{macro}({i}, {n})\n" for i, n in enumerate(some)) + "}\n"
             if moved:
-                source.write_text(f'{head}{shift}\n#include "elsewhere.h"\n')
+                source.write_text(f'{head}(void)__COUNTER__;\n#include "elsewhere.h"\n')
                 lines_file.write_text("#line 9000\n" + body)
             else:
                 source.write_text(head + body)
             return clang("-ferror-limit=0", *cflags, "-S", "-emit-llvm", "-O0", str(source), "-o", "-", env=env)
 
         def orphans(some, r):
-            if cpp:  # as before C++11: nothing can be told
-                return some
             raise Failure(
                 "could not evaluate constants",
                 "check that the header compiles on its own with clang",
@@ -127,17 +133,13 @@ def compile_constants(
         left, r = drop_failing(names, build, str(lines_file), first_line, orphans)
         if not left:
             return {}
-        ir = r.stdout
-        if cpp:  # name the variables as `read_constants` knows those of C
-            ours = r"^@(bindgen_[kv]\d+) = (?:dso_local )?"
-            ir = re.sub(ours, r"@bindgen_constants.\1 = internal ", ir, flags=re.M)
-        return read_constants(ir, left, macro)
+        return read_constants(r.stdout, left, macro)
 
 
 def read_constants(ir: str, names: list[str], macro: str) -> dict:
     """{name: Constant} from the variables of `compile_constants`."""
     # An `__asm__` label of the header may take the name of a variable, and clang then renames ours to `name.1`.
-    if re.search(r"^@bindgen_constants\.\w+\.\d", ir, re.M):
+    if re.search(r"^@(bindgen_constants\.\w+|_ZZ17bindgen_constantsE\w+)\.\d", ir, re.M):
         raise Failure("could not evaluate constants", "the header must not define symbols named bindgen_*", [])
     if macro == "BINDGEN_NUMBER":
         kinds = dict(re.findall(VARIABLE.format("k") + r"i32 (\d+)", ir, re.M))

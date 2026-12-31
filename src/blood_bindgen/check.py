@@ -11,7 +11,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import blood, comments, layout, source, target, values
-from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, innermost, is_va_list, read_only
+from .ctype import ARRAY_TYPES, CHARS, FUNCTION_TYPES, INTS, Skip, anonymous, contains, innermost, is_va_list, read_only
 from .header import Reader
 from .model import Failure, Record, Storage, has_storage
 from .source import Type
@@ -118,23 +118,6 @@ def functions(cursor) -> list:
     return [c for c in comments.walk(cursor.get_children(), comments.SCOPES) if comments.kind(c) == K.FUNCTION_DECL]
 
 
-class Standard(Reader):
-    """Reads the header as a given standard of its language, such as `c++20`."""
-
-    def __init__(self, std: str | None, *args):
-        self.std = std
-        super().__init__(*args)
-
-    def parse(self, *args):
-        if self.std and f"-std={self.std}" not in self.cflags:
-            self.cflags.append(f"-std={self.std}")  # the C that evaluates constants reads it too
-        try:
-            return super().parse(*args)
-        except cindex.TranslationUnitLoadError as e:
-            fix = "pass a --std of the language of the file: C++ is read from .cpp, .cc or .hpp"
-            raise Failure("clang could not parse the header", fix, [f"--std={self.std}: {e}"]) from e
-
-
 def plain(t) -> bool:
     """A struct of aligned scalars and pointers: it needs nothing from the model of `generate`."""
     d = t.get_canonical().get_declaration()
@@ -194,8 +177,7 @@ def norm(name: str) -> str:
 
 
 def has_float(t) -> bool:
-    t = innermost(t)[0]
-    return t.kind in (T.FLOAT, T.DOUBLE) or t.kind == T.RECORD and any(has_float(f.type) for f in t.get_fields())
+    return contains(t, lambda x: x.kind in (T.FLOAT, T.DOUBLE))
 
 
 def is_union(t) -> bool:
@@ -1257,13 +1239,14 @@ def contradictions(reader: Reader, lib, text: str) -> list[str]:
     functions, structs, enums = source.read([text])
     pairs = {blood: c if typedef else f"struct {c}" for (typedef, c), blood in reader.named.items()}
     checker = Checker(reader, structs, enums, pairs, source.Tokens(text).items, strict=True)
-    wrappers = {f.symbol: f for f in lib.functions if f.body}
+    bound = {key: f for f in lib.functions for key in (f.symbol, (f.symbol, f.name))}
     declared = {c.spelling: c for c in reader.top if c.kind in (K.FUNCTION_DECL, K.VAR_DECL)}
     wrong = []
     for f in functions:
-        w = wrappers.get(f.symbol)
-        if w and w.variable:  # a getter or setter
-            t = declared[w.variable].type
+        # `__asm__` can give two names one symbol, as glibc does: the name tells them apart.
+        ours = bound.get((f.symbol, source.last(f.name)), bound.get(f.symbol))
+        if ours and ours.variable:  # a getter or setter
+            t = declared[ours.variable].type
             if f.params:
                 step = partial(checker.parameter, f.params[0], [t])
             elif t.get_canonical().kind in ARRAY_TYPES:
@@ -1272,8 +1255,8 @@ def contradictions(reader: Reader, lib, text: str) -> list[str]:
                 step = partial(checker.result, f.result, t.get_canonical())
             checker.attempt(f.name, step, wrong, [])
             continue
-        if w:
-            checker.functions[f.symbol] = declared[w.name]
+        if ours:
+            checker.functions[f.symbol] = declared[ours.variadic or ours.name]
         wrong += [f"{f.name}: {why}" for why in checker.function(f)[0]]
     for name, s in structs.items():
         if name in checker.chosen:
@@ -1321,7 +1304,7 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
         raise Failure(
             "could not read the Blood file", "check it with `blood check`", [f"{files[e.at[0]]}:{e.at[1]}: {e}"]
         ) from e
-    reader = Standard(std, header, [], include, define, before)
+    reader = Reader(header, [], include, define, before, std=std)
     checker = Checker(reader, structs, enums, chosen, [t for x in texts for t in source.Tokens(x).items])
     report = {"ok": True, "correct": [], "incorrect": [], "unchecked": []}
 

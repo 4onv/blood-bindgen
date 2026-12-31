@@ -134,6 +134,7 @@ class Reader:
         arrays: list[str] = (),
         variadic: list[str] = (),
         exclude: list[str] = (),
+        std: str | None = None,
     ):
         if not os.path.isfile(header):
             fix = "pass the path of an existing C header, such as " + (elsewhere(header) or "/usr/include/zlib.h")
@@ -156,10 +157,18 @@ class Reader:
         self.cflags = [f"-I{os.path.abspath(p)}" for p in include] + [f"-D{d}" for d in define]
         for h in before:
             self.cflags += ["-include", h]
+        if std:  # the standard of its language, such as `c++20`
+            self.cflags.append(f"-std={std}")  # the C that evaluates constants reads it too
         self.lib = Library()
         suffix = os.path.splitext(self.header)[1]
         self.language = LANGUAGES.get(suffix) or LANGUAGES.get(suffix.lower(), "c")  # `.C` is C++, and `.c` is C
-        self.tu = self.parse()
+        try:
+            self.tu = self.parse()
+        except cindex.TranslationUnitLoadError as e:
+            if not std:
+                raise
+            fix = "pass a --std of the language of the file: C++ is read from .cpp, .cc or .hpp"
+            raise Failure("clang could not parse the header", fix, [f"--std={std}: {e}"]) from e
         self.top = self.global_scope()
         self.typedefs: dict[str, str] = {}  # struct USR -> typedef name
         self.aliased: dict[str, str] = {}  # typedef name of a struct -> its USR

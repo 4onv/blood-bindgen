@@ -70,6 +70,12 @@ def innermost(t) -> tuple:
     return t, sizes
 
 
+def contains(t, wanted) -> bool:
+    """Whether `wanted` is true of a type that is stored in `t`, at any depth."""
+    t = innermost(t)[0]
+    return wanted(t) or any(contains(f.type, wanted) for f in t.get_fields())
+
+
 def c_convention(t) -> bool:
     """Whether a function type is called as C calls by default, the only way Blood knows: not `ms_abi` and the like."""
     convention = cindex.conf.lib.clang_getFunctionTypeCallingConv

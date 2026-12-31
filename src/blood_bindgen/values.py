@@ -12,7 +12,8 @@ from clang.cindex import TypeKind as T
 
 from . import comments, probes, source
 from .ctype import CHARS, INTS, innermost
-from .header import Reader, balanced
+from .header import Reader, balanced, body
+from .model import Failure
 
 SOURCES = (".c", ".cc", ".cpp", ".cxx", ".c++", ".m", ".mm")
 
@@ -34,54 +35,16 @@ def scoped(cursor, prefix: str = ""):
             yield f"{prefix}::{c.spelling}", c
 
 
-# C++ has no `_Generic`, so templates name the kind: 0 is not a number. `constexpr` makes clang compute each value
-# here. A macro of the header may be called `T` or `v`, hence the prefixes.
-CPP = r"""
-#undef static
-#undef constexpr
-#undef bool
-template<int bindgen_n> struct bindgen_is { static const int bindgen_value = bindgen_n; };
-template<class bindgen_p> struct bindgen_promoted : bindgen_is<0> {};
-template<> struct bindgen_promoted<int> : bindgen_is<6> {};
-template<> struct bindgen_promoted<unsigned> : bindgen_is<7> {};
-template<> struct bindgen_promoted<long> : bindgen_is<8> {};
-template<> struct bindgen_promoted<long long> : bindgen_is<8> {};
-template<> struct bindgen_promoted<unsigned long> : bindgen_is<9> {};
-template<> struct bindgen_promoted<unsigned long long> : bindgen_is<9> {};
-template<> struct bindgen_promoted<float> : bindgen_is<10> {};
-template<> struct bindgen_promoted<double> : bindgen_is<11> {};
-// A class that converts to a number is not one.
-template<class bindgen_t, class bindgen_p> struct bindgen_kind
-    : bindgen_is<__is_class(bindgen_t) || __is_union(bindgen_t) ? 0 : bindgen_promoted<bindgen_p>::bindgen_value> {};
-template<class bindgen_p> struct bindgen_kind<char, bindgen_p> : bindgen_is<(char)-1 < 0 ? 1 : 2> {};
-template<class bindgen_p> struct bindgen_kind<signed char, bindgen_p> : bindgen_is<1> {};
-template<class bindgen_p> struct bindgen_kind<unsigned char, bindgen_p> : bindgen_is<2> {};
-template<class bindgen_p> struct bindgen_kind<short, bindgen_p> : bindgen_is<3> {};
-template<class bindgen_p> struct bindgen_kind<unsigned short, bindgen_p> : bindgen_is<4> {};
-template<class bindgen_p> struct bindgen_kind<bool, bindgen_p> : bindgen_is<5> {};
-template<class bindgen_t> bindgen_t bindgen_decay(const bindgen_t &);
-template<class bindgen_t> constexpr unsigned long long bindgen_bits(bindgen_t bindgen_x) {
-    return (unsigned long long)bindgen_x; }
-constexpr unsigned long long bindgen_bits(float bindgen_x) { return __builtin_bit_cast(unsigned, bindgen_x); }
-constexpr unsigned long long bindgen_bits(double bindgen_x) {
-    return __builtin_bit_cast(unsigned long long, bindgen_x); }
-static void bindgen_one(bool) {}
-#define BINDGEN_GLOBAL extern "C" __attribute__((used)) constexpr
-#define BINDGEN_NUMBER(i, x) _Static_assert(sizeof((bindgen_one(x), 0)), ""); \
-    BINDGEN_GLOBAL int bindgen_k##i = bindgen_kind<__decltype(bindgen_decay((x))), __decltype(+(x))>::bindgen_value; \
-    _Static_assert(bindgen_k##i, ""); BINDGEN_GLOBAL unsigned long long bindgen_v##i = bindgen_bits(+(x));
-#define BINDGEN_STRING(i, x) _Static_assert(sizeof(x), ""); BINDGEN_GLOBAL char bindgen_v##i[] = x;
-"""
-
-
-def evaluate_cpp(reader: Reader, exprs: list[str]) -> dict:
+def evaluate_cpp(header: str, cflags: list[str], exprs: list[str]) -> dict:
     """{expression: Constant} of those that are one number or string, in the C++ of the file."""
-    suffix = ".mm" if reader.language.startswith("objective") else ".cpp"
-    values, moved = probes.evaluate(reader.header, reader.cflags, exprs, cpp=(suffix, CPP))
+    try:
+        values, moved = probes.evaluate(header, cflags, exprs)
+    except Failure:  # an error that no expression explains: nothing can be told
+        return {}
     return {x: c for x, c in values.items() if x not in moved}
 
 
-def cpp_names(reader: Reader, wanted: list, macros: dict):
+def cpp_names(reader: Reader, cflags: list[str], wanted: list, macros: dict):
     """(name -> cursor, name -> expression, name -> why not compared) for the constants of a C++ file."""
     declared: dict[str, dict] = {}
     for qualified, c in scoped(reader.tu.cursor):
@@ -89,15 +52,14 @@ def cpp_names(reader: Reader, wanted: list, macros: dict):
         if c.spelling in wanted and not (system and qualified.count("::") > 1):  # not the insides of `std`
             declared.setdefault(c.spelling, {})[qualified] = c
     test = "".join(f"#ifdef {n}\nbindgen_defined_{n}\n#endif\n" for n in macros)
-    args = ["-E", "-P", *reader.cflags, "-x", reader.language, "-"]
-    out = probes.clang(*args, source=f'#include "{reader.header}"\n{test}').stdout
+    out = probes.clang("-E", "-P", *cflags, "-", source=f'#include "{reader.header}"\n{test}').stdout
     defined = set(re.findall(r"^bindgen_defined_(\S+)$", out, re.M))
     definitions = {c.spelling: c for c in reader.top if c.kind == K.MACRO_DEFINITION}
     brackets: dict = {}
     theirs, exprs, why = {}, {}, {}
     for name in wanted:
         macro, found = macros.get(name), declared.get(name, {})
-        itself = macro and [t.spelling for t in macro.get_tokens()][1:] in ([name], ["(", name, ")"])
+        itself = macro and body(macro) in ([name], ["(", name, ")"])
         if macro and not itself and (name in defined or not found):  # the macro replaces the name everywhere
             theirs[name] = macro
             if balanced(name, definitions, brackets):
@@ -153,12 +115,13 @@ def constants(reader: Reader, ours: list[source.Constant]):
     """(constant, kind, more of its entry) of each that has the name of a macro or an enumerator."""
     wanted, theirs = dict.fromkeys(c.name for c in ours), {}  # in the order of the files, so that runs agree
     cpp = "++" in reader.language
+    cflags = [*reader.cflags, *(["-x", reader.language] if reader.language != "c" else [])]
     for c in reader.top:
         macro = c.kind == K.MACRO_DEFINITION and c.spelling in wanted and c.location.file
         if macro and not cindex.conf.lib.clang_Cursor_isMacroFunctionLike(c) and len(list(c.get_tokens())) > 1:
             theirs[c.spelling] = c
     if cpp:
-        theirs, exprs, rejected = cpp_names(reader, wanted, theirs)
+        theirs, exprs, rejected = cpp_names(reader, cflags, wanted, theirs)
     else:
         for e in (e for c in reader.enums() for e in c.get_children()):
             if e.spelling in wanted:
@@ -177,11 +140,10 @@ def constants(reader: Reader, ours: list[source.Constant]):
     if not names:
         return
     if cpp:
-        got = evaluate_cpp(reader, list(dict.fromkeys(exprs.values())))
+        got = evaluate_cpp(reader.header, cflags, list(dict.fromkeys(exprs.values())))
         found = [replace(got[x], name=n) for n, x in exprs.items() if x in got]
         rejected |= {n: "not a number or a string that C++ can compute" for n, x in exprs.items() if x not in got}
     else:
-        cflags = [*reader.cflags, *(["-x", reader.language] if reader.language != "c" else [])]
         found, rejected = probes.evaluate_constants(reader.header, cflags, names)
     values = {c.name: c for c in found}
     header = pathlib.Path(reader.header)

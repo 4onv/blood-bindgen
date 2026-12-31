@@ -318,29 +318,15 @@ SKIPPED = {
     span: rf"{BLANK}.*",
 }
 
+# Commands that become their own name as a title, and those that become another.
+SAME_TITLE = """details note attention warning important tip caution deprecated since version author authors maintainer
+    date copyright invariant bug todo"""
 TITLES = {
     "Returns": "return returns result",
-    "Details": "details",
-    "Note": "note remark remarks",
-    "Attention": "attention",
-    "Warning": "warning",
-    "Important": "important",
-    "Tip": "tip",
-    "Caution": "caution",
-    "Deprecated": "deprecated",
-    "Since": "since",
-    "Version": "version",
-    "Author": "author",
-    "Authors": "authors",
-    "Maintainer": "maintainer",
-    "Date": "date",
-    "Copyright": "copyright",
-    "Invariant": "invariant",
+    "Note": "remark remarks",
     "Precondition": "pre",
     "Postcondition": "post",
     "Throws": "throw throws raises exception",
-    "Bug": "bug",
-    "Todo": "todo",
     "See also": "see sa seealso",
 }
 PARAM = r"(?:\s*\[[\w, ]+\])?\s+(\w+(?:,\w+)*|\.\.\.)\s+(?=\S)"
@@ -352,6 +338,7 @@ ITEMS = [  # each starts a line of its own, also after some text
     ("retval", r"\s+(?:#|::)?([^\s:]+):?\s+", r"Returns `\1`: "),
     ("li", r"\s+", "- "),
     *((names, ":?", f"{title}:") for title, names in TITLES.items()),
+    *((name, ":?", f"{name.capitalize()}:") for name in SAME_TITLE.split()),
 ]
 LINES = [  # only at the start of a line
     ("arg", PARAM, r"`\1`: "),

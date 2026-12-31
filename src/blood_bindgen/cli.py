@@ -102,7 +102,7 @@ def read(options: dict, docs: bool = True):
     overrides = [options.get(k, []) for k in ("pointer", "array")]
     package = options["name"] if options.get("wrap") else None
     args = (*given, package, *overrides, options.get("variadic", []), options.get("exclude", []))
-    reader = module("check").Standard(options["std"], *args) if options.get("std") else module("header").Reader(*args)
+    reader = module("header").Reader(*args, std=options.get("std"))
     return reader, reader.read(docs)
 
 

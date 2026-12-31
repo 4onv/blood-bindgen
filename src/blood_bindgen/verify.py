@@ -1,6 +1,5 @@
 """`verify`: the generated package against what C does, and against a second reading of the header."""
 
-import copy
 import itertools
 import json
 import os
@@ -10,8 +9,6 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-
-from clang.cindex import CursorKind
 
 from . import abi, blood, check, layout, probes, target, wrap
 from .model import Callback, Failure, Function, Library, Param, Record
@@ -33,11 +30,6 @@ def needs(lib: Library, f) -> tuple:
 ABI = "bindgen_abi_"
 
 
-def c_name(f) -> str:
-    """The name under which the header declares what `f` calls."""
-    return f.symbol if f.body else f.variadic or f.name
-
-
 def layers(functions: list) -> list[list]:
     """The functions in groups in which a symbol has one C name. `__asm__` can give two names one symbol, as glibc
     does for `pthread_mutexattr_getrobust_np`, and each must be compared with its own declaration."""
@@ -45,31 +37,13 @@ def layers(functions: list) -> list[list]:
     out: list[list] = []
     for f in functions:
         known = names.setdefault(f.symbol, [])
-        if c_name(f) not in known:
-            known.append(c_name(f))
-        i = known.index(c_name(f))
+        if f.c_name not in known:
+            known.append(f.c_name)
+        i = known.index(f.c_name)
         if i == len(out):
             out.append([])
         out[i].append(f)
     return out
-
-
-def contradictions(reader, lib: Library, text: str) -> list[str]:
-    """`check.contradictions`, which knows one declaration for each symbol, once for each layer."""
-    wrong, groups = [], layers(lib.functions)
-    for group in groups or [[]]:
-        chosen = {f.symbol: c_name(f) for g in (*groups[:1], group) for f in g if not f.body}
-        view, rest = copy.copy(reader), text
-        view.top = [
-            c
-            for c in reader.top
-            if c.kind != CursorKind.FUNCTION_DECL or chosen.get(target.symbol(c.mangled_name), c.spelling) == c.spelling
-        ]
-        for f in lib.functions:
-            if not f.body and chosen.get(f.symbol, c_name(f)) != c_name(f):
-                rest = rest.replace(blood.declaration(f) + "\n", "")
-        wrong += check.contradictions(view, lib, rest)
-    return list(dict.fromkeys(wrong))
 
 
 def verify(folder: pathlib.Path, name: str, reader, libs: list[str], lib: Library) -> dict:
@@ -96,7 +70,7 @@ def verify(folder: pathlib.Path, name: str, reader, libs: list[str], lib: Librar
         raise Failure("the package is not what generate writes", REGENERATE, wrong, code=1)
     done = {"ok": True, "structs_checked": len(lib.structs), "functions_checked": len(lib.functions)}
     # Last, because it may read more types into `lib`.
-    if wrong := contradictions(reader, lib, text):
+    if wrong := check.contradictions(reader, lib, text):
         raise Failure("the declarations differ from the header", REGENERATE, wrong[:10], code=1)
     return done
 
@@ -118,7 +92,7 @@ def weak(program: str, flags: list[str]) -> dict[str, str]:
 
 def link(header: str, cflags: list[str], libs: list[str], folders: list[str], lib: Library) -> int:
     """Link a program that uses the address of every function, as Blood would only do for those that are called."""
-    names = list(dict.fromkeys(f.symbol if f.body else f.variadic or f.name for f in lib.functions))
+    names = list(dict.fromkeys(f.c_name for f in lib.functions))
     undefine = "".join(f"#undef {n}\n" for n in names)
     table = ", ".join(f"(void *){n}" for n in names)
     program = f"{wrap.definitions(header, lib.functions)}{undefine}void *bindgen_table[] = {{{table}}};\n"
@@ -126,7 +100,8 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         given = [*(f"-L{pathlib.Path(p).absolute()}" for p in folders), *(f"-l{x}" for x in libs)]
         flags = [*target.codegen_flags(), *cflags]  # Blood's, which the wrappers may need
         wanted = {n for f in lib.functions for n in (f.symbol, f.name, f.variadic, f.variable)}
-        # A second file, which the header cannot change: it has `main`, and asks strongly for every symbol.
+        # A second file, which the header and `-include` cannot change: it has `main`, and asks strongly for every
+        # symbol.
         prefix = "_" if target.apple() else ""
         weak_syms = weak(program, flags)
         direct = dict.fromkeys(f.symbol for f in lib.functions if not f.body and f.symbol != "main")
@@ -138,21 +113,12 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         uses = "".join(f"to[{i}] = bindgen_{i}; " for i in range(len(found)))
         call = f"void *to[{len(found)}]; bindgen_strong(to); return !to[0];" if found else "return 0;"
         strong += f"void bindgen_strong(void **to) {{ {uses}}}\nint main(void) {{ {call} }}\n"
-        pathlib.Path(tmp, "main.i").write_text("int main(void) { return 0; }\n")
-        second = ["-x", "cpp-output", f"{tmp}/main.i"]  # no -include of the user gets in
-        arguments = [*flags, "-x", "c", "-", *second, "-x", "none", "-o", f"{tmp}/linked", *given]
-        env = {**os.environ, "LC_ALL": "C"}
-        r = probes.clang(*arguments, source=program, env=env)
-        rc, stderr = r.returncode, r.stderr
-        if found:
-            pathlib.Path(tmp, "strong.i").write_text(strong)
-            check_strong = [*flags, "-x", "cpp-output", f"{tmp}/strong.i", "-x", "none", "-o", f"{tmp}/strong", *given]
-            r2 = probes.clang(*check_strong, env=env)
-            rc = rc or r2.returncode
-            stderr += "\n" + r2.stderr
-    if not rc:
+        pathlib.Path(tmp, "strong.i").write_text(strong)
+        files = ["-x", "c", "-", "-x", "cpp-output", f"{tmp}/strong.i", "-x", "none", "-o", f"{tmp}/linked"]
+        r = probes.clang(*flags, *files, *given, source=program, env={**os.environ, "LC_ALL": "C"})
+    if not r.returncode:
         return len(names)
-    if absent := sorted({a or b for a, b in MISSING.findall(stderr)}):
+    if absent := sorted({a or b for a, b in MISSING.findall(r.stderr)}):
         more = [f"and {len(absent) - 20} more"] if len(absent) > 20 else []
         fix = (
             "if you do not need them, generate again with --exclude; otherwise pass the header of the installed "
@@ -160,8 +126,7 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         )
         raise Failure("the library does not have some functions", fix, absent[:20] + more, code=1)
     fix = "install the library, pass its folder with -L, or generate again with the right --lib, as z for libz.so"
-    lines = list(dict.fromkeys(filter(None, stderr.splitlines())))  # both programs may say the same
-    raise Failure("the library could not be linked", fix, lines[-10:], code=1)
+    raise Failure("the library could not be linked", fix, r.stderr.splitlines()[-10:], code=1)
 
 
 def callbacks(lib: Library) -> list[Function]:
@@ -238,7 +203,7 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
                 # Only the declarations of the renamed symbols, with the prefix taken off again.
                 found = re.findall(rf'^(declare .*@"?){prefix}(?!\d)(.*)$', ir, re.M)
                 ours = "\n".join(before + after for before, after in found)
-                theirs = probes.declarations_ir(header, cflags, list(map(c_name, group)), prototypes)
+                theirs = probes.declarations_ir(header, cflags, [f.c_name for f in group], prototypes)
                 symbols = list(dict.fromkeys(f.symbol for f in group))
                 wrong += abi.differences(symbols, ours, theirs, {f.symbol: needs(lib, f) for f in group})
         if wrong:
