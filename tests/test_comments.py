@@ -1135,3 +1135,39 @@ def test_doxygen_structural_and_conditional_directives(prefix):
     for fence in ("```", "~~~"):
         example = [fence + "text", *tags, fence]
         assert comments.translated([*example, *tags]) == example
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        # A code span and a Markdown example are literal, whatever they hold.
+        ("Write `@c NULL`, `@code` or `see @ref x`.", "Write `@c NULL`, `@code` or `see @ref x`."),
+        ("Write `x @note y` here.", "Write `x @note y` here."),
+        ("```\n@code\n\n\n@param x y\n```\n@note Z", "```\n@code\n\n\n@param x y\n```\nNote: Z"),
+        # In `word' the backtick only quotes.
+        ("If set, `date' is local.\n@param x the `other' one", "If set, `date' is local.\n`x`: the `other' one"),
+        (r"One of `:', `\n' and `?'.", r"One of `:', `\n' and `?'."),
+        # An escaped mark begins no command.
+        (r"The \\b is not matched, nor @@c x.", r"The \\b is not matched, nor @@c x."),
+        # The comments of Linux and GLib write a parameter as `@name:`.
+        ("@name: its name\n@code: error code\n@line: where", "@name: its name\n@code: error code\n@line: where"),
+        ("@image: the image\n@struct:\n@note N", "@image: the image\nNote: N"),
+        ("@note: Careful.\n@returns: 0", "Note: Careful.\nReturns: 0"),
+        # Java has a `{@code x}` that needs no `@endcode`.
+        ("An array of {@code n} boxes.\n@param n how many", "An array of {@code n} boxes.\n`n`: how many"),
+        ("@brief\nOpens it.", "Opens it."),
+        ("@code\nreturn x@endcode\n@note N", "```c\nreturn x\n```\nNote: N"),
+        # A region may begin and end in the middle of a line.
+        ("The line \\htmlonly<b>-1</b> to\n2\\endhtmlonly into two.", "The line\ninto two."),
+        ("Where @f[ x^2 @f] holds.", "Where holds."),
+        ("- one\n  @xmlonly <x/>@endxmlonly- two", "- one\n  - two"),
+    ],
+)
+def test_block_and_inline_passes(source, expected):
+    assert comments.clean(source.split("\n")) == expected
+
+
+def test_each_command_has_one_meaning():
+    items, lines = comments.by_command(comments.ITEMS), comments.by_command(comments.LINES)
+    assert not items.keys() & lines.keys()
+    assert not comments.DROPPED & comments.STARTS.keys()

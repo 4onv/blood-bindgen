@@ -38,61 +38,6 @@ DIVIDER = re.compile(r"\b[Tt]hose below\b")
 REGION = re.compile(rb"\w*(BEGIN|END)\w*\s*(\(.*\))?")
 RULE = re.compile(r"[-=*#~_+/\\ ]{3,}")
 BANNER = re.compile(r"[-=*#~_+/]{5}")
-TITLED = {
-    "return": "Returns:",
-    "returns": "Returns:",
-    "result": "Returns:",
-    "details": "Details:",
-    "note": "Note:",
-    "remark": "Note:",
-    "remarks": "Note:",
-    "attention": "Attention:",
-    "warning": "Warning:",
-    "deprecated": "Deprecated:",
-    "since": "Since:",
-    "version": "Version:",
-    "author": "Author:",
-    "date": "Date:",
-    "copyright": "Copyright:",
-    "invariant": "Invariant:",
-    "pre": "Precondition:",
-    "post": "Postcondition:",
-    "throw": "Throws:",
-    "throws": "Throws:",
-    "raises": "Throws:",
-    "exception": "Throws:",
-    "bug": "Bug:",
-    "todo": "Todo:",
-    "see": "See also:",
-    "sa": "See also:",
-    "authors": "Authors:",
-    "maintainer": "Maintainer:",
-    "important": "Important:",
-    "tip": "Tip:",
-    "caution": "Caution:",
-    "seealso": "See also:",
-}
-FENCE = re.compile(r"(?<!\w)[@\\](?:(code)(?:\{\.?([\w+-]*)[^}\n]*\})?|(verbatim|endcode|endverbatim))(?!\w)")
-# Notes for the authors of the library: from `@internal` to `@endinternal`, or to the end of the comment.
-# The command may follow a line break (`\\n`), but `@@internal` and `me@internal.org` are text.
-MARK = r"(?:(?<![\w@\\])|(?<=[@\\]n))[@\\]"
-END_INTERNAL = re.compile(rf"{MARK}(?P<end>end)internal\b[ \t]*")
-# Markdown code is matched so that a command in it does not start a note.
-MARKDOWN_FENCE = r"^[ \t]*(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})"
-CODE_SPAN = r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)"
-INTERNAL = re.compile(
-    rf"{MARKDOWN_FENCE}.*?(?:^[ \t]*(?P=fence)|\Z)"
-    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)"
-    rf"|(?P<mark>{MARK}(?P<end>end)?internal\b[ \t]*)",
-    re.S | re.M,
-)
-# `@ref name "text"`, `[text](@ref name)`, and `@link target [label] @endlink`. A text may go on in the next line.
-REF = r"""[@\\]ref\s+((?:::|\#)?\w+(?:(?:::|\#|\.|->)\w+)*(?:\(\))?)(?:[ \t]+"([^"\n]+(?:\n[^"\n]+)?)")?"""
-LINK = re.compile(rf"\[([^\[\]]+)\]\({REF}\)")
-DOXY_LINK = re.compile(
-    r"(?<![\w`])[@\\]link\s+((?:(?![@\\]endlink\b)\S)+)\s+((?:(?![@\\](?:end)?link\b)[\s\S])*?)[@\\]endlink(?!\w)"
-)
-REF = re.compile(rf"(?<![\w`]){REF}")
 
 
 def kind(c) -> K | None:
@@ -275,23 +220,192 @@ def text(comments: list[str]) -> list[str]:
     return lines
 
 
-def clean(lines: list[str]) -> str:
-    # One space after the marker is not indentation.
-    if all(x.startswith(" ") for x in lines if x.strip()):
-        lines = [x[1:] for x in lines]
-    out: list[str] = []
-    hidden = False
-    for code, some in blocks(lines):
-        if not code:
-            some, hidden = public(some, hidden)
-        elif hidden:
-            continue
-        for line in some if code else translated(some):
-            if code or line or (out and out[-1]):
-                out.append(line)
-    doc = "\n".join(out).rstrip()
-    # `/* 3 */` only repeats the value, `J M D` needs the legend of its table, and `IMP: R-1-2` is sqlite's index.
-    return "" if re.fullmatch(r"\d+|([A-Z] +)*[A-Z]|IMP: R-\d+-\d+", doc) else doc
+# How the text of a comment becomes Markdown, in two passes:
+#
+# 1. By blocks: `regions` finds what goes from one mark to another, such as code, formulas, diagrams and notes. It cuts
+#    it, or sets it aside so that nothing below changes it. Then `block` reads the command that begins each line.
+# 2. Inline: the commands inside the text that is left.
+#
+# A new command is a row in REGIONS, ITEMS, LINES, DROPPED or INLINE. A command without a row stays as it is.
+
+# They stand for what was cut, and for what was set aside. `printable` leaves neither in a comment.
+CUT, ASIDE = "\x01", "\x00"
+# The mark of a command. It is not inside a word, such as an email address, but it may follow a line break (`\\n`).
+AT = r"(?:(?<!\w)|(?<=[@\\]n))[@\\]"
+BLANK = r"\n[ \t]*\n"
+# `word' is quoted, as in Doxygen, and not the start of a code span.
+QUOTE = r"`[^`'\n]+'(?=[\s.,;:!?)]|\Z)"
+SPAN = rf"(?<!`)(?!{QUOTE})(?P<ticks>`+)(?!`)(?:(?!{BLANK}).)+?(?<!`)(?P=ticks)(?!`)"
+FENCE = (
+    r"^[ \t]*(?P<fence>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*"
+    r"(?:\n(?![ \t]*(?P=fence))[^\n]*)*(?:\n[ \t]*(?P=fence)[^\n]*)?"
+)
+
+
+# What to do with a region. `opening` is the match of its opening mark, and `aside` keeps a text from any other change.
+def cut(opening: re.Match, body: str, aside) -> str:
+    return f"{CUT}\n{CUT}" if "\n" in body else CUT
+
+
+def same(opening: re.Match, body: str, aside) -> str:
+    return aside(opening[0])
+
+
+def code(opening: re.Match, body: str, aside) -> str:
+    return fenced(body, opening["language"] or "c", aside)
+
+
+def verbatim(opening: re.Match, body: str, aside) -> str:
+    return fenced(body, "", aside)
+
+
+def fenced(body: str, language: str, aside) -> str:
+    first, *lines = body.split("\n")
+    if first.strip():
+        lines.insert(0, first.strip())
+    if lines and (last := lines.pop().rstrip()):
+        lines.append(last)
+    block = aside("\n".join([f"```{language}", *lines, "```"]))
+    return f"{CUT}\n{block}\n{CUT}"
+
+
+def span(opening: re.Match, body: str, aside) -> str:
+    words = re.sub(r"\s*\n\s*", " ", body.strip())
+    return aside(f"`{words}`")
+
+
+# (opening mark, closing mark, what to do). The first row that matches counts. A region that is never closed is text,
+# unless `\Z` is in its closing mark. Where the closing mark is "", the opening one is all of the region.
+REGIONS = [
+    (FENCE, "", same),
+    (SPAN, "", same),
+    (r"@@|\\\\", "", same),
+    # Not `@code: a parameter`, nor the `{@code ...}` of Java.
+    (rf"(?<!\{{){AT}code(?![\w:])(?:\{{\.?(?P<language>[\w+-]*)[^}}\n]*\}})?", r"[@\\]endcode\b|\Z", code),
+    (rf"{AT}verbatim\b", r"[@\\]endverbatim\b|\Z", verbatim),
+    # Notes for the authors of the library.
+    (rf"{AT}internal\b", r"[@\\]endinternal\b|\Z", cut),
+    (rf"{AT}endinternal\b", "", cut),
+    (rf"{AT}f\$\s*[@\\]f\$", "", same),
+    (rf"{AT}f\$", r"(?<![@\\])[@\\]f\$", span),
+    (rf"{AT}f\[", r"[@\\]f\]", cut),
+    (rf"{AT}f\{{[^}}\s]+\}}\{{", r"[@\\]f\}", cut),
+    (rf"{AT}startuml\b", r"[@\\]enduml\b", cut),
+    (rf"{AT}startdot\b", r"[@\\]enddot\b", cut),
+    *(
+        (rf"{AT}{name}\b", rf"[@\\]end{name}\b", cut)
+        for name in "docbookonly dot htmlonly latexonly manonly mermaid msc rtfonly secreflist xmlonly".split()
+    ),
+    (r"^[ \t]*[@\\](?:image|(?:dia|dot|mermaid|msc|plantuml)file)\b(?!:[ \t]*\S)[^\n]*", "", cut),
+]
+OPENING = re.compile("|".join(f"(?P<row{i}>{opening})" for i, (opening, _, _) in enumerate(REGIONS)), re.S | re.M)
+# What does not close a region: an example inside one that is cut, and what follows the paragraph of a code span.
+SKIPPED = {
+    cut: rf"{AT}(?P<example>code|verbatim)(?!\w).*?[@\\]end(?P=example)\b|(?<!`)(`+)(?!`)[^\n]+?(?<!`)\2(?!`)",
+    span: rf"{BLANK}.*",
+}
+
+TITLES = {
+    "Returns": "return returns result",
+    "Details": "details",
+    "Note": "note remark remarks",
+    "Attention": "attention",
+    "Warning": "warning",
+    "Important": "important",
+    "Tip": "tip",
+    "Caution": "caution",
+    "Deprecated": "deprecated",
+    "Since": "since",
+    "Version": "version",
+    "Author": "author",
+    "Authors": "authors",
+    "Maintainer": "maintainer",
+    "Date": "date",
+    "Copyright": "copyright",
+    "Invariant": "invariant",
+    "Precondition": "pre",
+    "Postcondition": "post",
+    "Throws": "throw throws raises exception",
+    "Bug": "bug",
+    "Todo": "todo",
+    "See also": "see sa seealso",
+}
+PARAM = r"(?:\s*\[[\w, ]+\])?\s+(\w+(?:,\w+)*|\.\.\.)\s+(?=\S)"
+HEADING = r"\s+\S+\s+(.+?)\s*$"
+# (commands, what follows, what to write). Of two rows for a command, the first that matches counts.
+ITEMS = [  # each starts a line of its own, also after some text
+    ("param tparam", PARAM, r"`\1`: "),
+    ("retval", r"\s+(?:#|::)?([^\s:]+):?$", r"Returns `\1`"),
+    ("retval", r"\s+(?:#|::)?([^\s:]+):?\s+", r"Returns `\1`: "),
+    ("li", r"\s+", "- "),
+    *((names, ":?", f"{title}:") for title, names in TITLES.items()),
+]
+LINES = [  # only at the start of a line
+    ("arg", PARAM, r"`\1`: "),
+    ("brief short", r"\s+|$", ""),
+    ("par", r"\s+(.+?)\s*$", r"**\1**"),
+    ("par", r"$", ""),
+    ("section", HEADING, r"## \1"),
+    ("subsection", HEADING, r"### \1"),
+    ("subsubsection", HEADING, r"#### \1"),
+    ("subsubsubsection", HEADING, r"##### \1"),
+    ("paragraph subparagraph subsubparagraph", HEADING, r"###### \1"),
+]
+# The whole line goes: it says nothing to who calls the function.
+DROPPED = set(
+    """
+    abstract addindex addtogroup anchor bibliography callergraph callgraph category cite class collaborationgraph
+    concept cond copybrief copydetails copydoc def defgroup dir directorygraph docbookinclude dontinclude else elseif
+    emoji endcond endif endparblock enum example extends field file fileinfo final fn groupgraph headerfile
+    hidecallergraph hidecallgraph hidecollaborationgraph hidedirectorygraph hideenumvalues hidegroupgraph
+    hideincludedbygraph hideincludegraph hideinheritancegraph hideinitializer hideinlinesource hiderefby hiderefs
+    htmlinclude idlexcept if ifnot implements include includedbygraph includedoc includegraph includelineno ingroup
+    inheritancegraph interface latexinclude license line lineinfo mainpage maninclude memberof module name namespace
+    newpage noop nosubgrouping overload override package page parblock private privatesection property protected
+    protectedsection protocol public publicsection pure qualifier raisevalue record refitem related relatedalso relates
+    relatesalso requirement rtfinclude satisfies sealed showdate showenumvalues showinitializer showinlinesource
+    showrefby showrefs skip skipline snippet snippetdoc snippetlineno static struct subpage tableofcontents test typedef
+    union until var verbinclude verifies vhdlflow weakgroup xmlinclude xrefitem
+    """.split()
+)
+REF = r"""[@\\]ref\s+((?:::|\#)?\w+(?:(?:::|\#|\.|->)\w+)*(?:\(\))?)(?:[ \t]+"([^"\n]+(?:\n[^"\n]+)?)")?"""
+LINK = r"[@\\]link\s+((?:(?![@\\]endlink\b)\S)+)\s+((?:(?![@\\](?:end)?link\b).)*?)[@\\]endlink(?!\w)"
+
+
+def target(m: re.Match) -> str:
+    """The text of a link, or else the name that it links to."""
+    return (m[2] or "").strip() or f"`{m[1].lstrip(':#')}`"
+
+
+# (pattern, what to write), in this order. Code spans, formulas and escapes such as `@@` are already set aside.
+INLINE = [
+    (r"(?<!\w)[@\\][acp] (\"[^\"\n]*\"|'[^'\n]*'|\*?\w+(?:(?:\.|->)\w+)*)", r"`\1`"),
+    (r"(?<!\w)[@\\]b (\w+(?:-\w+)*)", r"**\1**"),
+    (r"(?<!\w)[@\\](?:em|e|i) (\w+(?:-\w+)*)", r"*\1*"),
+    (rf"\[([^\[\]]+)\]\({REF}\)", r"\1"),
+    (rf"(?<!\w){LINK}", target),
+    (rf"(?<!\w){REF}", target),
+]
+
+
+def by_command(rows) -> dict[str, list]:
+    found = defaultdict(list)
+    for commands, follows, write in rows:
+        for command in commands.split():
+            found[command].append((re.compile(follows), write))
+    return dict(found)
+
+
+STARTS = by_command(ITEMS + LINES)
+ITEM = re.compile(rf"\s+(?=[@\\]({'|'.join(by_command(ITEMS))})\b)")
+# `\n` and `@n` are line breaks, but not where they begin another command, such as `\note`.
+OTHER_N = "|".join(x[1:] for x in sorted([*DROPPED, *STARTS, "noexcept", "noreturn", "nullptr"]) if x[0] == "n")
+LINE_BREAK = re.compile(
+    # Nor in quotes: `"\n"` and `'\n'` are C literals. The `'` of `don't` and an escaped `\"` quote nothing.
+    rf"""\\(?!n).|"(?:\\.|(?!{BLANK})[^"\\])*"|(?<![^\W_])'(?:\\.|(?!{BLANK})[^'\\])*'|{QUOTE}"""
+    rf"""|(?P<command>(?:\\|(?<!\w)@)n(?!(?:{OTHER_N})\b))""",
+    re.S,
+)
 
 
 def printable(line: str) -> str:
@@ -299,300 +413,120 @@ def printable(line: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]", " ", line).rstrip()
 
 
-def blocks(lines: list[str]):
-    """(is code, lines) of each comment part. Doxygen code and verbatim blocks become Markdown fences."""
-    code, part = None, []
-    for line in lines:
-        start = 0
-        for m in FENCE.finditer(line):
-            tag = m[1] or m[3]
-            if (code and tag != f"end{code}") or (not code and tag.startswith("end")):
-                continue  # only the matching end command closes an example
-            before = line[start : m.start()]
-            if before.strip():
-                part.append(printable(before.strip() if start else before))
-            if code:
-                yield True, [*part, "```"]
-                code, part = None, []
-            else:
-                yield False, part
-                language = (m[2] or "c") if tag == "code" else ""
-                code, part = tag, [f"```{language}"]
-            start = m.end()
-        if not start:
-            part.append(printable(line))
-        elif rest := line[start:].strip():
-            part.append(printable(rest))
-    yield bool(code), [*part, "```"] if code else part
-
-
-def public(lines: list[str], hidden: bool = False) -> tuple[list[str], bool]:
-    """The lines outside `@internal` notes, and whether a note is still open after them."""
-    joined, marks, at, inside = "\n".join(lines), [], 0, hidden
-    while m := (END_INTERNAL if inside else INTERNAL).search(joined, at):
-        at = m.end()
-        if inside or m["mark"]:
-            inside = not m["end"]
-            marks.append((m.start(), m.end(), inside))
-    out, offset = [], 0
-    for line in lines:
-        kept, start, marked = "", 0, hidden
-        while marks and marks[0][0] <= offset + len(line):
-            begin, end, opens = marks.pop(0)
-            kept += "" if hidden else line[start : begin - offset]
-            hidden, start, marked = opens, end - offset, True
-        kept += "" if hidden else line[start:]
-        if kept.strip() or not marked:
-            out.append(kept.rstrip() if marked else kept)
-        offset += len(line) + 1
-    return out, hidden
-
-
-def line_breaks(lines: list[str]) -> list[str]:
-    """Doxygen `\\n` and `@n` as line breaks, except in quotes: `"\\n"` and `'\\n'` are C literals, not commands.
-
-    Fenced blocks never reach here: `blocks` keeps them apart.
-    """
-    out, quote, joined, offset = [], None, "\n".join(lines), 0
-    for line in lines:
-        indent = line[: len(line) - len(line.lstrip())]
-        parts, part, i = [], "", 0
-        while i < len(line):
-            ch = line[i]
-            if quote:
-                part += ch
-                if ch == "\\" and i + 1 < len(line):  # `\"` does not end the quote
-                    part, i = part + line[i + 1], i + 2
-                else:
-                    quote, i = None if ch == quote else quote, i + 1
-                continue
-            # `\note`, `@note` and their kin are commands of their own; `user@name` is not `@n`.
-            if (
-                ch in ("\\", "@")
-                and not (ch == "@" and i and (line[i - 1].isalnum() or line[i - 1] == "_"))
-                and line[i + 1 : i + 2] == "n"
-                and not re.match(
-                    r"(?:ote|ame|amespace|ewpage|osubgrouping|oop|oexcept|oreturn|ullptr)\b", line[i + 2 :]
-                )
-            ):
-                parts, part, i = [*parts, part], "", i + 2
-                continue
-            if ch == "\\" and i + 1 < len(line):  # `\\n` is a literal, and `\"` opens no quote
-                part, i = part + line[i : i + 2], i + 2
-                continue
-            if ch == "@" and line[i + 1 : i + 2] == "@":  # `@@n` is an escaped `@`
-                part, i = part + "@@", i + 2
-                continue
-            # A quote with no closing one after it, and the `'` of `don't`, quote nothing.
-            if ch in "\"'`" and not (ch == "'" and i and line[i - 1].isalnum()) and ch in joined[offset + i + 1 :]:
-                quote = ch
-            part, i = part + ch, i + 1
-        parts.append(part)
-        offset += len(line) + 1
-        if len(parts) == 1:
-            out.append(line)
-            continue
-        # The break replaces the spaces around it; the new line keeps the indent of the old.
-        parts = [parts[0].rstrip(), *(indent + p.strip() if p.strip() else "" for p in parts[1:])]
-        # A break at either end is the break to the next line, which the lines already have:
-        # `First.\n` above `Second.` is two lines, not three. `\n\n` still leaves a blank one.
-        breaks = len(parts) - 1
-        if not parts[0].strip():
-            parts = parts[1:]
-        if len(parts) > 1 and not parts[-1].strip():
-            parts = parts[:-1]
-        out += parts if parts != [""] or breaks > 1 else []  # a line that is only `\n` is no line at all
-    return out
-
-
-RAW_FORMAT = re.compile(r"(?<!\w)[@\\](htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly)\b.*?[@\\]end\1\b")
-
-
-def without_inline_raw(line: str, prose: str) -> str:
-    """Keep the text on both sides, with only one gap where a block stood."""
-    parts = []
-    start = 0
-    for match in RAW_FORMAT.finditer(prose):
-        before = line[start : match.start()]
-        after = line[match.end() : match.end() + 1]
-        if not after or after.isspace() or after in ".,;:!?":
-            before = before.rstrip()
-        parts.append(before)
-        start = match.end()
-        if len(parts) == 1 and not before:
-            while start < len(line) and line[start].isspace():
-                start += 1
-    return "".join(parts) + line[start:] if parts else line
-
-
-def without_diagrams(lines: list[str]) -> list[str]:
-    """Drop images and complete Dot, MSC, math, and raw-format blocks, keeping text after an unmatched opener."""
-    out: list[str] = []
-    starts: dict[str, int] = {}
-    fence = None
-    # Code spans can cross lines. Hide both opening and closing commands in
-    # them without changing offsets into the original text.
-    joined = "\n".join(lines)
-    prose = re.sub(CODE_SPAN, lambda m: m[0].replace("@", " ").replace("\\", " "), joined, flags=re.S).split("\n")
-    for i, line in enumerate(lines):
-        if fence:
-            out.append(line)
-            if line.lstrip().startswith(fence):
-                fence = None
-            continue
-        if match := re.match(MARKDOWN_FENCE, line):
-            fence = match["fence"]
-        if re.match(r"\s*[@\\](image|mscfile|dotfile|diafile|mermaidfile|plantumlfile)\b", line):
-            continue
-        if line.strip() and not (line := without_inline_raw(line, prose[i])).strip():
-            continue
-        if match := re.match(
-            r"\s*[@\\](startdot|dot|msc|mermaid|htmlonly|latexonly|rtfonly|docbookonly|xmlonly|manonly|secreflist)\b",
-            line,
-        ):
-            tag = "dot" if match[1] == "startdot" else match[1]
-            starts[tag] = len(out)
-        elif re.match(r"\s*[@\\]f\[", line):
-            starts["f]"] = len(out)
-        elif re.match(r"\s*[@\\]startuml\b", line):
-            starts["uml"] = len(out)
-        elif re.match(r"\s*[@\\]f\{[^}\s]+\}\{", line):
-            starts["f}"] = len(out)
-        out.append(line)
-        if starts:
-            if (end := re.search(r"(?:^|\s)[@\\]end(\w+)\s*$", line)) and end[1] in starts:
-                start = starts[end[1]]
-                del out[start:]
-                starts = {tag: i for tag, i in starts.items() if i < start}
-            elif "f]" in starts and re.search(r"[@\\]f\]\s*$", line):
-                start = starts["f]"]
-                del out[start:]
-                starts = {tag: i for tag, i in starts.items() if i < start}
-            elif "f}" in starts and re.search(r"[@\\]f\}\s*$", line):
-                start = starts["f}"]
-                del out[start:]
-                starts = {tag: i for tag, i in starts.items() if i < start}
-    return out
+def clean(lines: list[str]) -> str:
+    # One space after the marker is not indentation.
+    if all(x.startswith(" ") for x in lines if x.strip()):
+        lines = [x[1:] for x in lines]
+    doc = "\n".join(translated([printable(x) for x in lines])).strip("\n").rstrip()
+    # `/* 3 */` only repeats the value, `J M D` needs the legend of its table, and `IMP: R-1-2` is sqlite's index.
+    return "" if re.fullmatch(r"\d+|([A-Z] +)*[A-Z]|IMP: R-\d+-\d+", doc) else doc
 
 
 def translated(lines: list[str]) -> list[str]:
-    """Lines of text, with the Doxygen commands that we know in Markdown."""
-    out: list[str] = []
-    prose: list[str] = []
-    fence = None
-    for line in public(lines)[0]:
-        if fence:
-            out.append(line)
-            if line.lstrip().startswith(fence):
-                fence = None
-        elif match := re.match(MARKDOWN_FENCE, line):
-            out.extend(translated_prose(prose))
-            prose = []
-            fence = match["fence"]
-            out.append(line)
+    """The lines of a comment, with the Doxygen commands that we know in Markdown."""
+    text, literals = regions(lines)
+    text = "\n".join(translated_prose(text.split("\n")))
+    return restored(re.sub(r"\n(?:[ \t]*\n){2,}", "\n\n", text), literals)
+
+
+def without_diagrams(lines: list[str]) -> list[str]:
+    """The lines without the regions that are cut, and nothing else translated but code and formulas."""
+    return restored(*regions(lines))
+
+
+def restored(text: str, literals: list[str]) -> list[str]:
+    text = re.sub(rf"{ASIDE}(\d+){ASIDE}", lambda m: literals[int(m[1])], text)
+    return text.split("\n") if text else []
+
+
+def regions(lines: list[str]) -> tuple[str, list[str]]:
+    """The text without its regions, and those that were set aside."""
+    text, out, literals, at = "\n".join(lines), [], [], 0
+
+    def aside(literal: str) -> str:
+        literals.append(literal)
+        return f"{ASIDE}{len(literals) - 1}{ASIDE}"
+
+    while opening := OPENING.search(text, at):
+        out.append(text[at : opening.start()])
+        at = opening.end()
+        _, closing, action = REGIONS[int(opening.lastgroup.removeprefix("row"))]
+        skipped = f"{SKIPPED[action]}|" if closing and action in SKIPPED else ""
+        marks = re.compile(f"{skipped}(?P<end>{closing})", re.S).finditer(text, at)
+        if end := next((m for m in marks if m["end"] is not None), None):
+            out.append(action(opening, text[at : end.start()], aside))
+            at = end.end()
         else:
-            prose.append(line)
-    return out + translated_prose(prose)
+            out.append(opening[0])
+    text = "".join(out) + text[at:]
+    # A line of which nothing is left goes too. Of the spaces on both sides of a cut, one side is enough.
+    text = re.sub(rf"\s*{CUT}[\s{CUT}]*\Z", "", text)
+    text = re.sub(rf"^[ \t]*{CUT}[ \t{CUT}]*\n", "", text, flags=re.M)
+    text = re.sub(rf"^([ \t]*){CUT}[ \t{CUT}]*", r"\1", text, flags=re.M)
+    return re.sub(rf"[ \t]*{CUT}(?=[\s.,;:!?]|\Z)|{CUT}", "", text), literals
+
+
+def line_breaks(lines: list[str]) -> list[str]:
+    """Doxygen `\\n` and `@n` as line breaks."""
+    out = []
+    for line in LINE_BREAK.sub(lambda m: CUT if m["command"] else m[0], "\n".join(lines)).split("\n"):
+        # The break replaces the spaces around it; the new line keeps the indent of the old.
+        indent = line[: len(line) - len(line.lstrip())]
+        first, *rest = line.split(CUT)
+        parts = [first.rstrip() if rest else first, *(indent + x.strip() if x.strip() else "" for x in rest)]
+        # A break at either end is the break to the next line, which the lines already have:
+        # `First.\n` above `Second.` is two lines, not three. `\n\n` still leaves a blank one.
+        if rest and not parts[0].strip():
+            parts.pop(0)
+        if rest and parts and not parts[-1].strip():
+            parts.pop()
+        out += parts
+    return out
+
+
+def items(line: str) -> list[str]:
+    """A command such as `@param` after some text starts a line of its own."""
+    indent = line[: len(line) - len(line.lstrip())]
+    parts, start = [], 0
+    for m in ITEM.finditer(line):
+        before = line[: m.start()]
+        if not re.search(r"[A-Za-z0-9]", before):
+            # A bullet alone before the command, as in `* @param s ...`: the bullet goes.
+            if before.strip() in ("*", "-"):
+                start = m.end()
+            continue
+        # `if @return == 0` talks about the value, not a Returns line.
+        if m[1] in ("return", "returns", "result") and not (
+            before.endswith((".", "!", "?", ";")) or re.search(r"[@\\]t?param\b", before)
+        ):
+            continue
+        parts.append(line[start : m.start()])
+        start = m.end()
+    parts.append(line[start:])
+    return [parts[0], *(indent + part for part in parts[1:])]
+
+
+def block(line: str) -> str | None:
+    """A line with the command that begins it in Markdown, or None if the line goes."""
+    if RULE.fullmatch(line.strip()):
+        return ""
+    if m := re.match(r"(\s*)[@\\](\w+)", line):
+        # `@name: its name` is a parameter in the comments of Linux and GLib, not a command.
+        if m[2] in DROPPED and not re.match(r":[ \t]*\S", line[m.end() :]):
+            return None
+        for follows, write in STARTS.get(m[2], ()):
+            if found := follows.match(line, m.end()):
+                return block((m[1] + found.expand(write) + line[found.end() :]).rstrip())
+    return line
 
 
 def translated_prose(lines: list[str]) -> list[str]:
-    """Translate Doxygen commands outside literal Markdown blocks."""
-    # Inline equations become code spans before line_breaks can mistake a
-    # LaTeX command such as \nabla for a Doxygen line break. Existing code
-    # spans must stay literal, including spans crossing a line boundary.
-    if lines:
-        text = re.sub(
-            r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(?<![@\\])[@\\]f\$((?:(?!\n[^\S\n]*\n).)*?)(?<![@\\])[@\\]f\$",
-            lambda m: (
-                m[0]
-                if m[1] or not m[2].strip()
-                else "`" + " ".join(line.strip() for line in m[2].strip().splitlines()) + "`"
-            ),
-            "\n".join(lines),
-            flags=re.S,
-        )
-        lines = text.split("\n")
-    lines = without_diagrams(line_breaks(lines))
-    out: list[str] = []
-    # A Doxygen command after some text starts a line of its own, so the
-    # translations below see it as they see one at the start of a line.
-    # The command must follow whitespace, so an `@` or `\` inside a word,
-    # such as an email address, stays where it is.
-    split = []
-    for line in lines:
-        indent = line[: len(line) - len(line.lstrip())]
-        parts, start = [], 0
-        for m in re.finditer(rf"\s+(?=[@\\](t?param|retval|li|{'|'.join(TITLED)})\b)", line):
-            before = line[: m.start()]
-            if not re.search(r"[A-Za-z0-9]", before):
-                # A bullet alone before the command, as in `* @param s ...`:
-                # no split, and the bullet goes so the command still translates.
-                if before.strip() in ("*", "-"):
-                    start = m.end()
-                continue
-            if m[1] in ("return", "returns", "result") and not (
-                before.rstrip()[-1:] in ".!?;" or re.search(r"[@\\]t?param\b", before)
-            ):
-                # `if @return == 0` talks about the value, not a Returns line.
-                continue
-            parts.append(line[start : m.start()])
-            start = m.end()
-        parts.append(line[start:])
-        split += [parts[0], *(indent + part for part in parts[1:])]
-    for line in split:
-        # Doxygen grouping/wrapper/metadata markers that carry no user-facing documentation.
-        if re.match(
-            r"\s*[@\\](?:ingroup|cond|endcond|parblock|endparblock|relates|memberof|overload|anchor|headerfile|"
-            r"hideinitializer|showinitializer|nosubgrouping|tableofcontents|callgraph|callergraph|hidecallgraph|"
-            r"hidecallergraph|qualifier|raisevalue|vhdlflow|license|name|copydoc|cite|example|include|snippet|test|"
-            r"dontinclude|skip|skipline|until|static|private|protected|public|mainpage|page|subpage|def|fn|var|"
-            r"struct|typedef|enum|union|category|protocol|interface|property|dir|namespace|package|module|copybrief|"
-            r"copydetails|publicsection|protectedsection|privatesection|bibliography|line|verbinclude|htmlinclude|"
-            r"latexinclude|rtfinclude|docbookinclude|xmlinclude|maninclude|includelineno|snippetlineno|includedoc|"
-            r"snippetdoc|pure|override|final|abstract|sealed|newpage|addindex|noop|related|relatedalso|extends|"
-            r"implements|refitem|emoji|relatesalso|concept|satisfies|verifies|requirement|showrefs|showrefby|"
-            r"hiderefs|hiderefby|includegraph|includedbygraph|hideincludegraph|hideincludedbygraph|directorygraph|"
-            r"hidedirectorygraph|groupgraph|hidegroupgraph|showenumvalues|hideenumvalues|showdate|fileinfo|lineinfo|"
-            r"record|field|idlexcept|collaborationgraph|hidecollaborationgraph|inheritancegraph|hideinheritancegraph|"
-            r"showinlinesource|hideinlinesource|xrefitem|class|file|defgroup|addtogroup|weakgroup|"
-            r"if|ifnot|elseif|else|endif)\b",
-            line,
-        ):
-            continue
-        if RULE.fullmatch(line.strip()):
-            line = ""
-        line = re.sub(r"^(\s*)[@\\](?:brief|short)\s+", r"\1", line)
-        line = re.sub(r"^(\s*)[@\\]li\b\s+", r"\1- ", line)
-        # `@par Title` is a heading; a bare `@par` is a paragraph break.
-        line = re.sub(r"^(\s*)[@\\]par\s+(.+?)\s*$", r"\1**\2**", line)
-        line = re.sub(r"^\s*[@\\]par\s*$", "", line)
-        line = re.sub(
-            r"^(\s*)[@\\]((?:sub){0,3})section\s+\S+\s+(.+?)\s*$",
-            lambda m: f"{m[1]}{'#' * (2 + len(m[2]) // 3)} {m[3]}",
-            line,
-        )
-        line = re.sub(r"^(\s*)[@\\]paragraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
-        line = re.sub(r"^(\s*)[@\\]subparagraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
-        line = re.sub(r"^(\s*)[@\\]subsubparagraph\s+\S+\s+(.+?)\s*$", r"\1###### \2", line)
-        line = re.sub(
-            r"^(\s*)[@\\](?:t?param|arg)(?:\s*\[[\w, ]+\])?\s+(\w+(?:,\w+)*|\.\.\.)\s+(?=\S)", r"\1`\2`: ", line
-        )
-        line = re.sub(r"^(\s*)[@\\]retval\s+(?:#|::)?([^\s:]+):?$", r"\1Returns `\2`", line)
-        line = re.sub(r"^(\s*)[@\\]retval\s+(?:#|::)?([^\s:]+):?\s+", r"\1Returns `\2`: ", line)
-        line = re.sub(rf"^(\s*)[@\\]({'|'.join(TITLED)})\b", lambda m: m[1] + TITLED[m[2]], line)
-        line = re.sub(r'(?<!\w)[@\\][acp] ("[^"\n]*"|\'[^\'\n]*\'|\*?\w+(?:(?:\.|->)\w+)*)', r"`\1`", line)
-        line = re.sub(r"(?<!\w)[@\\]b (\w+(?:-\w+)*)", r"**\1**", line)
-        out.append(line)
-    # Match code spans first so their contents stay literal, including across lines.
-    text = re.sub(
-        CODE_SPAN + r"|(?<!\w)[@\\](?:em|e|i) (\w+(?:-\w+)*)",
-        lambda m: m[0] if m[1] else f"*{m[2]}*",
-        "\n".join(out),
-        flags=re.S,
-    )
-    text = LINK.sub(r"\1", text)
-    text = DOXY_LINK.sub(lambda m: m[2].strip() or f"`{m[1].lstrip(':#')}`", text)
-    return REF.sub(lambda m: m[2] or f"`{m[1].lstrip(':#')}`", text).split("\n") if out else []
+    """The text between the regions, first line by line and then inline."""
+    found = [block(part) for line in line_breaks(lines) for part in items(line)]
+    text = "\n".join(x for x in found if x is not None)
+    for pattern, write in INLINE:
+        text = re.sub(pattern, write, text, flags=re.S)
+    return text.split("\n")
 
 
 def said(comments: list[str]) -> list[str]:

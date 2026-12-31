@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Doxygen inline math such as `@f$x_0@f$` becomes a Markdown code span, also across a line break (by @chiragdhunna).
+- Doxygen comments are translated in one pass over blocks and one over each line. Commands inside code spans stay as written, and `@code:`, `{@code x}` and `@name:` of other comment styles are no longer read as Doxygen.
 - `check` keeps the sign of a negative constant used by another one, so `const FIRST: i32 = LOW` gives -5 (by @SuNeK9).
 - `check` applies the sign to a negative integer literal before its methods, so `-5i32.abs()` gives 5 (by @jamalstingray).
 - `check` evaluates indexing and `.len()` on repeated array constants such as `[7i32; 3]` (by @mmelika).
