@@ -50,3 +50,20 @@ def test_header_that_is_not_utf8(tmp_path):
     assert out["skipped"] == {"macro": 1}
     code, out, _ = cli("verify", tmp_path)
     assert code == 0, out
+
+
+def test_enum_parameter_doc_lines(tmp_path):
+    """Enum-typed parameters get a doc line naming their enum; other parameters do not."""
+    header = pathlib.Path(__file__).parent / "headers" / "enum_parameter_doc.h"
+    code, out, _ = cli("generate", header, "--name", "case", "-o", tmp_path)
+    assert code == 0, out
+    bindings = (tmp_path / "src/bindings.blood").read_text()
+    lines = bindings.splitlines()
+    stripped = {line.lstrip() for line in lines}
+    for line in ("/// `c` is an `enum color`.", "/// `t` is an `enum color`.", "/// `a` is an `enum anon_t`."):
+        assert line in stripped
+    assert '    fn paint(c: u32) -> i32 = "paint"' in lines
+    assert '    fn paint_typedef(t: u32) -> i32 = "paint_typedef"' in lines
+    assert '    fn paint_anon(a: u32) -> i32 = "paint_anon"' in lines
+    count = lines.index('    fn paint_count(n: i32) -> i32 = "paint_count"')
+    assert "enum" not in lines[count - 1]

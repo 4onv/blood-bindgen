@@ -121,6 +121,20 @@ def elsewhere(header: str) -> str | None:
     return next((p for d in FOLDERS for p in sorted(glob.glob(f"{d}/{glob.escape(name)}")) if os.path.isfile(p)), None)
 
 
+def enum_param_type(t) -> str | None:
+    """C name of an enum parameter type, including typedefs and anonymous enums."""
+    canonical = t.get_canonical()
+    if canonical.kind != T.ENUM:
+        return None
+    tag = canonical.get_declaration().spelling
+    if tag:
+        return f"enum {tag}"
+    declared = t.get_declaration()
+    if declared.kind == K.TYPEDEF_DECL and declared.spelling:
+        return f"enum {declared.spelling}"
+    return "anonymous enum"
+
+
 class Reader:
     def __init__(
         self,
@@ -183,6 +197,7 @@ class Reader:
         self.records: dict[str, str] = {}  # record USR -> the same, for its comments
         self.aliases: set[str] = set()  # every typedef name
         self.macros: dict = {}  # name -> its last definition
+        self.enum_param_docs: dict[str, list[str]] = {}  # function -> doc lines for enum parameters
         self.scan()
         self.lib.macros = set(self.macros)
 
@@ -710,6 +725,15 @@ class Reader:
                         raise why
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
                     f = Function(name, symbol, pointers.params(self, d), self.result(c.result_type))
+                    arguments = list(d.get_arguments())
+                    given = names.parameters([a.spelling for a in arguments])
+                    enum_lines = [
+                        f"`{given[i]}` is an `{enum_name}`."
+                        for i, a in enumerate(arguments)
+                        if (enum_name := enum_param_type(a.type))
+                    ]
+                    if enum_lines:
+                        self.enum_param_docs[name] = enum_lines
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         if name in self.shapes:  # a wrapper cannot pass on `...`
                             raise Skip("variadic function that needs a wrapper")
@@ -766,6 +790,10 @@ class Reader:
                     doc = lib.docs.get(("function", f.name))
                     size = f"The first element of `{f.name}{f.sizes}`."
                     lib.docs["function", f.name] = f"{doc}\n{size}" if doc else size
+                if lines := self.enum_param_docs.get(f.name):
+                    doc = lib.docs.get(("function", f.name))
+                    extra = "\n".join(lines)
+                    lib.docs["function", f.name] = f"{doc}\n{extra}" if doc else extra
                 if f.variadic and (doc := lib.docs.get(("function", f.variadic))):
                     lib.docs["function", f.name] = doc
         return self.lib
