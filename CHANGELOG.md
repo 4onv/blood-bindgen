@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- `generate` gives the file and line of each skipped declaration in `report.json` and suggests a fix when available.
 
 ## 1.0.0 (released 2026-12-31)
 

@@ -144,4 +144,6 @@ def test_enumerators_have_the_values_of_clang(tmp_path, monkeypatch):
     patch = probes.preprocess("__clang_patchlevel__\n", []).split()[-1]
     assert f"pub const PATCH: u32 = {patch}\n" in (tmp_path / "out/src/bindings.blood").read_text()
     skipped = json.loads((tmp_path / "out/report.json").read_text())["skipped"]
-    assert skipped == [{"name": "SECOND", "kind": "enum", "why": "depends on where it is used"}]
+    assert skipped == [
+        dict(name="SECOND", kind="enum", why="depends on where it is used", file=str(tmp_path / "e.h"), line=1)
+    ]

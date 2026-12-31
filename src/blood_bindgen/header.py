@@ -16,6 +16,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import comments, layout, names, pointers, probes, target, wrap
+from .blood import omission
 from .comments import RECORDS, SCOPES, kind, walk
 from .ctype import (
     ARRAY_TYPES,
@@ -110,6 +111,7 @@ def shapes(variadic: list[str]) -> dict[str, list[tuple]]:
 
 # How a report calls what is left out. Any other is a typedef.
 DECLARATIONS = {K.FUNCTION_DECL: "function", K.VAR_DECL: "variable", K.STRUCT_DECL: "struct", K.UNION_DECL: "union"}
+WRAPPABLE = {"global variable", "returns a function pointer", "pointer to a function pointer"}
 
 # Where libraries put their headers. Debian keeps some, like curl's, in a folder of the processor.
 FOLDERS = ("/usr/include", "/usr/include/*-linux-gnu", "/usr/local/include", "/opt/homebrew/include")
@@ -411,10 +413,7 @@ class Reader:
                 del self.anonymous[d.hash]
                 raise
             lib.opaque[name] = True
-            kind = "union" if union else "struct"
-            lib.skipped.append(
-                {"name": c_name or name, "kind": kind, "why": str(e), "effect": "opaque, usable only behind a pointer"}
-            )
+            self.skip(full, e, c_name or name, effect="opaque, usable only behind a pointer")
             return name
         if anonymous:
             made += [*inner, name]  # `made` exists, because a name needs a path
@@ -548,7 +547,7 @@ class Reader:
         found = walk(self.tu.cursor.get_children(), RECORDS)
         return [c for c in found if kind(c) == K.ENUM_DECL and c.is_definition()]
 
-    def constants(self, macros: dict, seen: set):
+    def constants(self, macros: dict):
         """Enum constants, and the object-like macros that are still defined after the header."""
         enumerators = [
             (e, c.enum_type)
@@ -568,20 +567,21 @@ class Reader:
                 continue
             width = INTS.get(t.get_canonical().kind)
             if not width:
-                self.skip(name, "enum", Skip(f"type {t.spelling}"))
+                self.skip(e, Skip(f"type {t.spelling}"), kind="enum")
                 continue
             # Not `enum_value`: libclang may be another version than clang, which `__clang_major__` tells.
+            macros[name] = e  # the declaration behind each value, including the enum constants
             widths[name] = FIXED.get(width, width), 1 if width == "bool" else 8 * t.get_canonical().get_size()
         values, brackets = [*widths], {}
         for name, macro in macros.items():
-            if name not in defined or name in widths or name in seen:  # a macro may shadow a real function
+            if name not in defined or name in widths or name in self.seen:  # a macro may shadow a real function
                 continue
             if function_like(macro):
-                self.skip(name, "macro", Skip("function-like macro"))
+                self.skip(macro, Skip("function-like macro"), kind="macro")
             elif len(list(macro.get_tokens())) == 1:
                 continue
             elif not balanced(name, self.macros, brackets):
-                self.skip(name, "macro", Skip("not a value"))  # it would break the lines after it in C
+                self.skip(macro, Skip("not a value"), kind="macro")  # it would break the lines after it in C
             else:
                 values.append(name)
         constants, rejected = probes.evaluate_constants(self.header, self.cflags, values)
@@ -589,8 +589,10 @@ class Reader:
         for name in self.function_aliases([n for n, why in rejected.items() if why == "function alias"], calls):
             del rejected[name]
         for name, why in rejected.items():
-            self.skip(name, "enum" if name in widths else "macro", Skip(why))
+            self.skip(macros[name], why, kind="enum" if name in widths else "macro")
         for c in constants:
+            if why := omission(c):
+                self.skip(macros[c.name], why, kind="macro")
             if c.name in widths:  # C may give it another type than that of the enum
                 c.kind, bits = widths[c.name]
                 value = c.value % (1 << bits)
@@ -635,7 +637,7 @@ class Reader:
                 raise Skip("hidden symbol")
             self.lib.functions.append(wrap.getter(self.package, c, value, sizes))
         except Skip as e:
-            self.skip(c.spelling, "variable", e)
+            self.skip(c, e)
             return
         if const or element:
             return
@@ -646,7 +648,7 @@ class Reader:
                 raise ValueError("the name is taken")
             self.lib.functions.append(wrap.setter(self.package, c, value, self.taken))
         except ValueError as e:
-            self.skip(name, "variable", e)
+            self.skip(c, e, name)
 
     def compile_wrappers(self):
         """Leave out the wrappers that would not mean what the header says."""
@@ -665,16 +667,16 @@ class Reader:
         self.drop(gone, "a macro replaces the name")
         self.drop(wrap.rejected(self.header, self.cflags, self.lib.functions), "C cannot compile the wrapper")
 
-    def variants(self, f: Function) -> list[Function]:
+    def variants(self, f: Function, c) -> list[Function]:
         """One function for each shape of the call that the user wants: Blood declares the arguments after `...`."""
         found = []
         for shape in self.shapes[f.name]:
             name = "_".join([f.name, *shape])
             if name in self.taken or any(x.name == name for x in self.lib.functions):
-                self.skip(name, "function", Skip("the name is taken"))
+                self.skip(c, Skip("the name is taken"), name)
                 continue
             if names.unwritable(name):
-                self.skip(name, "function", Skip("symbol that Blood cannot write"))
+                self.skip(c, Skip("symbol that Blood cannot write"), name)
                 continue
             used = {p.name for p in f.params}
             more = names.unique([f"arg{i}" for i in range(len(shape))], used)
@@ -685,23 +687,40 @@ class Reader:
     def drop(self, functions: list[Function], why: str):
         for f in functions:
             self.lib.functions.remove(f)
-            self.skip(f.name, "variable" if f.variable else "function", Skip(why))
+            self.skip(self.seen[f.variable or f.name], why, f.name)
 
-    def skip(self, name: str, kind: str, why: Exception):
-        self.lib.skipped.append({"name": name, "kind": kind, "why": str(why)})
+    def skip(self, c, why, name=None, kind=None, **entry):
+        loc, why = c.location, str(why)
+        entry.update(name=name or c.spelling, kind=kind or DECLARATIONS.get(c.kind, "typedef"), why=why)
+        entry.update(file=loc.file and loc.file.name, line=loc.file and loc.line)
+        if why in ("static inline", "variadic") and c.storage_class == cindex.StorageClass.STATIC:
+            if c.type.kind == T.FUNCTIONPROTO and c.type.is_function_variadic():
+                entry["fix"] = "write a C function with a fixed signature"
+            elif c.get_definition():
+                entry["fix"] = "--wrap"
+        elif not self.package and why in WRAPPABLE:
+            entry["fix"] = "--wrap"
+        elif why == "variadic":
+            entry["fix"] = f"--variadic '{c.spelling}=TYPE,...'"
+        elif why == "function alias":
+            entry["fix"] = "use --allow for both names if the target is in an included header"
+        elif why == "function-like macro":
+            entry["fix"] = "write a C function that calls the macro"
+        self.lib.skipped.append(entry)
 
     def read(self, docs: bool = True) -> Library:
         if self.language != "c":
             raise Failure("not a C header", "only `check` reads C++ and Objective-C", [self.header])
-        seen, macros, variables = set(), {}, []
+        lib = self.lib
+        self.seen, macros, variables = {}, {}, []
         for c in self.top:
             name = c.spelling
             tag = c.kind in (K.STRUCT_DECL, K.UNION_DECL)  # tags are a namespace of their own in C
-            if not name or "(" in name or not self.allowed(c) or (name in seen and not tag):
+            if not name or "(" in name or not self.allowed(c) or (name in self.seen and not tag):
                 continue
             try:
                 if c.kind == K.FUNCTION_DECL:
-                    seen.add(name)
+                    self.seen[name] = c
                     symbol, static = self.symbols[name], c.storage_class == cindex.StorageClass.STATIC
                     if static and not (self.package and c.get_definition()):
                         raise Skip("static inline")
@@ -741,7 +760,7 @@ class Reader:
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
                     if names.unwritable(name) or not re.fullmatch(r"[A-Za-z_][\w.]*", f.symbol, re.ASCII):
                         raise Skip("symbol that Blood cannot write")
-                    self.lib.functions += self.variants(f) if name in self.shapes else [f]
+                    lib.functions += self.variants(f, c) if name in self.shapes else [f]
                 elif (tag and c.is_definition()) or (
                     c.kind == K.TYPEDEF_DECL
                     and c.underlying_typedef_type.get_canonical().kind == T.RECORD
@@ -749,14 +768,14 @@ class Reader:
                 ):
                     self.record(c.type)
                 elif c.kind == K.VAR_DECL:
-                    seen.add(name)
+                    self.seen[name] = c
                     if not self.package:
                         raise Skip("global variable")
                     variables.append(c)
                 elif c.kind == K.MACRO_DEFINITION:
-                    macros[name] = c  # the last definition counts
+                    macros[name] = self.macros[name]  # the last definition counts, even in an included header
             except Skip as e:
-                self.skip(name, DECLARATIONS.get(c.kind, "typedef"), e)
+                self.skip(c, e)
         for c in variables:
             self.variable(c)
         if unused := [x for x in self.shapes if x not in self.matched]:
@@ -765,19 +784,18 @@ class Reader:
         if unused := [x for x, _ in self.overrides if x not in self.matched]:
             fix = "write function.parameter as in bindings.blood, without r#; * matches any text"
             wanted = [x.rpartition(".")[0] for x in unused]
-            for f in self.lib.functions:
+            for f in lib.functions:
                 given = [p.name for p in f.params if p.how not in ("value", "move")]
                 if given and any(fnmatch.fnmatchcase(f.name, x) for x in wanted):
                     unused.append(f"the pointers of {f.name} are {', '.join(given)}")
             raise Failure("no parameter matches --pointer or --array", fix, unused[:10])
         self.compile_wrappers()
         # Not the names of macros: `(f)` would be what `#define f g` says.
-        plain = [f for f in self.lib.functions if not (f.body or f.variadic or f.name in self.lib.macros)]
+        plain = [f for f in lib.functions if not (f.body or f.variadic or f.name in lib.macros)]
         test = "sizeof(&({x}))"  # an overloaded function has no one address
         usable = set(probes.compiling(self.header, self.cflags, [f.name for f in plain], test))
         self.drop([f for f in plain if f.name not in usable], "name that C cannot refer to")
-        self.constants(macros, seen)
-        lib = self.lib
+        self.constants(macros)
         used = names.reserved(self.taken) | {*lib.structs, *lib.opaque}  # types come first
         for c, blood in zip(lib.constants, names.unique([c.name for c in lib.constants], used), strict=True):
             c.blood = blood
@@ -796,4 +814,4 @@ class Reader:
                     lib.docs["function", f.name] = f"{doc}\n{extra}" if doc else extra
                 if f.variadic and (doc := lib.docs.get(("function", f.variadic))):
                     lib.docs["function", f.name] = doc
-        return self.lib
+        return lib
