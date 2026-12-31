@@ -516,7 +516,6 @@ class Checker:
         elif optional and returned and b == Type("str"):
             if not pointer or pointee.kind not in CHARS:
                 raise Wrong(f"Blood has Option<str>, C has {c.spelling}")
-            return
         elif b.name in ("Ptr", "MutPtr") and len(b.args) == 1:
             self.target(b.args[0], c.get_pointee(), to_c=to_c)
         elif b.name == "CFn" and len(b.args) == 1 and b.args[0].name == "fn":
@@ -539,7 +538,6 @@ class Checker:
                 raise Suspect(f"{differ}, which has the other sign here") if char else differ
         elif b.name in self.enums:
             self.compare_enum(self.enums[b.name], c, to_c)
-            return
         else:
             self.declared(b)
             raise Unknown(f"type {text(b)}")
@@ -609,10 +607,7 @@ class Checker:
             raise Wrong(f"Blood has {text(b)}, C points to {c.spelling}")
         if CONVENTIONS.search(c.spelling):
             raise Unknown(f"C calls {c.spelling} in a way that Blood does not")
-        self.callback(b.args[0], c, to_c=to_c)
-
-    def callback(self, b: Type, c, to_c: bool = True):
-        args = list(c.argument_types())
+        b, args = b.args[0], list(c.argument_types())
         if odd := [a for _, a in b.args if a.name in ("[]", "closure", "Ctx")]:
             raise Unknown(f"a callback with a {text(odd[0])} parameter")
         if b.args and not args and c.get_result().kind == T.VOID and not c.is_function_variadic():

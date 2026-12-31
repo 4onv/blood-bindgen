@@ -1,6 +1,6 @@
 {
- "lines": 6990,
- "tokens": 47830,
- "since": "7ee8ae3",
+ "lines": 6979,
+ "tokens": 47787,
+ "since": "BB15",
  "note": "src/blood_bindgen/*.py; lower these after each accepted cut (+40 lines and +300 tokens of room)"
 }

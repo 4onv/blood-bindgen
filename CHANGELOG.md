@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Internal: the reader of C headers has one skip path and `check` one callback comparator; no output changes.
 - A test fails if the source of `src` grows in lines or tokens; `.github/size.json` is the ceiling.
 - Internal: `verify` writes its temporary packages with one helper; no output changes.
 - `check` fails with a usage error when an `--only` pattern matches nothing (by @Kummorrii).

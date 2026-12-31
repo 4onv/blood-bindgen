@@ -108,6 +108,9 @@ def shapes(variadic: list[str]) -> dict[str, list[tuple]]:
     return found
 
 
+# How a report calls what is left out. Any other is a typedef.
+DECLARATIONS = {K.FUNCTION_DECL: "function", K.VAR_DECL: "variable", K.STRUCT_DECL: "struct", K.UNION_DECL: "union"}
+
 # Where libraries put their headers. Debian keeps some, like curl's, in a folder of the processor.
 FOLDERS = ("/usr/include", "/usr/include/*-linux-gnu", "/usr/local/include", "/opt/homebrew/include")
 
@@ -676,35 +679,32 @@ class Reader:
             tag = c.kind in (K.STRUCT_DECL, K.UNION_DECL)  # tags are a namespace of their own in C
             if not name or "(" in name or not self.allowed(c) or (name in seen and not tag):
                 continue
-            if c.kind == K.FUNCTION_DECL:
-                seen.add(name)
-                try:
-                    static = c.storage_class == cindex.StorageClass.STATIC
+            try:
+                if c.kind == K.FUNCTION_DECL:
+                    seen.add(name)
+                    symbol, static = self.symbols[name], c.storage_class == cindex.StorageClass.STATIC
                     if static and not (self.package and c.get_definition()):
                         raise Skip("static inline")
                     if c.type.kind != T.FUNCTIONPROTO:
                         raise Skip("no prototype")
-                    if c.type.is_function_variadic():
+                    if variadic := c.type.is_function_variadic():
                         self.matched.add(name)
-                        if name not in self.shapes:
-                            raise Skip("variadic")
                     elif name in self.shapes:
                         raise Failure("--variadic cannot apply here", "the function has no `...`", [name])
-                    if c.get_definition() and not static:
-                        raise Skip("inline")
-                    # The library does not export a hidden one.
-                    if not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1:
-                        raise Skip("hidden symbol")
-                    if c.availability == cindex.AvailabilityKind.NOT_AVAILABLE:
-                        raise Skip("unavailable")
-                    if not static and self.symbols[name] in names.RUNTIME:
-                        raise Skip("Blood has its own function with this symbol")
-                    if not static and not c_convention(c.type.get_canonical()):
-                        raise Skip("calling convention")
+                    reasons = (
+                        (Skip("variadic"), variadic and name not in self.shapes),
+                        (Skip("inline"), not static and c.get_definition()),
+                        # The library does not export a hidden one.
+                        (Skip("hidden symbol"), not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1),
+                        (Skip("unavailable"), c.availability == cindex.AvailabilityKind.NOT_AVAILABLE),
+                        (Skip("Blood has its own function with this symbol"), not static and symbol in names.RUNTIME),
+                        (Skip("calling convention"), not static and not c_convention(c.type.get_canonical())),
+                        (Skip("symbol without the _ prefix"), symbol is None),
+                    )
+                    if why := next((why for why, holds in reasons if holds), None):
+                        raise why
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
-                    if self.symbols[name] is None:
-                        raise Skip("symbol without the _ prefix")
-                    f = Function(name, self.symbols[name], pointers.params(self, d), self.result(c.result_type))
+                    f = Function(name, symbol, pointers.params(self, d), self.result(c.result_type))
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
                         if name in self.shapes:  # a wrapper cannot pass on `...`
                             raise Skip("variadic function that needs a wrapper")
@@ -713,26 +713,21 @@ class Reader:
                     if names.unwritable(name) or not re.fullmatch(r"[A-Za-z_][\w.]*", f.symbol, re.ASCII):
                         raise Skip("symbol that Blood cannot write")
                     self.lib.functions += self.variants(f) if name in self.shapes else [f]
-                except Skip as e:
-                    self.skip(name, "function", e)
-            elif (c.kind in (K.STRUCT_DECL, K.UNION_DECL) and c.is_definition()) or (
-                c.kind == K.TYPEDEF_DECL
-                and c.underlying_typedef_type.get_canonical().kind == T.RECORD
-                and not is_va_list(c.underlying_typedef_type)  # a struct on arm64 Linux, an array on x86-64
-            ):
-                try:
+                elif (tag and c.is_definition()) or (
+                    c.kind == K.TYPEDEF_DECL
+                    and c.underlying_typedef_type.get_canonical().kind == T.RECORD
+                    and not is_va_list(c.underlying_typedef_type)  # a struct on arm64 Linux, an array on x86-64
+                ):
                     self.record(c.type)
-                except Skip as e:
-                    what = {K.STRUCT_DECL: "struct", K.UNION_DECL: "union"}.get(c.kind, "typedef")
-                    self.skip(name, what, e)
-            elif c.kind == K.VAR_DECL:
-                seen.add(name)
-                if self.package:
+                elif c.kind == K.VAR_DECL:
+                    seen.add(name)
+                    if not self.package:
+                        raise Skip("global variable")
                     variables.append(c)
-                else:
-                    self.skip(name, "variable", Skip("global variable"))
-            elif c.kind == K.MACRO_DEFINITION:
-                macros[name] = c  # the last definition counts
+                elif c.kind == K.MACRO_DEFINITION:
+                    macros[name] = c  # the last definition counts
+            except Skip as e:
+                self.skip(name, DECLARATIONS.get(c.kind, "typedef"), e)
         for c in variables:
             self.variable(c)
         if unused := [x for x in self.shapes if x not in self.matched]:
