@@ -250,6 +250,7 @@ class Checker:
     def __init__(self, reader: Reader, structs: dict, enums: dict, chosen: dict, tokens: list, strict: bool = False):
         self.reader, self.structs, self.enums = reader, structs, enums
         self.strict = strict  # for a file that `generate` wrote
+        SCALARS["CNfds"] = SCALARS["u32" if target.apple() else "u64"]
         self.tokens = "\0".join(["", *tokens, ""])
         self.functions, typedefs, tags = {}, {}, {}  # symbol -> cursor; C name -> type
         self.parameters: dict[str, list] = {}  # symbol -> names, from the last declaration that has them all
@@ -716,6 +717,8 @@ class Checker:
             raise Unknown(f"layout of {text(t)}" + (f": {s.problem}" if s and s.problem else ""))
         parts = [self.layout_of(member, (*seen, t.name)) for _, member in s.fields]
         where, size, align = layout.offsets([(size, align) for size, align, _ in parts], s.repr == UNION)
+        align = max(align, s.align)
+        size = layout.round_up(size, align)
         leaves = [
             (offset + o, x, p if self.nameless(*member) else (member[0], *p))
             for offset, member, (*_, inner) in zip(where, s.fields, parts, strict=True)
@@ -929,8 +932,10 @@ class Checker:
                 raise Suspect(f"C type {c.spelling}")
             if c.kind != T.RECORD:
                 raise Wrong(f"Blood passes {name} by value, C takes {c.spelling}")
-            # Blood and clang may pass a union or a bit-field struct in other registers.
-            if any(f.is_bitfield() or f.type.get_canonical().kind != T.INT for f in c.get_fields()):
+            # Blood and clang may pass a union, an aligned struct or a bit-field one in other registers.
+            if c.get_align() > 4 or any(
+                f.is_bitfield() or f.type.get_canonical().kind != T.INT for f in c.get_fields()
+            ):
                 s = self.generated(c)
                 if not s or has_storage(self.reader.lib.structs, Record(s.name)):
                     raise Unknown(f"{c.spelling} by value: a union or bit-fields that are not safe to pass")

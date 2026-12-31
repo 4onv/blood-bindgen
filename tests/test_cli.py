@@ -89,7 +89,73 @@ def test_generate_reports_counts_and_writes_the_package(header, tmp_path):
     assert out == {"ok": True, "functions": 2, "structs": 1, "opaque": 0, "constants": 4, "skipped": {"function": 1}}
     assert set(tree(tmp_path / "out")) == {"package.blood", "report.json", "src/bindings.blood"}
     report = json.loads((tmp_path / "out/report.json").read_text())
-    assert report["skipped"] == [{"name": "log_all", "kind": "function", "why": "variadic"}]
+    assert report["skipped"] == [
+        dict(
+            name="log_all",
+            kind="function",
+            why="variadic",
+            file=str(header),
+            line=8,
+            fix="--variadic 'log_all=TYPE,...'",
+        )
+    ]
+
+
+def test_skipped_locations_in_an_included_header(tmp_path):
+    included = tmp_path / "other.h"
+    included.write_text(
+        "\nstatic inline int k(int x) { return x; }\n"
+        "struct __attribute__((aligned(16))) point { int x; };\n"
+        '#define BAD_STRING "\\xff"\n'
+        "extern int counter;\n"
+    )
+    flags = ("--allow", "k", "--allow", "point", "--allow", "BAD_STRING", "--allow", "counter")
+    generated('#include "other.h"\n', tmp_path, *flags)
+    skipped = json.loads((tmp_path / "out/report.json").read_text())["skipped"]
+    entries = {s["name"]: s for s in skipped}
+    assert entries["k"] == dict(
+        name="k", kind="function", why="static inline", file=str(included), line=2, fix="--wrap"
+    )
+    assert entries["point"]["effect"] == "opaque, usable only behind a pointer"
+    assert entries["BAD_STRING"]["why"] == "string that is not UTF-8"
+    assert entries["counter"]["fix"] == "--wrap"
+    assert all(s["file"] == str(included) for s in skipped)
+    assert {s["name"]: s["line"] for s in skipped} == {"k": 2, "point": 3, "BAD_STRING": 4, "counter": 5}
+
+
+def test_skipped_alias_of_an_included_function(tmp_path):
+    (tmp_path / "other.h").write_text("int get_size(void);\n")
+    source = '#include "other.h"\n#define size get_size\nint other(void);\n'
+    generated(source, tmp_path)
+    (entry,) = json.loads((tmp_path / "out/report.json").read_text())["skipped"]
+    assert (entry["name"], entry["why"], entry["line"]) == ("size", "function alias", 2)
+    assert "--allow" in entry["fix"]
+    text, skipped = generated(source, tmp_path, "--allow", "size", "--allow", "get_size")
+    assert skipped == {}
+    assert 'fn size() -> i32 = "get_size"' in text
+
+
+def test_skipped_macro_points_to_its_last_definition(tmp_path):
+    other = tmp_path / "other.h"
+    other.write_text('#define BAD "\\xff"\n')
+    generated('#define BAD 1\n#undef BAD\n#include "other.h"\nint ok(void);\n', tmp_path)
+    (entry,) = json.loads((tmp_path / "out/report.json").read_text())["skipped"]
+    assert (entry["name"], entry["file"], entry["line"]) == ("BAD", str(other), 1)
+
+
+@pytest.mark.parametrize("flags", [(), ("--wrap",)])
+def test_skipped_static_variadic_has_no_flag_that_binds_it(tmp_path, flags):
+    generated("static inline int sum(int n, ...) { return n; }", tmp_path, *flags)
+    (entry,) = json.loads((tmp_path / "out/report.json").read_text())["skipped"]
+    assert entry["fix"] == "write a C function with a fixed signature"
+
+
+def test_skipped_generated_name_points_to_the_original_declaration(tmp_path):
+    generated("void log_all(int n, ...);\nvoid log_all_i32(void);\n", tmp_path, "--variadic", "log_all=i32")
+    skipped = json.loads((tmp_path / "out/report.json").read_text())["skipped"]
+    assert skipped == [
+        dict(name="log_all_i32", kind="function", why="the name is taken", file=str(tmp_path / "case.h"), line=1)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1044,3 +1110,31 @@ def test_check_quiet_cli(tmp_path, fmt):
     # JSON output remains intact with --quiet.
     code, out, r_json = cli("check", "lib.h", "b.blood", "--only", "L.ok", "--format", "json", "-q", cwd=tmp_path)
     assert code == 0 and out["ok"] and len(out["correct"]) == 1 and r_json.stderr == "", out
+
+
+def test_check_format_sarif(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "x.h").write_text("void good(int x); void bad(int x);\n")
+    (tmp_path / "my b.blood").write_text(
+        "extern service L {\n    fn good(x: i32)\n    fn bad(x: f32)\n    fn odd(x: i32)\n}\n"
+    )
+
+    def sarif(*flags):
+        with pytest.raises(SystemExit) as stopped:
+            main(["check", "x.h", "my b.blood", "--format", "sarif", *flags])
+        log = json.loads(capsys.readouterr().out)
+        assert log["version"] == "2.1.0" and "sarif-2.1.0" in log["$schema"]
+        (run,) = log["runs"]
+        assert {r["ruleId"] for r in run["results"]} <= {r["id"] for r in run["tool"]["driver"]["rules"]}
+        return stopped.value.code, run["results"]
+
+    code, (result,) = sarif()
+    assert (code, result["ruleId"]) == (1, "incorrect")
+    assert result["message"]["text"].startswith("L.bad: ")
+    place = result["locations"][0]["physicalLocation"]
+    assert place == {"artifactLocation": {"uri": "my%20b.blood"}, "region": {"startLine": 3}}
+    assert sarif("-q") == (1, [result])
+    assert sarif("--only", "L.good") == (0, [])
+    code, (result,) = sarif("--only", "L.odd", "--fail-on-unchecked")
+    assert (code, result["ruleId"]) == (1, "unchecked")
+    assert sarif("--only", "L.odd", "--fail-on-unchecked", "--allow-unchecked", "L.odd") == (0, [])

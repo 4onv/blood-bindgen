@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `generate` gives the file and line of each skipped declaration in `report.json` and suggests a fix when available (by @mmelika).
+- `generate` turns `<tt>`, `<code>` and `<c>` of a comment into code spans and `<br>` into a line break, and drops the backslash of `\%` and `\#` (by @nikhiljangid120).
+- `generate` says in the documentation how many elements C declares for an array parameter, and the least for `[static N]`.
+- `check` compares the layout of a struct with `@align`, and knows `std.ffi.CNfds`.
+- `check --format sarif` prints a log for GitHub code scanning.
+
 ## 1.0.0 (released 2026-12-31)
 
 - `check` lists the fields in another order always in the same order.

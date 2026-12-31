@@ -158,6 +158,9 @@ INLINE = [
     (rf"\[([^\[\]]+)\]\({REF}\)", r"\1"),
     (rf"(?<!\w){LINK}", target),
     (rf"(?<!\w){REF}", target),
+    (r"\\([%#])", r"\1"),
+    # Not around a code span, nor over a blank line.
+    (rf"(?i)<(?P<tag>tt|code|c)>\s*((?:(?!{BLANK})[^`{ASIDE}])+?)\s*</(?P=tag)>", r"`\2`"),
 ]
 
 
@@ -176,7 +179,7 @@ OTHER_N = "|".join(x[1:] for x in sorted([*DROPPED, *STARTS, "noexcept", "noretu
 LINE_BREAK = re.compile(
     # Nor in quotes: `"\n"` and `'\n'` are C literals. The `'` of `don't` and an escaped `\"` quote nothing.
     rf"""\\(?!n).|"(?:\\.|(?!{BLANK})[^"\\])*"|(?<![^\W_])'(?:\\.|(?!{BLANK})[^'\\])*'|{QUOTE}"""
-    rf"""|(?P<command>(?:\\|(?<!\w)@)n(?!(?:{OTHER_N})\b))""",
+    rf"""|(?P<command>(?:\\|(?<!\w)@)n(?!(?:{OTHER_N})\b)|<[bB][rR]\s*/?>)""",
     re.S,
 )
 
@@ -240,7 +243,7 @@ def regions(lines: list[str]) -> tuple[str, list[str]]:
 
 
 def line_breaks(lines: list[str]) -> list[str]:
-    """Doxygen `\\n` and `@n` as line breaks."""
+    """Doxygen `\\n` and `@n`, and `<br>`, as line breaks."""
     out = []
     for line in LINE_BREAK.sub(lambda m: CUT if m["command"] else m[0], "\n".join(lines)).split("\n"):
         # The break replaces the spaces around it; the new line keeps the indent of the old.

@@ -175,6 +175,7 @@ HANDLE = "@repr(transparent) pub struct H { priv raw: u64 }\n"
 BARE = "@repr(transparent) pub struct Bare { pub raw: u64 }\n"
 CFN = "std.ffi.CFn<fn({})>"
 OPAQUE = "@repr(C) pub struct O { priv opaque: u8 }\n"
+ALIGNED = "__attribute__((aligned(16)))"
 
 
 def one(declaration):
@@ -299,7 +300,39 @@ def judge(tmp_path, c, blood, *args):
         ("struct FooBar { int a; }; struct foo_bar { float b; };", struct("foobar", "b: f32"), "foobar", "unchecked"),
         ("struct s { int x; };", "@repr(C)\n@inline\npub struct s { x: f32 }", "s", "incorrect"),
         ("struct s { int x; };", struct("s", "x: f32", "C, nopad"), "s", "incorrect"),
-        ("struct s { int x; };", "@repr(C)\n@align(16)\npub struct s { x: i32 }", "s", "unchecked"),
+        ("struct s { int x; };", "@repr(C)\n@align(16)\npub struct s { x: i32 }", "s", "incorrect"),
+        ("struct s { int x; };", "@repr(C) @align(2) struct s { x: i32 }", "s", "correct"),
+        (f"struct s {{ int x; }} {ALIGNED};", "@repr(C) @align(8) struct s { x: i32 }", "s", "incorrect"),
+        (f"struct s {{ int x; }} {ALIGNED};", "@repr(C) @align(16) struct s { x: i32 }", "s", "correct"),
+        (f"struct s {{ int x; }} {ALIGNED};", "@align(16) @repr(C) struct s { x: f32 }", "s", "incorrect"),
+        (f"struct s {{ int x[4]; }} {ALIGNED};", "@repr(C) struct s { x: [i32; 4] }", "s", "incorrect"),
+        (f"struct s {{ int x; }} {ALIGNED};", "@repr(C) @align(N) struct s { x: i32 }", "s", "unchecked"),
+        (f"struct s {{ int x; }} {ALIGNED};", "@repr(C) @align(12) struct s { x: i32 }", "s", "unchecked"),
+        (
+            f"struct s {{ int x; }} {ALIGNED}; struct o {{ int a; struct s b; }};",
+            "@repr(C) @align(16) struct s { x: i32 }\n@repr(C) struct o { a: i32, b: s }",
+            "o",
+            "correct",
+        ),
+        (  # the registers of an aligned struct are not compared
+            f"struct s {{ int x; }} {ALIGNED}; void f(struct s v);",
+            "@repr(C) @align(16) struct s { x: i32 }\n" + one("fn f(move v: s)"),
+            "S.f",
+            "unchecked",
+        ),
+        (
+            f"struct s {{ int x; }} {ALIGNED}; void f(struct s *v);",
+            "@repr(C) @align(16) struct s { x: i32 }\n" + one("fn f(mut v: s)"),
+            "S.f",
+            "correct",
+        ),
+        (
+            f"typedef {'unsigned' if target.apple() else 'unsigned long'} nfds_t; int f(nfds_t n);",
+            one("fn f(n: std.ffi.CNfds) -> i32"),
+            "S.f",
+            "correct",
+        ),
+        ("int f(unsigned short n);", one("fn f(n: std.ffi.CNfds) -> i32"), "S.f", "incorrect"),
         ("void f(int x);", one("fn f(x: other.i32)"), "S.f", "unchecked"),
         ("void f(int *x);", one("fn f(mut x: other.Option<i32>)"), "S.f", "unchecked"),
         ("void f(void);", "const c: char = '\"'\n" + one('fn f() = "f"') + 'const d: str = "x"', "S.f", "correct"),

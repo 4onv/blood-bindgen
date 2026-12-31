@@ -1201,3 +1201,53 @@ def test_each_command_has_one_meaning():
     items, lines = doxygen.by_command(doxygen.ITEMS), doxygen.by_command(doxygen.LINES)
     assert not items.keys() & lines.keys()
     assert not doxygen.DROPPED & doxygen.STARTS.keys()
+
+
+def test_doxygen_percent_and_hash_escapes():
+    assert doxygen.translated([r"returns \%Foo and \#define"]) == ["returns %Foo and #define"]
+    assert doxygen.translated([r"keep `\%Foo` and `\#define`"]) == [r"keep `\%Foo` and `\#define`"]
+    assert doxygen.translated(["```c", r"\%Foo \#define", "```"]) == ["```c", r"\%Foo \#define", "```"]
+    assert doxygen.clean(["@code", r"\%Foo \#define", "@endcode"]) == "```c\n\\%Foo \\#define\n```"
+    assert doxygen.translated([r"keep @@internal and \%Bar"]) == ["keep @@internal and %Bar"]
+
+
+def test_html_br_line_breaks():
+    assert doxygen.translated(["first<br>second", "line<br/>two", "a<br />b"]) == [
+        "first",
+        "second",
+        "line",
+        "two",
+        "a",
+        "b",
+    ]
+    assert doxygen.translated(["keep `<br>` literal"]) == ["keep `<br>` literal"]
+    assert doxygen.translated(["```html", "a<br>b", "```"]) == ["```html", "a<br>b", "```"]
+    assert doxygen.clean(["@code", "a<br/>b", "@endcode"]) == "```c\na<br/>b\n```"
+
+
+def test_html_inline_code_tags():
+    assert doxygen.translated(["Returns <tt>0</tt> on success."]) == ["Returns `0` on success."]
+    assert doxygen.translated(["Use <code>foo()</code> and <c>bar</c>."]) == ["Use `foo()` and `bar`."]
+    assert doxygen.translated(["Unmatched <tt>foo and <tt>bar</code>."]) == ["Unmatched <tt>foo and <tt>bar</code>."]
+    assert doxygen.translated(["keep `<tt>0</tt>` literal"]) == ["keep `<tt>0</tt>` literal"]
+    assert doxygen.translated(["```html", "<code>x</code>", "```"]) == ["```html", "<code>x</code>", "```"]
+    assert doxygen.clean(["@code", "<tt>x</tt>", "@endcode"]) == "```c\n<tt>x</tt>\n```"
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("Use <code>@c foo</code> now.", "Use <code>`foo`</code> now."),
+        ("<tt>a `b` c</tt>", "<tt>a `b` c</tt>"),
+        ("<code>x\n\ny</code>", "<code>x\n\ny</code>"),
+        ("<TT> x </TT>", "`x`"),
+        (r"Prints <tt>\%d</tt>.", "Prints `%d`."),
+        ("<tt></tt>", "<tt></tt>"),
+        ("std::vector<c>& a", "std::vector<c>& a"),
+        ("One.<br>\nTwo.", "One.\nTwo."),
+        ("@param x one<br/>two", "`x`: one\ntwo"),
+        ('Prints "a<br>b".', 'Prints "a<br>b".'),
+    ],
+)
+def test_html_beside_other_marks(source, expected):
+    assert doxygen.clean(source.split("\n")) == expected

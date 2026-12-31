@@ -12,7 +12,7 @@ import re
 import sys
 
 import pytest
-from test_cli import cli, needs_blood
+from test_cli import cli, generated, needs_blood
 
 PLATFORM = "apple" if sys.platform == "darwin" else platform.machine().replace("_", "-")
 HEADERS = sorted((pathlib.Path(__file__).parent / "headers").glob("*.h"))
@@ -67,3 +67,8 @@ def test_enum_parameter_doc_lines(tmp_path):
     assert '    fn paint_anon(a: u32) -> i32 = "paint_anon"' in lines
     count = lines.index('    fn paint_count(n: i32) -> i32 = "paint_count"')
     assert "enum" not in lines[count - 1]
+
+
+def test_array_parameter_docs_claim_nothing_else(tmp_path):
+    text, _ = generated((pathlib.Path(__file__).parent / "headers/array_parameter_doc.h").read_text(), tmp_path)
+    assert text.count("C declares") == 3 and text.count("at least") == 2
