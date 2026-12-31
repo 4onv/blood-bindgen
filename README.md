@@ -202,7 +202,7 @@ In GitHub Actions, this checks the bindings on each push, and marks what is wron
 
 ```yaml
 - uses: actions/checkout@v7
-- uses: DiegoCraft26/blood-bindgen@v0.6.3
+- uses: DiegoCraft26/blood-bindgen@v0.6.4
   with:
     header: native/shim.h  # or the .c or .cpp file
     bindings: src
