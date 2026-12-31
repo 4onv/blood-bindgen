@@ -185,34 +185,25 @@ def callbacks(lib: Library) -> list[Function]:
 
 def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib: Library):
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
-        layouts, signatures = pathlib.Path(tmp, "layouts"), pathlib.Path(tmp, "signatures")
         types = {"src/bindings.blood": text.split("\npub extern service C {")[0] + "\n"}
         checks = []  # (error, arguments of `run`)
+
+        def package(error: str, command: tuple, folder: str, files: dict, symbols: list[str], link: str = "libs: []"):
+            """Write a package with the types, unless `files` has its own bindings, and the command that checks it."""
+            path = pathlib.Path(tmp, folder)
+            blood.write(path, {"package.blood": blood.manifest(name, symbols, link), **types, **files})
+            checks.append((error, (path, *command)))
+
+        test = ("test", "--json")
         if lib.structs:
             # Blood compiles C without our -I and -D, so it gets the preprocessed probe.
-            blood.write(
-                layouts,
-                {
-                    "package.blood": blood.manifest(
-                        name, [f"{lib.probe}_make_*", f"{lib.probe}_check_*"], 'c_sources: ["native/probe.c"]'
-                    ),
-                    **types,
-                    "src/layout_tests.blood": blood.layout_tests(head, lib),
-                    "native/probe.c": probes.preprocess(probes.makers(header, lib), cflags),
-                },
-            )
-            checks.append(("struct layouts differ from C", (layouts, "test", "--json")))
+            probe = probes.preprocess(probes.makers(header, lib), cflags)
+            files = {"src/layout_tests.blood": blood.layout_tests(head, lib), "native/probe.c": probe}
+            symbols = [f"{lib.probe}_make_*", f"{lib.probe}_check_*"]
+            package("struct layouts differ from C", test, "layouts", files, symbols, 'c_sources: ["native/probe.c"]')
         if not all(map(blood.omission, lib.constants)):
-            values = pathlib.Path(tmp, "constants")
-            blood.write(
-                values,
-                {
-                    "package.blood": blood.manifest(name, [], "libs: []"),
-                    **types,
-                    "src/constant_tests.blood": blood.constant_tests(head, lib),
-                },
-            )
-            checks.append(("constants differ from C", (values, "test", "--json")))
+            files = {"src/constant_tests.blood": blood.constant_tests(head, lib)}
+            package("constants differ from C", test, "constants", files, [])
         lib = replace(lib, functions=[*lib.functions, *(more := callbacks(lib))])
         text = text.replace("service C {\n", "\n".join(["service C {", *map(blood.declaration, more), ""]))
         # Blood declares a symbol once, so each layer gets its own names: `bindgen_abi_1_read`.
@@ -224,18 +215,12 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
                 renamed = renamed.replace(line, line.replace(f'= "{f.symbol}"', f'= "{prefixes[i]}{f.symbol}"'))
         # Calls of one variadic function may share a name.
         symbols = list(dict.fromkeys(p + f.symbol for p, group in zip(prefixes, groups, strict=True) for f in group))
-        blood.write(
-            signatures,
-            {
-                "package.blood": blood.manifest(name, symbols, "libs: []"),
-                # Under its own name, a symbol like `free` would mix with the runtime's declaration of it.
-                "src/bindings.blood": re.sub(rf'(?m)^( *fn .*= )"(?!{ABI}\d)', rf'\1"{ABI}', renamed),
-                "src/calls.blood": blood.calls(head, lib),
-            },
-        )
+        # Under its own name, a symbol like `free` would mix with the runtime's declaration of it.
+        renamed = re.sub(rf'(?m)^( *fn .*= )"(?!{ABI}\d)', rf'\1"{ABI}', renamed)
+        files = {"src/bindings.blood": renamed, "src/calls.blood": blood.calls(head, lib)}
         build = ("build", f"{name}.main", "--emit", "ir", "-o", f"{tmp}/ir", "--json")
-        arguments = build if lib.functions else ("check", "--format=json")
-        checks.append(("Blood rejects the bindings", (signatures, *arguments)))
+        command = build if lib.functions else ("check", "--format=json")
+        package("Blood rejects the bindings", command, "signatures", files, symbols)
         with ThreadPoolExecutor() as pool:
             for (error, arguments), out in zip(checks, pool.map(lambda c: blood.run(*c[1]), checks), strict=True):
                 # Without optimization clang may keep an unused `static inline` of the header, and ask for its library.
