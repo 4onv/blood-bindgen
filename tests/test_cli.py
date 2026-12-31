@@ -777,21 +777,22 @@ def test_check_only_and_exclude_globs(tmp_path):
     assert out["incorrect"] == [], out
     assert [e["function"] for e in out["unchecked"]] == ["L.missing_one"], out
 
-    # Patterns that match nothing warn on stderr, deduplicated.
-    code, out, r = cli(
-        *base,
-        "--only",
-        "stale.*",
-        "--only",
-        "stale.*",
-        "--exclude",
-        "also-stale.*",
-        cwd=tmp_path,
-    )
-    assert code == 0 and out["ok"], out
-    assert r.stderr == (
-        "blood-bindgen: --only 'stale.*' matches nothing\nblood-bindgen: --exclude 'also-stale.*' matches nothing\n"
-    )
+    # An --exclude pattern that matches nothing only warns, deduplicated.
+    code, out, r = cli(*base, "--exclude", "also-stale.*", "--exclude", "also-stale.*", cwd=tmp_path)
+    assert code == 1 and not out["ok"], out
+    assert r.stderr == "blood-bindgen: --exclude 'also-stale.*' matches nothing\n"
+
+    # An --only pattern that matches nothing is a usage error, even next to one that matches.
+    code, out, _ = cli(*base, "--only", "L.g*", cwd=tmp_path)
+    assert (code, out["ok"], out["error"]) == (2, False, "usage error"), out
+    assert out["details"] == ["--only 'L.g*' matches nothing"], out
+
+    code, out, _ = cli(*base, "--only", "L.*", "--only", "stale.*", "--only", "stale.*", cwd=tmp_path)
+    assert (code, out["details"]) == (2, ["--only 'stale.*' matches nothing"]), out
+
+    # An --only pattern that matches keeps the exit code of the check.
+    code, out, _ = cli(*base, "--only", "L.*", cwd=tmp_path)
+    assert code == 1 and out["incorrect"], out
 
 
 def test_format_check_text_marks_allowed_unchecked():

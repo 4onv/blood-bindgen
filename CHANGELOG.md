@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` fails with a usage error when an `--only` pattern matches nothing (by @Kummorrii).
 - Internal: one compiler for constants of C and C++, one cursor walk and one filter in `check`; no bindings change.
 - `check` reports the same constant mismatch for relative and absolute `--include` paths (by @mmelika).
 

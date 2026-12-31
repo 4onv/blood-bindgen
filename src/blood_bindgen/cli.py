@@ -242,7 +242,10 @@ def check(a) -> dict:
                 print(f"blood-bindgen: --{option} {pattern!r} matches nothing", file=sys.stderr)
 
     every = [entry for kind in KINDS for entry in report[kind]]
-    warn("only", a.only, every)
+    unmatched = [p for p in dict.fromkeys(a.only) if not any(fnmatch.fnmatchcase(entry_name(e), p) for e in every)]
+    if unmatched:
+        details = [f"--only {p!r} matches nothing" for p in unmatched]
+        raise Failure("usage error", "run `blood-bindgen check --help`", details, code=2)
     warn("exclude", a.exclude, every)
     for kind in KINDS:
         named = [entry for entry in report[kind] if not a.only or matches(entry, a.only)]
