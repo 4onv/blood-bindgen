@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0
+
 - `verify` rejects wrong array lengths in struct fields, swapped callback arguments and a helper hidden in a comment.
 - `generate` reads enum values with clang, and leaves out names that Blood or C cannot write.
 - The tests run in parallel with `pytest -n auto`, and the CI fails when it skips a test that it expects to run.

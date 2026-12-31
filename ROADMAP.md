@@ -2,6 +2,12 @@
 
 Focused on making `blood-bindgen check` and `generate` reliable enough for Blood projects to run in CI.
 
+## v0.7.0 (released 2026-12-31)
+
+- One typed evaluator computes the constants of Blood for `check`, tested against Blood itself.
+- `check` reports fewer false `incorrect` verdicts, and `generate` and `verify` refuse more wrong or unwritable bindings.
+- Doxygen comments are translated by blocks and inline commands; the GitHub Action and the publish job are hardened.
+
 ## v0.6 (0.6.0 to 0.6.5, released 2026-12-30)
 
 - `check` evaluates more floating-point methods (`pow`, `rem_euclid`, `lerp`, `fma`, `smoothstep`, `log1p`), float-to-int/float conversions, NaN/infinity comparisons, `std` numeric constants, and unqualified `from_bits`.
