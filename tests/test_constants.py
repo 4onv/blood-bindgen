@@ -135,8 +135,9 @@ def test_clang_runs_at_the_same_time(task, tmp_path, monkeypatch):
     assert [c.name for c in values] == ["NUMBER", "TEXT"] and rejected == {"TYPE": "type"}
 
 
-def test_enumerators_have_the_values_of_clang(tmp_path):
+def test_enumerators_have_the_values_of_clang(tmp_path, monkeypatch):
     """The pip libclang may be another version, and gave its own `__clang_patchlevel__`."""
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
     (tmp_path / "e.h").write_text("enum { PATCH = __clang_patchlevel__, SECOND = __TIME__[7] };\n")
     code, out, _ = cli("generate", "e.h", "--name", "e", "-o", "out", cwd=tmp_path)
     assert code == 0, out
