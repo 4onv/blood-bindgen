@@ -1209,3 +1209,17 @@ def test_doxygen_percent_and_hash_escapes():
     assert doxygen.translated(["```c", r"\%Foo \#define", "```"]) == ["```c", r"\%Foo \#define", "```"]
     assert doxygen.clean(["@code", r"\%Foo \#define", "@endcode"]) == "```c\n\\%Foo \\#define\n```"
     assert doxygen.translated([r"keep @@internal and \%Bar"]) == ["keep @@internal and %Bar"]
+
+
+def test_html_br_line_breaks():
+    assert doxygen.translated(["first<br>second", "line<br/>two", "a<br />b"]) == [
+        "first",
+        "second",
+        "line",
+        "two",
+        "a",
+        "b",
+    ]
+    assert doxygen.translated(["keep `<br>` literal"]) == ["keep `<br>` literal"]
+    assert doxygen.translated(["```html", "a<br>b", "```"]) == ["```html", "a<br>b", "```"]
+    assert doxygen.clean(["@code", "a<br/>b", "@endcode"]) == "```c\na<br/>b\n```"
