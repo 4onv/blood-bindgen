@@ -239,7 +239,7 @@ def moved(ours: list, theirs: list) -> list[tuple[str, set, set]]:
         stretch = max(there) - min(there) + 1 == len(there)
         if at - there or (stretch and (len(at) > 1 or min(at) == min(there))):
             found.append((name.lstrip("."), at, there))
-    return found
+    return sorted(found, key=lambda f: (f[0], tuple(sorted(f[1])), tuple(sorted(f[2]))))
 
 
 def stated(notes: list) -> dict:

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` lists the fields in another order always in the same order.
 - `check` no longer evaluates the numeric methods of Blood (`abs`, `max`, `sqrt`, `wrapping_add`...) or `std.num`: a constant that uses one is `unchecked`.
 - Internal: Doxygen translation moved to its own module (`doxygen.py`); no output changes.
 - `generate` names the C enum of a parameter in its documentation (by @wuqi296441342).
