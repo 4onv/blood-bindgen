@@ -3904,7 +3904,25 @@ def test_repeated_array_constants(kind, expr, expected):
     assert values["X"] == expected
 
 
-@pytest.mark.parametrize("body", ["7i32; 2", "n; 3", "1i32 + 2i32; 3", "7u32; 3", "7i32; n", "7i32; +3"])
+@pytest.mark.parametrize(
+    "decoy", ["// const R: [i32; 3] = [0i32; 3]", 'const S: str = "const R: [i32; 3] = [0i32; 3]"']
+)
+def test_array_declarations_ignore_comments_and_strings(decoy):
+    src = f"const R: [i32; 3] = [7i32; 3]\n{decoy}\nconst X: i32 = R[2]\n"
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] == 7
+
+
+@pytest.mark.parametrize("other", ["[0i32; 3]", "[1i32, 2i32, 3i32]", "[n; 3]"])
+def test_duplicate_array_names_stay_unchecked(other):
+    src = "const R: [i32; 3] = [7i32; 3]\nconst X: i32 = R[0]\nconst N: u64 = R.len()\n"
+    values = {c.name: c.value for c in source.constants([src, f"const R: [i32; 3] = {other}\n"])}
+    assert values["X"] is None and values["N"] is None
+
+
+@pytest.mark.parametrize(
+    "body", ["7i32; 2", "n; 3", "1i32 + 2i32; 3", "7u32; 3", "7i32; n", "7i32; +3", "1 // split\n2; 3"]
+)
 def test_unsupported_array_repeats_stay_unchecked(body):
     src = f"const R: [i32; 3] = [{body}]\nconst X: i32 = R[0]\nconst N: u64 = R.len()\n"
     values = {c.name: c.value for c in source.constants([src])}
