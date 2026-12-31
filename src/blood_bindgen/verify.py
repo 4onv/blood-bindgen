@@ -113,12 +113,21 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         uses = "".join(f"to[{i}] = bindgen_{i}; " for i in range(len(found)))
         call = f"void *to[{len(found)}]; bindgen_strong(to); return !to[0];" if found else "return 0;"
         strong += f"void bindgen_strong(void **to) {{ {uses}}}\nint main(void) {{ {call} }}\n"
-        pathlib.Path(tmp, "strong.i").write_text(strong)
-        files = ["-x", "c", "-", "-x", "cpp-output", f"{tmp}/strong.i", "-x", "none", "-o", f"{tmp}/linked"]
-        r = probes.clang(*flags, *files, *given, source=program, env={**os.environ, "LC_ALL": "C"})
-    if not r.returncode:
+        pathlib.Path(tmp, "main.i").write_text("int main(void) { return 0; }\n")
+        second = ["-x", "cpp-output", f"{tmp}/main.i"]  # no -include of the user gets in
+        arguments = [*flags, "-x", "c", "-", *second, "-x", "none", "-o", f"{tmp}/linked", *given]
+        env = {**os.environ, "LC_ALL": "C"}
+        r = probes.clang(*arguments, source=program, env=env)
+        rc, stderr = r.returncode, r.stderr
+        if found:
+            pathlib.Path(tmp, "strong.i").write_text(strong)
+            check_strong = [*flags, "-x", "cpp-output", f"{tmp}/strong.i", "-x", "none", "-o", f"{tmp}/strong", *given]
+            r2 = probes.clang(*check_strong, env=env)
+            rc = rc or r2.returncode
+            stderr += "\n" + r2.stderr
+    if not rc:
         return len(names)
-    if absent := sorted({a or b for a, b in MISSING.findall(r.stderr)}):
+    if absent := sorted({a or b for a, b in MISSING.findall(stderr)}):
         more = [f"and {len(absent) - 20} more"] if len(absent) > 20 else []
         fix = (
             "if you do not need them, generate again with --exclude; otherwise pass the header of the installed "
@@ -126,7 +135,8 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         )
         raise Failure("the library does not have some functions", fix, absent[:20] + more, code=1)
     fix = "install the library, pass its folder with -L, or generate again with the right --lib, as z for libz.so"
-    raise Failure("the library could not be linked", fix, r.stderr.splitlines()[-10:], code=1)
+    lines = list(dict.fromkeys(filter(None, stderr.splitlines())))  # both programs may say the same
+    raise Failure("the library could not be linked", fix, lines[-10:], code=1)
 
 
 def callbacks(lib: Library) -> list[Function]:
