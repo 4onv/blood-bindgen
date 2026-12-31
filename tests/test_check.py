@@ -472,6 +472,49 @@ def judge(tmp_path, c, blood, *args):
         ("struct __attribute__((packed)) e { int a, b; };", struct("e", "b: i32, a: i32"), "e", "incorrect"),
         ("union u { int a : 3; int b; };", struct("u", "a: i32, b: i32", "C, union"), "u", "unchecked"),
         ("union u { double d; char c[8]; };", struct("u", "d: f64, c: [u8; 4]", "C, union"), "u", "incorrect"),
+        ("struct s { char c; };", struct("s", "c: i8"), "s", "correct"),  # a plain `char` has no sign of its own
+        ("struct s { char c; };", struct("s", "c: u8"), "s", "correct"),
+        ("struct s { int n; };", "@repr(i32) enum E { A, B }\n" + struct("s", "n: E"), "s", "unchecked"),
+        (  # `pads` is a new name for `npads`: the pointer has another type
+            "struct s { short naxes, npads; const char *pads; };",
+            struct("s", "axes: i16, pads: i16, pointers: u64"),
+            "s",
+            "unchecked",
+        ),
+        (  # Blood calls two fields `flags`, and one of them is that of C
+            "struct a { int kind, heap; }; struct b { int size, flags; }; struct s { struct a a[2]; struct b b[2]; };",
+            struct("a", "flags: i32, heap: i32")
+            + struct("b", "size: i32, flags: i32")
+            + struct("s", "a: [a; 2], b: [b; 2]"),
+            "s",
+            "correct",
+        ),
+        (  # two in a row, as for `poll`
+            "struct fd { int fd; short events, got; }; int f(struct fd *p, unsigned long n);",
+            struct("Pair", "a: i32, a_events: i16, a_got: i16, b: i32, b_events: i16, b_got: i16")
+            + one("fn f(mut p: Pair, n: u64) -> i32"),
+            "S.f",
+            "unchecked",
+        ),
+        (
+            "struct fd { int fd; short events, got; }; int f(struct fd *p, unsigned long n);",
+            struct("Pair", "a: i32, a_events: i16, a_got: i16, b: i32, b_events: i32")
+            + one("fn f(mut p: Pair, n: u64) -> i32"),
+            "S.f",
+            "incorrect",
+        ),
+        (  # a transparent union, as `connect` takes with _GNU_SOURCE
+            "typedef union { const int *a; const float *b; } u __attribute__((transparent_union)); void f(u x);",
+            one("fn f(@ptr x: [u8])"),
+            "S.f",
+            "unchecked",
+        ),
+        (  # the names of the pointers tell the handles apart
+            "typedef struct one *a; typedef struct two *b; void f(a x);",
+            HANDLE.replace("H", "b") + one("fn f(x: b)"),
+            "S.f",
+            "unchecked",
+        ),
     ],
 )
 def test_verdict(c, blood, name, kind, tmp_path):
@@ -565,7 +608,43 @@ FUNCTIONS = [
     ("void f(void (*cb)(int, ...));", "fn f(cb: std.ffi.CFn<fn()>)", "incorrect"),
     ("void f(int v[]);", "fn f(v: std.ffi.MutPtr<i32>)", "unchecked"),
     ("void f(const int *p, size_t n);", "fn f(p: Option<[i32]>)", "unchecked"),
-    ("void f(const int *p, int n);", "fn f(p: [i32])", "incorrect"),
+    ("void f(const int *p, int n);", "fn f(p: [i32])", "unchecked"),  # C gets the length, if it fits
+    ("void f(const int *p, int n, const int *q, long m);", "fn f(p: [i32], q: [i32])", "unchecked"),
+    ("void f(const int *p, int n);", "fn f(p: [i32], n: i32)", "incorrect"),
+    ("void f(const int *p, float n);", "fn f(p: [i32])", "incorrect"),
+    ("void f(char *p, int n, const char *s, ...);", "fn f(mut p: [u8], s: std.ffi.CStr, ...x: i32)", "unchecked"),
+    ("void f(const float *p, size_t n, int k);", "fn f(@ptr p: [f32], n: std.ffi.CSize)", "incorrect"),
+    # An enum is passed as its number. From C, it may be another one.
+    ("void f(int x);", "fn f(x: Mode)", "correct"),
+    ("void f(uint8_t x);", "fn f(x: Mode)", "incorrect"),
+    ("void f(unsigned x);", "fn f(x: Below)", "incorrect"),
+    ("int f(void);", "fn f() -> Mode", "unchecked"),
+    ("void f(int *x);", "fn f(mut x: Mode)", "unchecked"),
+    ("void f(void (*cb)(int));", "fn f(cb: std.ffi.CFn<fn(Mode)>)", "unchecked"),
+    ("enum m0 { OFF, ON, BOTH }; void f(enum m0 x);", "fn f(x: Mode)", "correct"),
+    ("enum m1 { OFF1, ON1, BOTH1 }; enum m1 f(void);", "fn f() -> Mode1", "incorrect"),
+    ("enum m2 { OFF2, ON2, BOTH2 }; void f(enum m2 *x);", "fn f(mut x: Mode2)", "incorrect"),
+    # Bytes may be anything, but an `int8_t` is a number.
+    ("void f(const unsigned char *p, int n);", "fn f(@ptr p: [f32], n: i32)", "unchecked"),
+    ("void f(const unsigned char *p);", "fn f(p: std.ffi.Ptr<f32>)", "unchecked"),
+    ("void f(const int *p);", "fn f(@ptr p: [u8])", "unchecked"),
+    ("void f(const int8_t *p);", "fn f(@ptr p: [f32])", "incorrect"),
+    ("void f(const unsigned char *p, size_t n);", "fn f(p: [f32])", "incorrect"),  # it is no count of bytes
+    # One register holds a small struct, and also the integer with its bytes.
+    ("typedef struct { unsigned char r, g, b, a; } rgba; rgba f(rgba x);", "fn f(x: u32) -> u32", "unchecked"),
+    ("typedef union { void *p; int64_t n; } any1; any1 f(void);", "fn f() -> u64", "unchecked"),
+    ("typedef struct { float x, y; } xy; void f(xy x);", "fn f(x: u64)", "incorrect"),
+    ("typedef struct { short a, b; } two; void f(two x);", "fn f(x: u64)", "incorrect"),
+    ("void f(const struct s *p);", "fn f(mut p: i32)", "unchecked"),
+    ("void f(const struct s *p);", "fn f(mut p: i16)", "incorrect"),
+    ("void f(double _Complex x);", "fn f(move x: s)", "unchecked"),
+    ("void f(char x);", "fn f(x: %s)" % ("i8" if target.arm() and not target.apple() else "u8"), "unchecked"),
+    (
+        "void f(int n, ...);",
+        "fn f(n: i32, x: i32, ...y: i32)",
+        "incorrect" if sys.platform == "darwin" else "unchecked",
+    ),
+    ("void f(int n, ...);", "fn f(n: i32, x: f32, ...y: i32)", "incorrect"),
     ("void f(void);", "fn f() -> i32", "incorrect"),
     ("void f(void);", "fn f(x: (i32, i32))", "unchecked"),
     ("void f();", "fn f()", "unchecked"),
@@ -585,6 +664,8 @@ def test_what_a_function_gets_wrong(tmp_path):
     head = "".join(struct(name, "x: i32") for name in ("s", "mine", "opaque")) + struct(
         "wrapper", "x: i32", "transparent"
     )
+    head += "@repr(i32) enum Below { A = -1 }\n"
+    head += "".join(f"@repr(i32) enum Mode{i} {{ Off{i}, On{i} }}\n" for i in ("", 1, 2))
     report = judge(
         tmp_path, "struct s { int x; }; struct opaque; enum e { A };\n" + c, head + HANDLE + BARE + one(blood)
     )
@@ -592,19 +673,35 @@ def test_what_a_function_gets_wrong(tmp_path):
         assert report[f"S.f{i}"][0] == kind, (case, report[f"S.f{i}"])
 
 
-@pytest.mark.parametrize("arm, double", [(False, "incorrect"), (True, "unchecked")])
-def test_a_float_without_dots(tmp_path, monkeypatch, arm, double):
-    """On arm64 Linux, only a `double` is where C looks for it."""
+@pytest.mark.parametrize(
+    "arm, apple, kinds",
+    [
+        (False, False, {"S.d": "incorrect", "S.s": "incorrect", "S.n": "unchecked", "S.t": "unchecked"}),
+        (True, False, {"S.d": "unchecked", "S.s": "incorrect", "S.n": "unchecked", "S.t": "unchecked"}),
+        (True, True, {"S.d": "incorrect", "S.s": "incorrect", "S.n": "unchecked", "S.t": "incorrect"}),
+    ],
+)
+def test_without_dots(tmp_path, monkeypatch, arm, apple, kinds):
+    """On arm64 Linux, only a `double` is where C looks for it. On macOS, only what follows eight arguments."""
     is_apple, args = target.apple(), target.libclang_args()
     monkeypatch.setattr(target, "libclang_args", lambda: args)
     monkeypatch.setattr(target, "symbol", lambda m: (m[1:] if m.startswith("_") else None) if is_apple else m)
     monkeypatch.setattr(target, "arm", lambda: arm)
-    monkeypatch.setattr(target, "apple", lambda: False)
-    (tmp_path / "x.h").write_text("void f(int x, ...);")
-    (tmp_path / "x.blood").write_text(one('fn d(x: i32, y: f64) = "f"\n fn s(x: i32, y: f32) = "f"'))
+    monkeypatch.setattr(target, "apple", lambda: apple)
+    (tmp_path / "x.h").write_text("void f(int x, ...); void n(long, long, long, long, long, long, long, long, ...);")
+    nine = ", ".join(f"x{i}: i64" for i in range(9))
+    (tmp_path / "x.blood").write_text(
+        one(f'fn d(x: i32, y: f64) = "f"\n fn s(x: i32, y: f32) = "f"\n fn n({nine})\n fn t(x: i32, {nine}) = "f"')
+    )
     report = compare(str(tmp_path / "x.h"), [str(tmp_path / "x.blood")], [], [], [], [])
-    kinds = {e["function"]: kind for kind in ("correct", "incorrect", "unchecked") for e in report[kind]}
-    assert kinds == {"S.d": double, "S.s": "incorrect"}
+    assert {e["function"]: kind for kind in ("correct", "incorrect", "unchecked") for e in report[kind]} == kinds
+
+
+def test_what_a_void_pointer_does_not_say(tmp_path):
+    for t, notes in (("i32", ["void does not say that it points to i32"]), ("u8", None)):
+        (tmp_path / "x.h").write_text("void f(void *p);")
+        code, out = check(tmp_path, one(f"fn f(p: std.ffi.MutPtr<{t}>)"), tmp_path / "x.h")
+        assert out["correct"][0].get("not_stated") == notes, out
 
 
 def test_only_dots(tmp_path):
@@ -1140,6 +1237,8 @@ int f(void);
         ("LIMIT: i32 = OTHER", "unchecked"),
         ("MASK: i32 = -1", "correct"),
         ("MASK: i64 = -1", "incorrect"),
+        ("FIRST: u32 = 4294967295", "correct"),
+        ("FIRST: u8 = 255", "unchecked"),  # an `int` that holds 255 is not -1
         ("MASK: i32 = 0xFFFFFFFF", "unchecked"),  # Blood rejects a literal that does not fit
         ("LIMIT: u8 = 261", "unchecked"),
         ("LIMIT: i32 = 005", "correct"),
@@ -2184,7 +2283,7 @@ def test_slice_length_mismatch_diagnostics(tmp_path):
         "    fn run(@ptr flat: [f32], ch: i32, n: i32) -> i32\n"
         "    fn size_of(s: [u8], mut out: [f32]) -> i32\n"
         "    fn fill(mut out: [f32], n: i32) -> i32\n"
-        "    fn short_call(@ptr flat: [f32], len: usize) -> i32\n"
+        "    fn short_call(@ptr flat: [f32], len: std.ffi.CSize) -> i32\n"
         "}\n"
     )
     code, out = check(tmp_path, bindings, tmp_path / "x.h")
@@ -2200,7 +2299,7 @@ def test_slice_length_mismatch_diagnostics(tmp_path):
     assert diffs["C.fill"] == [
         "out: [f32] passes a pointer and a size_t, and C has no size_t after it; add @ptr",
     ], diffs["C.fill"]
-    # Explicit usize length after @ptr is kept; only the missing trailing argument is reported.
+    # Explicit CSize length after @ptr is kept; only the missing trailing argument is reported.
     assert diffs["C.short_call"] == ["Blood passes 2 arguments, C takes 3"], diffs["C.short_call"]
 
 

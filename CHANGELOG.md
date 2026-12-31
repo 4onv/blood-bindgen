@@ -30,6 +30,9 @@
 - `check --format markdown` and the summary of the GitHub Action show text of the bindings as code, so that it cannot add
   links, HTML or mentions to a comment.
 - `generate` does not write through symbolic links in the folder of `-o`.
+- `check` takes an integer enum of Blood for an `int` parameter of C, and compares the missing variants of a C enum only where C may return them.
+- `check` leaves unchecked, not `incorrect`, a slice length that C takes as an `int`, bytes for wider numbers, an integer for a small struct, and `char` with the other sign.
+- `check` leaves unchecked, not `correct`, a constant with the bits of C's value in a type of another width, such as 255 for -1.
 
 ## 0.6.5
 

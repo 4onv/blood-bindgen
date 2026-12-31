@@ -69,6 +69,7 @@ To add a library, add a line to `tests/libraries.txt` and its package to `tests/
 | `source.py` | Reads Blood declarations |
 | `consteval.py` | Evaluates Blood constant expressions, with a type for every value |
 | `check.py` | Compares them with the header, for `check` and `verify` |
+| `values.py` | Compares constants with the header, for `check` |
 | `cli.py` | The commands and their JSON |
 | `target.py` | What differs between platforms |
 
