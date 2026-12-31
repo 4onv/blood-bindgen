@@ -4,7 +4,7 @@
 // has: /// `one` needs at least 1 element.
 // has: /// C declares `id` with 16 elements.
 typedef unsigned char uuid[16];
-typedef struct { int limb; } number[1];
+typedef int number[1];
 
 int sign(unsigned char sig[static 64], const unsigned char key[32]);
 int matrix(double m[3][4]);
