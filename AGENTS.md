@@ -33,12 +33,12 @@ If a function is missing, look for its name in `report.json`:
 | `callback without a fixed prototype`, `type NAME`, `by-value field of unsupported type NAME`, `zero-length array`, `clang loses bytes of this union when it is passed by value`, `transparent union that C passes as its first member` | Write a C function that takes a pointer or plain values |
 | `unavailable` | Nothing to bind: C refuses to call it |
 | `hidden symbol` | Nothing to bind: the library does not export it |
-| `Blood has its own function with this symbol`, `symbol that Blood cannot write` | Write a C function with another name that calls it |
+| `Blood has its own function with this symbol`, `symbol that Blood cannot write`, `name that C cannot refer to` | Write a C function with another name that calls it |
 | `symbol without the _ prefix` | macOS only: write a C function that calls it (below) |
 | `global variable`, `not a constant`, `pointer`, `struct or union value`, `long double`, `unsupported number type`, `wide string`, `string that is not UTF-8` | Write a C function that returns it |
 | `function alias` | Call the function that the macro names: it is usually bound already |
 | `depends on where it is used` | It uses `__LINE__`, `__FILE__` or `__DATE__`: write the value in your code |
-| `name that is not ASCII` | Write the value in your code, under another name; for a struct, write C functions that read and write it |
+| `name that is not ASCII`, `name over 128 bytes` | Write the value in your code, under another name; for a struct, write C functions that read and write it |
 | `type`, `void expression`, `initializer list`, `not a value` | Nothing to bind: there is no value |
 | `static variable`, `register variable`, `C cannot compile the wrapper` | With `--wrap`: write the C function yourself |
 | `a macro replaces the name`, `the wrapper symbol is taken` | With `--wrap`: write a C function with another name |

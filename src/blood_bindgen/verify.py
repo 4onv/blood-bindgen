@@ -9,11 +9,12 @@ import re
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 from clang.cindex import CursorKind
 
 from . import abi, blood, check, layout, probes, target, wrap
-from .model import Failure, Library, Record
+from .model import Callback, Failure, Function, Library, Param, Record
 
 REGENERATE = (
     "run generate again with the header, -I and -D that the library was built with; do not edit "
@@ -163,6 +164,25 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
     raise Failure("the library could not be linked", fix, lines[-10:], code=1)
 
 
+def callbacks(lib: Library) -> list[Function]:
+    """Each type of callback as a function that Blood calls: Blood and C pass the same way in both directions."""
+    found: dict[tuple, Function] = {}
+    todo = [t for f in lib.functions for t in (f.result, *(p.type for p in f.params))]
+    for t in todo:  # it grows: a callback may get another one
+        if not isinstance(t, Callback) or (t.prototype, t) in found:
+            continue
+        todo += [t.result, *t.args]
+        name = f"{lib.probe}_callback_{len(found)}"
+        hows = ["move" if isinstance(a, Record) else "nullable" if blood.nullable(a) else "value" for a in t.args]
+        params = [Param(f"a{i}", how, a) for i, (how, a) in enumerate(zip(hows, t.args, strict=True))]
+        macros = sorted(lib.macros & set(re.findall(r"\w+", t.prototype)))
+        prototype = "".join(f"#undef {m}\n" for m in macros) + f"{t.prototype} {name}"
+        found[t.prototype, t] = Function(name, name, params, t.result, prototype)
+    return [
+        f for (t, _), f in found.items() if not re.search(r"\((unnamed|anonymous) ", t)
+    ]  # C cannot write those types
+
+
 def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib: Library):
     with tempfile.TemporaryDirectory(prefix="blood-bindgen-") as tmp:
         layouts, signatures = pathlib.Path(tmp, "layouts"), pathlib.Path(tmp, "signatures")
@@ -193,6 +213,8 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
                 },
             )
             checks.append(("constants differ from C", (values, "test", "--json")))
+        lib = replace(lib, functions=[*lib.functions, *(more := callbacks(lib))])
+        text = text.replace("service C {\n", "\n".join(["service C {", *map(blood.declaration, more), ""]))
         # Blood declares a symbol once, so each layer gets its own names: `bindgen_abi_1_read`.
         groups, renamed = layers(lib.functions), text
         prefixes = [f"{ABI}{i}_" if i else ABI for i in range(len(groups))]
@@ -226,7 +248,7 @@ def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib
         if lib.functions:
             ir = "\n".join(p.read_text() for p in sorted(pathlib.Path(tmp, "ir").glob("*.ll")))
             # Blood calls a wrapper, so C declares the wrapper: its types are those of the header.
-            prototypes = "".join(f"{f.prototype};\n" for f in lib.functions if f.body)
+            prototypes = "".join(f"{f.prototype};\n" for f in lib.functions if f.prototype)
             for prefix, group in zip(prefixes, groups, strict=True):
                 # Only the declarations of the renamed symbols, with the prefix taken off again.
                 found = re.findall(rf'^(declare .*@"?){prefix}(?!\d)(.*)$', ir, re.M)
@@ -245,7 +267,7 @@ def edits(folder: pathlib.Path, files: dict[str, str]) -> list[str]:
         path = folder / name
         actual = path.read_text(encoding="utf-8", errors="surrogateescape") if path.is_file() else ""
         ours, theirs = (
-            [line for line in text.splitlines() if name == wrap.SOURCE or not line.lstrip().startswith("//")]
+            [line for line in text.split("\n") if name == wrap.SOURCE or not line.lstrip().startswith("//")]
             for text in (actual, expected)
         )
         for a, b in itertools.zip_longest(ours, theirs, fillvalue="nothing"):

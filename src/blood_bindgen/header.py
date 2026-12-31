@@ -37,7 +37,6 @@ from .model import (
     Address,
     Array,
     Callback,
-    Constant,
     CString,
     Failure,
     First,
@@ -166,6 +165,7 @@ class Reader:
         self.anonymous: dict[int, str] = {}  # hash of a record without a name -> the name given to it
         self.fields: dict[int, tuple] = {}  # hash of a C field -> the doc key of where it ended up
         self.taken: set[str] = set()  # names that C declares, which a given name must avoid
+        self.outside: set[int] = set()  # hashes of the same declarations, unlike what is inside a parameter list
         self.linked: set[str] = set()  # names and symbols of every function and variable
         self.named: dict[tuple, str] = {}  # (is a typedef, C name) of a record -> its name in Blood
         self.records: dict[str, str] = {}  # record USR -> the same, for its comments
@@ -260,9 +260,9 @@ class Reader:
         return [] if self.allow else skipped
 
     def declared(self, cursor):
-        """Every global name, including the tags and constants declared inside records."""
+        """Every global declaration, including the tags and constants declared inside records."""
         for c in cursor.get_children():
-            yield c.spelling
+            yield c
             if kind(c) in (K.STRUCT_DECL, K.UNION_DECL, K.ENUM_DECL):
                 yield from self.declared(c)
 
@@ -277,7 +277,9 @@ class Reader:
                 yield c  # any other function has a mangled name, which Blood does not write
 
     def scan(self):
-        self.taken.update(self.declared(self.tu.cursor))
+        for c in self.declared(self.tu.cursor):
+            self.taken.add(c.spelling)
+            self.outside.add(c.hash)
         heads = Counter()  # struct USR -> how many structs start with it
         for c in self.top:
             if c.kind in (K.FUNCTION_DECL, K.VAR_DECL):
@@ -337,10 +339,13 @@ class Reader:
         d = t.get_canonical().get_declaration()
         if d.spelling in VA_LIST_STRUCTS:
             raise Skip("va_list")
+        full = d.get_definition()
+        if full and full.hash not in self.outside and self.language == "c":
+            raise Skip("anonymous struct")  # defined in a parameter list, so its name means nothing outside
         lib = self.lib
         typedef = self.typedefs.get(d.get_usr())
         name = c_name = typedef or d.spelling
-        anonymous = not re.fullmatch(r"\w+", name, re.ASCII)  # or a name that Blood cannot write
+        anonymous = not name or bool(names.unwritable(name))
         if anonymous:
             if d.hash in self.anonymous:  # not the USR: two unions in the same struct may share it
                 return self.anonymous[d.hash]
@@ -348,6 +353,8 @@ class Reader:
                 raise Skip("anonymous struct")
             name = "_".join(path)
             name = self.type_name(name, name in self.taken)
+            if why := names.unwritable(name):
+                raise Skip(why)
         else:
             # Not by USR: a `struct S` first seen in a prototype has its own, and is bound as one type.
             if (key := (bool(typedef), name)) not in self.named:
@@ -357,7 +364,6 @@ class Reader:
             name = self.records[d.get_usr()] = self.named[key]
             if name in lib.structs or name in lib.opaque:
                 return name
-        full = d.get_definition()
         if full is None:
             lib.opaque[name] = True
             return name
@@ -416,8 +422,8 @@ class Reader:
                 field = next(x for n in count() if (x := f"anon{n}") not in used)
                 used.add(field)
                 unnamed.add(field)
-            if not re.fullmatch(r"\w*", field, re.ASCII):
-                raise Skip("name that is not ASCII")
+            if why := names.unwritable(field):
+                raise Skip(why)
             if f.is_bitfield():  # one without a name is only padding
                 value = fixed(self.scalar(f.type)) if field else None
             else:
@@ -431,6 +437,8 @@ class Reader:
 
     def pointee(self, p):
         c = p.get_canonical()
+        if c.get_address_space():  # such as `__seg_gs`, which Blood would read as plain memory
+            raise Skip(f"type {p.spelling}")
         if c.kind == T.VOID or c.kind in FUNCTION_TYPES:
             return Void()
         if c.kind == T.RECORD:
@@ -467,7 +475,7 @@ class Reader:
                 raise Skip("zero-length array")
             return Array(self.value(c.element_type, in_struct, path, made), c.element_count)
         if c.kind == T.POINTER:
-            return Address() if in_struct else self.pointer(t)
+            return Address() if in_struct and not c.get_pointee().get_address_space() else self.pointer(t)
         if c.kind == T.RECORD:
             name = self.record(t, path, made)
             if name not in self.lib.structs:
@@ -488,7 +496,7 @@ class Reader:
             raise Skip("calling convention")
         args = tuple(self.argument(x) for x in f.argument_types())
         r = f.get_result()
-        return Callback(args, None if r.get_canonical().kind == T.VOID else self.nested(r))
+        return Callback(args, None if r.get_canonical().kind == T.VOID else self.nested(r), wrap.typeof(f))
 
     def argument(self, t):
         """What a callback gets may stay an untyped pointer: a variadic callback, say."""
@@ -539,6 +547,7 @@ class Reader:
         names = [*macros, *(e.spelling for e, _ in enumerators)]
         defined = probes.defined(self.header, self.cflags, list(dict.fromkeys(names)))
         function_like = cindex.conf.lib.clang_Cursor_isMacroFunctionLike
+        widths = {}  # enumerator -> (its kind, the bits of its enum)
         for e, t in enumerators:
             name, macro = e.spelling, definitions.get(e.spelling)
             itself = ([name], ["(", name, ")"])
@@ -549,16 +558,11 @@ class Reader:
             if not width:
                 self.skip(name, "enum", Skip(f"type {t.spelling}"))
                 continue
-            # libclang reads the sign from the type as written, which a typedef hides.
-            bits = 1 if width == "bool" else 8 * t.get_canonical().get_size()
-            value = e.enum_value % (1 << bits)
-            if width.startswith(("i", "long")) and value >> (bits - 1):
-                value -= 1 << bits
-            self.lib.constants.append(Constant(name, FIXED.get(width, width), value))
-        known = {c.name for c in self.lib.constants}
-        values, brackets = [], {}
+            # Not `enum_value`: libclang may be another version than clang, which `__clang_major__` tells.
+            widths[name] = FIXED.get(width, width), 1 if width == "bool" else 8 * t.get_canonical().get_size()
+        values, brackets = [*widths], {}
         for name, macro in macros.items():
-            if name not in defined or name in known or name in seen:  # a macro may shadow a real function
+            if name not in defined or name in widths or name in seen:  # a macro may shadow a real function
                 continue
             if function_like(macro):
                 self.skip(name, "macro", Skip("function-like macro"))
@@ -573,7 +577,12 @@ class Reader:
         for name in self.function_aliases([n for n, why in rejected.items() if why == "function alias"], calls):
             del rejected[name]
         for name, why in rejected.items():
-            self.skip(name, "macro", Skip(why))
+            self.skip(name, "enum" if name in widths else "macro", Skip(why))
+        for c in constants:
+            if c.name in widths:  # C may give it another type than that of the enum
+                c.kind, bits = widths[c.name]
+                value = c.value % (1 << bits)
+                c.value = value - (value >> (bits - 1) << bits if c.kind.startswith("i") else 0)
         self.lib.constants += constants
 
     def function_aliases(self, macros: list[str], calls: set[str]) -> list[str]:
@@ -597,7 +606,7 @@ class Reader:
             element, sizes = t.element_type if t.kind in ARRAY_TYPES else None, ""
             if element and element.get_canonical().kind in ARRAY_TYPES:
                 element, sizes = innermost(t)
-            if not re.fullmatch(r"\w+", c.spelling, re.ASCII):
+            if names.unwritable(f"set_{c.spelling}"):
                 raise Skip("symbol that Blood cannot write")
             if t.kind == T.VOID:  # `extern void _end;` only has an address
                 raise Skip(f"type {t.spelling}")
@@ -651,6 +660,9 @@ class Reader:
             name = "_".join([f.name, *shape])
             if name in self.taken or any(x.name == name for x in self.lib.functions):
                 self.skip(name, "function", Skip("the name is taken"))
+                continue
+            if names.unwritable(name):
+                self.skip(name, "function", Skip("symbol that Blood cannot write"))
                 continue
             used = {p.name for p in f.params}
             more = names.unique([f"arg{i}" for i in range(len(shape))], used)
@@ -709,7 +721,7 @@ class Reader:
                             raise Skip("variadic function that needs a wrapper")
                         wrap.function(self.package, d, f, self.taken)
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
-                    if not re.fullmatch(r"\w+ [A-Za-z_][\w.]*", f"{name} {f.symbol}", re.ASCII):
+                    if names.unwritable(name) or not re.fullmatch(r"[A-Za-z_][\w.]*", f.symbol, re.ASCII):
                         raise Skip("symbol that Blood cannot write")
                     self.lib.functions += self.variants(f) if name in self.shapes else [f]
                 except Skip as e:
@@ -746,6 +758,11 @@ class Reader:
                     unused.append(f"the pointers of {f.name} are {', '.join(given)}")
             raise Failure("no parameter matches --pointer or --array", fix, unused[:10])
         self.compile_wrappers()
+        # Not the names of macros: `(f)` would be what `#define f g` says.
+        plain = [f for f in self.lib.functions if not (f.body or f.variadic or f.name in self.lib.macros)]
+        test = "sizeof(&({x}))"  # an overloaded function has no one address
+        usable = set(probes.compiling(self.header, self.cflags, [f.name for f in plain], test))
+        self.drop([f for f in plain if f.name not in usable], "name that C cannot refer to")
         self.constants(macros, seen)
         lib = self.lib
         used = names.reserved(self.taken) | {*lib.structs, *lib.opaque}  # types come first

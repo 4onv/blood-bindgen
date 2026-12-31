@@ -11,6 +11,8 @@ from .model import Array, Constant, Failure, Member, Record, Storage, has_storag
 
 TIMEOUT = 600  # seconds for one run of clang or Blood
 QUIET = '#pragma clang diagnostic ignored "-Weverything"\n'  # a header may make errors of warnings
+# A header may leave a macro called `return` or `int` behind, which would change the C that follows it.
+KEYWORDS = "".join(f"#undef {w}\n" for w in "const if int long return sizeof struct union unsigned void".split())
 SIGNED = ("i8", "i16", "i32", "i64", "long", "ssize_t", "off_t")
 
 # The order of `BINDGEN_NUMBER`: kind 1 is i8.
@@ -276,6 +278,19 @@ def member_of(path) -> str:
     return "".join(f"[{p}]" if isinstance(p, int) else f".{getattr(p, 'name', p)}" for p in path)
 
 
+def lengths(paths: list) -> dict[str, int]:
+    """{array: its length}: the leaves always hold the last element. An index past the end in C could reach padding."""
+    found: dict[str, int] = {}
+    for path in paths:
+        for i, p in enumerate(path):
+            if isinstance(p, int):
+                array = member_of(path[:i])
+                found[array] = max(found.get(array, 0), p + 1)
+                if p:  # the elements of an array are alike
+                    break
+    return found
+
+
 def case_name(struct, case: int) -> str:
     # No C name starts with a digit, so these cannot collide.
     return f"{case}_{struct.name}" if case else struct.name
@@ -298,7 +313,7 @@ def c_value(t, value, prefix: str) -> str:
 def makers(header: str, lib) -> str:
     """probe.c: makes each struct with a distinct value in each member, and checks one that Blood wrote."""
     structs, our = lib.structs, lib.probe  # no name of the header is `our` and `_s`, `_p`, ...
-    out = [f'#include "{header}"\n{QUIET}']
+    out = [f'#include "{header}"\n{QUIET}{KEYWORDS}']
     # A macro defined after a struct may have the name of one of its members: `s.b` must stay `s.b`.
     used = {
         x for s in structs.values() for x in [*dict(s.fields), *(m.name for m in s.members), *str(s.c_name).split()]
@@ -310,6 +325,11 @@ def makers(header: str, lib) -> str:
         stored = has_storage(structs, Record(s.name))
         for case, checked in enumerate(cases(structs, s)):
             sets, checks, name = [], [], case_name(s, case)
+            for member, count in lengths([path for _, path, *_ in checked]).items():
+                size = f"sizeof {our}_s{member}"
+                sets.append(
+                    f'  _Static_assert({size} == {count} * {size}[0], "{s.name}{member}: the length differs from C");'
+                )
             for n, (_, path, t, value) in enumerate(checked, 1):
                 member, expected = member_of(path), c_value(t, value, our)
                 address = getattr(t, "kind", "address") == "address"
@@ -375,5 +395,5 @@ def declarations_ir(header: str, cflags: list[str], names: list[str], prototypes
     # A macro may have the name of the function: `#define SDL_memcpy memcpy`.
     undefine = "\n".join(f"#undef {n}" for n in names)
     table = ", ".join(f"(void *){n}" for n in names)
-    source = f'#include "{header}"\n{prototypes}{undefine}\nvoid *bindgen_table[] = {{{table}}};\n'
+    source = f'#include "{header}"\n{KEYWORDS}{prototypes}{undefine}\nvoid *bindgen_table[] = {{{table}}};\n'
     return compile_c(source, "-S", "-emit-llvm", "-O0", *cflags)

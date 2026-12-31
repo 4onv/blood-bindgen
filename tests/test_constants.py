@@ -133,3 +133,14 @@ def test_clang_runs_at_the_same_time(task, tmp_path, monkeypatch):
         )
     values, rejected = probes.evaluate_constants(str(tmp_path / "two.h"), [], ["TYPE", "NUMBER", "TEXT"])
     assert [c.name for c in values] == ["NUMBER", "TEXT"] and rejected == {"TYPE": "type"}
+
+
+def test_enumerators_have_the_values_of_clang(tmp_path):
+    """The pip libclang may be another version, and gave its own `__clang_patchlevel__`."""
+    (tmp_path / "e.h").write_text("enum { PATCH = __clang_patchlevel__, SECOND = __TIME__[7] };\n")
+    code, out, _ = cli("generate", "e.h", "--name", "e", "-o", "out", cwd=tmp_path)
+    assert code == 0, out
+    patch = probes.preprocess("__clang_patchlevel__\n", []).split()[-1]
+    assert f"pub const PATCH: u32 = {patch}\n" in (tmp_path / "out/src/bindings.blood").read_text()
+    skipped = json.loads((tmp_path / "out/report.json").read_text())["skipped"]
+    assert skipped == [{"name": "SECOND", "kind": "enum", "why": "depends on where it is used"}]

@@ -48,9 +48,10 @@ SECOND = "    fn second(a: i32, b: i32) -> i32 = "
         (BINDINGS, '"first"\n' + SECOND + '"second"', '"second"\n' + SECOND + '"first"'),
         (BINDINGS, "    fn first(", '    fn ghost(a: i64) = "second"\n    fn first('),
         (BINDINGS, "Address { bits: p.raw() }", "Address { bits: 0 }"),
+        (BINDINGS, "pub fn Address.of<", "//\vpub fn Address.of<"),  # a comment: \v ends no line in Blood
         (MANIFEST, 'libs: ["m"]', "libs: []"),
     ],
-    ids=["symbol", "added", "helper", "lib"],
+    ids=["symbol", "added", "helper", "hidden", "lib"],
 )
 def test_verify_rejects_an_edit_that_c_cannot_see(package, tmp_path, file, good, bad):
     shutil.copytree(package, tmp_path, dirs_exist_ok=True)
@@ -73,6 +74,8 @@ typedef struct { unsigned long a, b; } u2;
 typedef struct { unsigned char flag; } flags;
 typedef struct { long x; } wide;
 typedef struct { unsigned char on; } lone;
+typedef struct { short list[3]; long end; } padded;
+typedef struct { int grid[2][1]; } matrix;
 extern unsigned char level;
 union number { int i; float f; };
 void count(int n);
@@ -82,6 +85,7 @@ void byte(unsigned char x);
 void write(int *out);
 void three(const int sizes[3]);
 void hold(flags *f, wide *w, union number *n);
+void later(void (*call)(union number a, double b, long c));
 static inline void inlined(int n) {}
 """
 
@@ -104,6 +108,12 @@ def refield(name, type):
     return mutate
 
 
+def swap_in_callback(lib):
+    f = next(f for f in lib.functions if f.name == "later")
+    a, b, c = f.params[0].type.args
+    f.params[0] = replace(f.params[0], type=replace(f.params[0].type, args=(a, c, b)))
+
+
 SECOND_WAY = "the declarations differ from the header"
 
 
@@ -124,6 +134,9 @@ SECOND_WAY = "the declarations differ from the header"
         (refield("lone", Scalar("bool", 1)), SECOND_WAY),
         (refield("wide", Address()), SECOND_WAY),
         (refield("number", Scalar("u32", 4)), "struct layouts differ from C"),
+        (refield("padded", Array(Scalar("i16", 2), 4)), "struct layouts differ from C"),
+        (refield("matrix", Array(Array(Scalar("i32", 4), 2), 1)), "struct layouts differ from C"),
+        (swap_in_callback, "function signatures differ from C"),
     ],
     ids=[
         "sign",
@@ -139,6 +152,9 @@ SECOND_WAY = "the declarations differ from the header"
         "unused",
         "address",
         "union",
+        "padding",
+        "shape",
+        "callback",
     ],
 )
 def test_verify_rejects_a_mistake_of_the_generator(mutate, error, tmp_path, monkeypatch):

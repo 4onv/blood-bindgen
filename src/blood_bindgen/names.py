@@ -15,6 +15,13 @@ RUNTIME = frozenset({"_Block_copy", "_Block_release"})
 GENERATED = re.compile(r"main|BindgenProbe|bindgen_(s|t|round|(get|set|call)_?\d+)")
 
 
+def unwritable(name: str) -> str | None:
+    """Why Blood cannot write a name of C."""
+    if not re.fullmatch(r"\w*", name, re.ASCII):
+        return "name that is not ASCII"
+    return "name over 128 bytes" if len(name) > 128 else None
+
+
 def unique(wanted: list[str], used: set[str], avoid=frozenset()) -> list[str]:
     """A name for each of `wanted`, added to `used`: free ones keep theirs, and made up ones also miss `avoid`."""
     names = [None if n in used or used.add(n) else n for n in wanted]  # `add` returns None
@@ -33,15 +40,15 @@ def reserved(c_names) -> set[str]:
 
 
 def parameters(spellings: list[str]) -> list[str]:
-    """`C` would hide the service of the same name, and Blood has only ASCII names."""
+    """`C` would hide the service of the same name."""
     used = set(spellings)
-    ok = re.compile(r"(?!(_|C)$)\w+", re.ASCII).fullmatch
-    return [n if ok(n) else unique([f"arg{i}_"], used)[0] for i, n in enumerate(spellings)]
+    bad = ("", "_", "C")
+    return [unique([f"arg{i}_"], used)[0] if n in bad or unwritable(n) else n for i, n in enumerate(spellings)]
 
 
 def probe_prefix(c_names) -> str:
     """The start of the symbols and locals of probe.c, which no name of the header starts with."""
     prefix = "bindgen"
-    while any(re.fullmatch(prefix + r"_((make|check)_\w+|s|p|v|o|out|round)", n) for n in c_names):
+    while any(re.fullmatch(prefix + r"_((make|check|callback)_\w+|s|p|v|o|out|round)", n) for n in c_names):
         prefix += "_"
     return prefix

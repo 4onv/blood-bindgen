@@ -76,6 +76,7 @@ class Address:
 class Callback:
     args: tuple
     result: object | None
+    prototype: str = field(default="", compare=False)  # its type in C
 
 
 @dataclass(frozen=True)

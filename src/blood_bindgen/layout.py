@@ -167,6 +167,8 @@ def struct_fields(structs, t, named):
     wanted = [n for n, *_ in others]
     getters = dict(zip(wanted, names.unique(wanted, {"copy", "clone"}, set(wanted)), strict=True))  # Blood's methods
     setters = dict(zip(wanted, names.unique([f"set_{n}" for n in wanted], set(getters.values())), strict=True))
+    if why := names.unwritable(max(setters.values(), key=len, default="")):
+        raise Skip(why)
     for offset, field, value, width, natural in [*plain, (size, None, None, 0, align)]:
         inside = [m for m in others if 8 * cursor <= m[2] < 8 * offset]
         if inside or offset != round_up(cursor, natural):

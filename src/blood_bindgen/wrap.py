@@ -81,7 +81,7 @@ def replaced(header: str, cflags: list[str], names: list[str]) -> set[str]:
 
 def definitions(header: str, functions: list[Function]) -> str:
     """The unpreprocessed source: the header, then one wrapper per line."""
-    top = f'#include "{header}"\n{probes.QUIET}'
+    top = f'#include "{header}"\n{probes.QUIET}{probes.KEYWORDS}'
     # A section each: the linker then drops an unused one, with what it needs from the library. Not Mach-O syntax.
     own = "" if target.apple() else '__attribute__((section(".text.{}"))) '
     return top + "".join(f"{own.format(f.symbol)}{f.prototype} {{ {f.body} }}\n" for f in functions if f.body)
@@ -110,7 +110,7 @@ def rejected(header: str, cflags: list[str], functions: list[Function]) -> list[
         )
 
     wrapped = [f for f in functions if f.body]
-    left, _ = probes.drop_failing(wrapped, build, "<stdin>", 3, orphans)
+    left, _ = probes.drop_failing(wrapped, build, "<stdin>", 3 + probes.KEYWORDS.count("\n"), orphans)
     return [f for f in wrapped if f not in left]
 
 

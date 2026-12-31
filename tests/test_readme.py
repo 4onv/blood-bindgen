@@ -13,6 +13,7 @@ from test_cli import cli, needs_blood
 
 from blood_bindgen.blood import omission
 from blood_bindgen.cli import arguments
+from blood_bindgen.names import unwritable
 from blood_bindgen.probes import REASONS
 
 ROOT = pathlib.Path(__file__).parent.parent
@@ -93,7 +94,8 @@ def test_c_function_of_your_own(tmp_path):
 def test_every_reason_is_in_the_table():
     code = "".join(p.read_text() for p in (ROOT / "src/blood_bindgen").glob("*.py"))
     found = re.findall(r'(?:Skip\(|raise ValueError\(|\.drop\(.*, |fromkeys\(.*, )f?"(.+?)"', code)
-    found += re.findall(r'return "(.+?)"', inspect.getsource(omission)) + [why for why, _ in REASONS]
+    found += re.findall(r'return "(.+?)"', inspect.getsource(omission) + inspect.getsource(unwritable))
+    found += [why for why, _ in REASONS]
     rows = re.findall(r"^\| (`.+?) \|", AGENTS, re.M)[1:]  # the first is the heading
     # NAME stands for what changes from one report to another.
     assert {re.sub(r"\{.+?\}", "NAME", why) for why in found} == set(re.findall(r"`(.+?)`", "".join(rows)))
