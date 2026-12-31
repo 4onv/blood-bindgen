@@ -683,6 +683,8 @@ def _parse_struct_literal(
         if len(part) < 3 or part[1] != ":" or part[0] not in field_types:
             return None
         name, expr = part[0], part[2:]
+        if name in values:
+            return None
         ty = field_types[name]
         val = typed(expr, ty)
         if val is None or isinstance(val, (str, bytes)):
@@ -690,6 +692,33 @@ def _parse_struct_literal(
         values[name] = val
         types[name] = ty
     return values, types
+
+
+def _struct_field_token(value: int | float, ty: str) -> str:
+    if ty == "bool":
+        return "true" if value else "false"
+    return f"{value!r}{ty}"
+
+
+def _replace_inline_struct_fields(tokens: list[str]) -> list[str]:
+    """Resolve literal receivers before joining tokens for the scalar evaluators."""
+    if not _STRUCT_CTX or "{" not in tokens:
+        return tokens
+    out = []
+    i = 0
+    while i < len(tokens):
+        if tokens[i] in _STRUCT_CTX:
+            end = _match_brace_block(tokens, i + 1)
+            if end is not None and end + 2 < len(tokens) and tokens[end + 1] == ".":
+                entry = _parse_struct_literal(tokens[i : end + 1], _STRUCT_CTX)
+                field = tokens[end + 2]
+                if entry is not None and entry[0].keys() == _STRUCT_CTX[tokens[i]].keys() and field in entry[0]:
+                    out.extend(["(", _struct_field_token(entry[0][field], entry[1][field]), ")"])
+                    i = end + 3
+                    continue
+        out.append(tokens[i])
+        i += 1
+    return out
 
 
 def _replace_struct_field(text: str) -> str:
@@ -700,13 +729,7 @@ def _replace_struct_field(text: str) -> str:
         entry = _STRUCT_VALUES.get(m[1])
         if entry is None or m[2] not in entry[0]:
             return m[0]
-        value = entry[0][m[2]]
-        ty = entry[1][m[2]]
-        if ty == "bool":
-            return "true" if value else "false"
-        if ty in ("f32", "f64"):
-            return f"{value!r}{ty}"
-        return f"{value}{ty}"
+        return _struct_field_token(entry[0][m[2]], entry[1][m[2]])
 
     return _STRUCT_FIELD.sub(repl, text)
 
@@ -2316,6 +2339,7 @@ FORMATS = dict(zip(INTS_AND_FLOATS, "bBhHiIqQnNfd", strict=True))
 
 def typed(tokens: list[str], kind: str) -> int | float | str | bytes | None:
     """The literal as its type holds it: an f32 is rounded, and None is a number out of range or of another type."""
+    tokens = _replace_inline_struct_fields(tokens)
     if kind in _INT_TYPES and tokens and tokens[0] != "if":
         if (to_bits := _eval_float_to_bits(tokens)) is not None and to_bits[1] != kind:
             return None

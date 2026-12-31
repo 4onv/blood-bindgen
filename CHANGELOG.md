@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `check` evaluates field access on inline struct literals like `Point { x: 1i32, y: 2i32 }.x` (by @jamalstingray).
+
 ## 0.6.4
 
 - `check` evaluates `.len()` on fixed-size constant arrays and inline array literals (by @SuNeK9).
