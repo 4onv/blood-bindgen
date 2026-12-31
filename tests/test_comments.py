@@ -1201,3 +1201,11 @@ def test_each_command_has_one_meaning():
     items, lines = doxygen.by_command(doxygen.ITEMS), doxygen.by_command(doxygen.LINES)
     assert not items.keys() & lines.keys()
     assert not doxygen.DROPPED & doxygen.STARTS.keys()
+
+
+def test_doxygen_percent_and_hash_escapes():
+    assert doxygen.translated([r"returns \%Foo and \#define"]) == ["returns %Foo and #define"]
+    assert doxygen.translated([r"keep `\%Foo` and `\#define`"]) == [r"keep `\%Foo` and `\#define`"]
+    assert doxygen.translated(["```c", r"\%Foo \#define", "```"]) == ["```c", r"\%Foo \#define", "```"]
+    assert doxygen.clean(["@code", r"\%Foo \#define", "@endcode"]) == "```c\n\\%Foo \\#define\n```"
+    assert doxygen.translated([r"keep @@internal and \%Bar"]) == ["keep @@internal and %Bar"]
