@@ -470,6 +470,17 @@ def translated(lines: list[str]) -> list[str]:
 
 def translated_prose(lines: list[str]) -> list[str]:
     """Translate Doxygen commands outside literal Markdown blocks."""
+    # Inline equations become code spans before line_breaks can mistake a
+    # LaTeX command such as \nabla for a Doxygen line break. Existing code
+    # spans must stay literal, including spans crossing a line boundary.
+    if lines:
+        text = re.sub(
+            r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(?<![@\\])[@\\]f\$([^\n]*?)(?<![@\\])[@\\]f\$",
+            lambda m: m[0] if m[1] or not m[2].strip() else f"`{m[2].strip()}`",
+            "\n".join(lines),
+            flags=re.S,
+        )
+        lines = text.split("\n")
     lines = without_diagrams(line_breaks(lines))
     out: list[str] = []
     # A Doxygen command after some text starts a line of its own, so the
