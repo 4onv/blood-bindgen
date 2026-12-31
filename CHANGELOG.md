@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0 (released 2026-12-31)
+
 - `check` lists the fields in another order always in the same order.
 - `check` no longer evaluates the numeric methods of Blood (`abs`, `max`, `sqrt`, `wrapping_add`...) or `std.num`: a constant that uses one is `unchecked`.
 - Internal: Doxygen translation moved to its own module (`doxygen.py`); no output changes.

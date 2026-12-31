@@ -2,6 +2,12 @@
 
 Focused on making `blood-bindgen check` and `generate` reliable enough for Blood projects to run in CI.
 
+## v1.0.0 (released 2026-12-31)
+
+- `src/` is 6,706 lines, 4.7% smaller than 0.7.0, with a ceiling in `.github/size.json` enforced by CI.
+- `check` drops the numeric methods of Blood and `std.num` (measured unused in 41,721 real constants); comments and their Doxygen translation live in two modules.
+- `verify` accepts bindings when two C functions share a symbol; `generate` keeps C `deprecated` messages and names enum parameters in docs; `check` evaluates `.byte(i)` and fails on an unmatched `--only`.
+
 ## v0.7.0 (released 2026-12-31)
 
 - One typed evaluator computes the constants of Blood for `check`, tested against Blood itself.
