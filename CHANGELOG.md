@@ -6,6 +6,7 @@
 - `check` leaves guarded `match` constants unchecked instead of using the last token of a guard as the pattern (by @jamalstingray).
 - `check` evaluates `match` arms with or-patterns like `1i32 | 2i32 => 1` (by @sar-kaar).
 - Keep surrounding text and Markdown code spans when dropping inline Doxygen raw-format blocks such as `@htmlonly` (by @jamalstingray).
+- `check` evaluates `minimum()`, `maximum()` and `round_ties_even()` on `f32` and `f64` constants (by @jamalstingray).
 
 ## 0.6.5
 
