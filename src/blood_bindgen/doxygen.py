@@ -150,6 +150,12 @@ def target(m: re.Match) -> str:
     return (m[2] or "").strip() or f"`{m[1].lstrip(':#')}`"
 
 
+def emphasis(m: re.Match) -> str:
+    mark = "**" if m["tag"].lower() in ("b", "strong") else "*"
+    words = m[2].strip()
+    return f"{mark}{words}{mark}" if words else m[0]
+
+
 # (pattern, what to write), in this order. Code spans, formulas and escapes such as `@@` are already set aside.
 INLINE = [
     (r"(?<!\w)[@\\][acp] (\"[^\"\n]*\"|'[^'\n]*'|\*?\w+(?:(?:\.|->)\w+)*)", r"`\1`"),
@@ -161,6 +167,7 @@ INLINE = [
     (r"\\([%#])", r"\1"),
     # Not around a code span, nor over a blank line.
     (rf"(?i)<(?P<tag>tt|code|c)>\s*((?:(?!{BLANK})[^`{ASIDE}])+?)\s*</(?P=tag)>", r"`\2`"),
+    (rf"(?i)<(?P<tag>b|strong|i|em)>((?:(?!{BLANK}|</?(?P=tag)>)[^`{ASIDE}])+)</(?P=tag)>", emphasis),
 ]
 
 
