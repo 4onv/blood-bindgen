@@ -101,6 +101,19 @@ def string_end(text: str, start: int) -> int:
     return len(text)
 
 
+def _array_length(token: str) -> int:
+    number = re.fullmatch(
+        r"(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64))?",
+        token,
+    )
+    digits = number[1].replace("_", "") if number else ""
+    base = {"0x": 16, "0o": 8, "0b": 2}.get(digits[:2].lower(), 10)
+    body = digits[2:] if base != 10 else digits
+    if not number or not body or len(body) > {2: 64, 8: 22, 10: 20, 16: 16}[base]:
+        raise Unreadable(f"array length {token}")
+    return int(body, base)
+
+
 class Tokens:
     def __init__(self, text: str, labels: dict | None = None, file: int = 0, space: str = ""):
         self.labels = labels or {}  # of the files read together
@@ -159,16 +172,7 @@ class Tokens:
         if token == "[":
             element, length = self.type(), None
             if self.accept(";"):
-                number = re.fullmatch(
-                    r"(0[xX][\da-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[\d_]*)(?:[iu](?:8|16|32|64))?",
-                    self.peek(),
-                )
-                digits = number[1].replace("_", "") if number else ""
-                base = {"0x": 16, "0o": 8, "0b": 2}.get(digits[:2].lower(), 10)
-                body = digits[2:] if base != 10 else digits
-                if not number or not body or len(body) > {2: 64, 8: 22, 10: 20, 16: 16}[base]:
-                    raise Unreadable(f"array length {self.peek()}")
-                length = int(body, base)
+                length = _array_length(self.peek())
                 self.take()
             self.take("]")
             return Type("[]", (element,), length)
@@ -739,7 +743,17 @@ _ARRAY_CONST = re.compile(
 )
 _ARRAY_SUFFIX = r"\s*(?:\[\s*([^\[\]]+?)\s*\]|\.\s*len\s*\(\s*\))"
 _ARRAY_ACCESS = re.compile(r"(?<![\w.])([A-Za-z_]\w*)" + _ARRAY_SUFFIX)
-_ARRAY_CTX: dict[str, tuple[list[int | float], str]] | None = None
+
+
+@dataclass(frozen=True)
+class _ConstArray:
+    elem_ty: str
+    length: int
+    # Store a repeated literal once, regardless of the declared length.
+    values: list[int | float]
+
+
+_ARRAY_CTX: dict[str, _ConstArray] | None = None
 
 
 def _split_elements(body: str) -> list[str] | None:
@@ -757,17 +771,23 @@ def _split_elements(body: str) -> list[str] | None:
     return parts
 
 
-def _parse_const_arrays(texts: list[str]) -> dict[str, tuple[list[int | float], str]]:
-    arrays: dict[str, tuple[list[int | float], str]] = {}
+def _parse_const_arrays(texts: list[str]) -> dict[str, _ConstArray]:
+    arrays: dict[str, _ConstArray] = {}
     for text in texts:
         for m in _ARRAY_CONST.finditer(text):
             name, elem_ty, length_s, body = m[1], m[2], m[3], m[4]
+            element, sep, count = body.partition(";")
             try:
-                length = int(length_s)
-            except ValueError:
-                continue
-            parts = _split_elements(body)
-            if parts is None or len(parts) != length:
+                length = _array_length(length_s)
+                if sep and NUMBER.fullmatch(element.strip()):
+                    if length == 0 or _array_length(count.strip()) != length:
+                        continue
+                    parts = [element]
+                else:
+                    parts = _split_elements(body)
+                    if parts is None or len(parts) != length:
+                        continue
+            except Unreadable:
                 continue
             values = []
             ok = True
@@ -779,7 +799,7 @@ def _parse_const_arrays(texts: list[str]) -> dict[str, tuple[list[int | float], 
                     break
                 values.append(val)
             if ok:
-                arrays[name] = (values, elem_ty)
+                arrays[name] = _ConstArray(elem_ty, length, values)
     return arrays
 
 
@@ -792,16 +812,15 @@ def _replace_array_access(text: str) -> str:
         entry = _ARRAY_CTX.get(name)
         if entry is None:
             return m[0]
-        values, elem_ty = entry
         if idx_text is None:
-            return f"{len(values)}u64"
+            return f"{entry.length}u64"
         idx = _eval_int_expr_typed(idx_text.strip())
-        if idx is None or not (0 <= idx[0] < len(values)):
+        if idx is None or not (0 <= idx[0] < entry.length):
             return m[0]
-        value = values[idx[0]]
-        if isinstance(value, float):
-            return f"{value!r}{elem_ty}"
-        return f"{value}{elem_ty}"
+        value = entry.values[0 if len(entry.values) == 1 else idx[0]]
+        literal = f"{value!r}{entry.elem_ty}"
+        # Keep a leading minus outside a method call on the indexed value.
+        return f"({literal})" if text[m.end() :].lstrip().startswith(".") else literal
 
     return _ARRAY_ACCESS.sub(repl, text)
 
@@ -1421,7 +1440,7 @@ _TRIG_METHODS = {
 
 def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple[float, str | None] | None:
     """Safely evaluate float arithmetic and const methods, preserving the literal suffix."""
-    text = _replace_num_calls(_replace_int_to_float(_replace_std_constants(text)))
+    text = _replace_num_calls(_replace_int_to_float(_replace_array_access(_replace_std_constants(text))))
     pos, n = 0, len(text)
     toks: list[tuple[str, float | str | None]] = []
     saw_float = False
