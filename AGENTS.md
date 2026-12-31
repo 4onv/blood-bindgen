@@ -14,7 +14,8 @@ If C needs memory of its own (`calloc`, `strdup`), declare it in your own packag
 symbols, as the programs in [examples](examples) do.
 
 A wrong `--lib` fails only when Blood links, in `blood test` or `blood run`. `verify --link` finds it before, and says
-which functions the installed library lacks. If `pkg-config` knows the library, pass `--pkg-config NAME` for its flags.
+which functions the installed library lacks: `--exclude` leaves them out. If `pkg-config` knows the library, pass
+`--pkg-config NAME` for its flags.
 
 If `verify` fails on a folder that an older blood-bindgen wrote, run `generate` again.
 

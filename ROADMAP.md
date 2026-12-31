@@ -2,7 +2,7 @@
 
 Focused on making `blood-bindgen check` and `generate` reliable enough for Blood projects to run in CI.
 
-## v0.6.5 (released 2026-12-30)
+## v0.6 (0.6.0 to 0.6.5, released 2026-12-30)
 
 - `check` evaluates more floating-point methods (`pow`, `rem_euclid`, `lerp`, `fma`, `smoothstep`, `log1p`), float-to-int/float conversions, NaN/infinity comparisons, `std` numeric constants, and unqualified `from_bits`.
 - `check` evaluates constant `match` on booleans and block expressions with local `let` bindings.
@@ -17,7 +17,7 @@ Focused on making `blood-bindgen check` and `generate` reliable enough for Blood
 
 ## Ecosystem adoption
 
-- Ready-to-run CI workflow using `DiegoCraft26/blood-bindgen` in active Blood projects that already benefited from `check` bug fixes (`sudu`, `blood-metal`, `ichor`, `sherpa-onnx-blood`).
+- Ready-to-run CI workflow using `DiegoCraft26/blood-bindgen` in active Blood projects that already merged fixes found by `check` (`sudu`, `bloodmagic`, `sherpa-onnx-blood`).
 
 ## How we work
 

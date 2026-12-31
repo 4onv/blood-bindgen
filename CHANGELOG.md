@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `generate` says how many functions are in headers that the given one includes, and so are not bound without `--allow`.
+- "header not found" names the header if it is in another folder, such as `/usr/include/x86_64-linux-gnu`.
+- A `--pointer` or `--array` that matches nothing lists the pointers of that function.
+- The README example of the GitHub Action quotes `struct`, so that a pair with a space works.
 - Doxygen inline math such as `@f$x_0@f$` becomes a Markdown code span, also across a line break (by @chiragdhunna).
 - Doxygen comments are translated in one pass over blocks and one over each line. Commands inside code spans stay as written, and `@code:`, `{@code x}` and `@name:` of other comment styles are no longer read as Doxygen.
 - `check` keeps the sign of a negative constant used by another one, so `const FIRST: i32 = LOW` gives -5 (by @SuNeK9).

@@ -60,7 +60,7 @@ In published bindings, `check` found and got fixed
 [a packed argument mismatch in bloodmagic](https://github.com/voidfab/bloodmagic/pull/4), and
 [a missing length argument in sherpa-onnx-blood](https://github.com/sankity/sherpa-onnx-blood/pull/1).
 
-It works on 62 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [15,384 functions](#tested).
+It works on 77 libraries, among them SQLite, curl, OpenSSL, SDL and Vulkan: [18,098 functions](#tested).
 
 ## Before you choose
 
@@ -139,11 +139,10 @@ blood-bindgen check HEADER BINDINGS... [--include HEADER] [-I DIR] [-D MACRO] [-
   (repeatable) skips matching declarations, overriding `--only`. Filtering happens before `--allow-unchecked` and
   `--fail-on-unchecked` are evaluated, so a filtered-out incorrect declaration does not fail the check.
 - `--std c23` reads the header as that standard of its language.
-- `check --format text` prints one line per problem instead of JSON. `--format markdown` renders summary and problem
-  tables for PR comments or CI reports. In either format, `-q` / `--quiet` omits the summary and shows only declarations
-  that fail the check. A passing check writes nothing to stdout. JSON output is unchanged.
+- `check --format text` prints one line per problem instead of JSON, and `--format markdown`, tables for a pull request.
+  With `-q` / `--quiet`, both show only declarations that fail the check, and nothing if it passes.
 - `--lib` is the linker name, as in `-lz`. Only `verify --link` checks it: it links a small C program, and says which
-  functions the installed library lacks. `-L` is the folder of the library, if the linker does not find it.
+  functions the installed library lacks: `--exclude` leaves them out. `-L` is its folder, if the linker does not find it.
 - `--pkg-config gobject-2.0` adds the `-I`, `-D` and `--lib` that `pkg-config` gives, and `verify --link` uses its `-L`.
   For a library from Homebrew, add `-I /opt/homebrew/include`, and put
   `macos: Link { ld_flags: ["-L/opt/homebrew/lib"] }` in the `ffi` of your own package.
@@ -164,8 +163,8 @@ replaces the files that it wrote before, with your changes to them. It does not 
 `generate` and `check` run nothing from the header (clang only compiles it). `verify` builds and runs the package in
 `DIR` with C from the header: run it only on a header and a folder that you trust.
 
-Commands print one JSON object on stdout, and messages for people on stderr. The exit code is 0 for success, 1 if the
-bindings are wrong, and 2 for a usage error or an invalid header. Errors have `error`, `details` and `fix`.
+Commands print one JSON object on stdout (not `check --format text`), and messages for people on stderr. Errors have
+`error`, `details` and `fix`. The exit code is 0 for success, 1 for wrong bindings, 2 for a bad command or header.
 
 ## What verify checks
 
@@ -182,7 +181,8 @@ C may keep the address of a struct or a buffer, as zlib does with `z_stream`. Ma
 [zlib](examples/zlib/main.blood) and [libuv](examples/libuv/main.blood) examples do. Do not add them to the generated
 `package.blood`: `verify` then fails, and the next `generate` removes them.
 
-`.None` is NULL. To have C fill a struct, pass a variable: `let s = Option.Some(T.zero())`, then `f(mut s)`.
+`.None` is NULL. To have C fill a struct, pass a variable: `let s = Option.Some(T.zero())`, then `f(mut s)`. If `f`
+takes a `MutPtr<T>` that C does not keep, generate with `--array` and pass `let s = [T.zero()]`.
 
 ## Check bindings written by hand
 
@@ -193,7 +193,7 @@ Constants with the name of a macro or an enumerator are compared by value. `chec
 constant array indexing, and constant struct field access) so those values are compared too; expressions it cannot evaluate are reported in `unchecked`, never guessed. In place of
 a header, `check` also takes a C, C++ (`.cpp`) or Objective-C (`.mm`) file, for the `extern "C"` functions of a shim:
 pass the `-I` that its includes need. The JSON has three lists: `correct`, `incorrect` and `unchecked`, with reasons, files and lines. The exit code is
-1 only if something is incorrect: read `unchecked` too. A correct entry says that the types agree, not who frees a
+1 only if something is incorrect, unless you pass `--fail-on-unchecked`: read `unchecked` too. A correct entry says that the types agree, not who frees a
 pointer or how long a buffer lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
 
 ### In a pull request
@@ -210,17 +210,17 @@ In GitHub Actions, this checks the bindings on each push, and marks what is wron
     warn-on-unchecked: "true"  # optional: emit ::warning annotations
     allow-unchecked: "L.legacy_*"  # optional: space-separated globs to allow
     std: c23  # optional: language standard of the header
-    struct: "Color=enum color"  # optional: space-separated BLOOD=C pairs
+    struct: "'Color=enum color'"  # optional: BLOOD=C pairs, each in quotes if it has a space
 ```
 
-The step also writes `ok`, `correct`, `incorrect`, and `unchecked` to its outputs and to `GITHUB_OUTPUT`.
-It needs no Blood: only clang, which the Ubuntu and macOS machines of GitHub have.
+Its outputs are `ok`, `correct`, `incorrect` and `unchecked`. It needs no Blood: only clang, which the Ubuntu and macOS
+machines of GitHub have.
 
 ## Your own types
 
 C says `void *` or `char *` where you know more. Declare the function again with your type, list its symbol in `ffi`,
-and run `check`. A Blood function needs a symbol (`@c_fn`) before C can call it. In a workspace, run
-`blood run app.main`:
+and run `check`. A Blood function needs a symbol (`@c_fn`) before C can call it. If it has no `needs`, it can
+`provide { sqlite.C, std.Unsafe }` itself. In a workspace, run `blood run app.main`:
 
 ```blood
 // workspace.blood
@@ -309,15 +309,15 @@ $ blood-bindgen generate /usr/include/zlib.h --name zlib --lib z -o zlib \
   `SQLITE_STATIC` does, use C memory or `defer` a use of it.
 - A slice that C writes cannot be NULL, and C does not know its length: pass at least what the function writes. A C
   array type, such as `uuid_t`, is a slice too, and its length is not checked.
-- Inline functions, packed unions and bit-fields directly in a union are left out. A struct or union that
-  cannot be translated still works behind a pointer.
+- `inline` functions that are not `static`, packed unions and bit-fields directly in a union are left out. A struct or
+  union that cannot be translated still works behind a pointer.
 - Plain `char` is `u8` on Linux arm64 and `i8` elsewhere, and `uint64_t` is `CULong` on Linux and `u64` on macOS, as in
   C. Generate the bindings again on each platform.
 - [AGENTS.md](AGENTS.md#details) covers bit-fields, packed structs and addresses kept in structs.
 
 ## Tested
 
-`verify` passes for the 15,384 functions and 1,674 structs that blood-bindgen binds in the 62 libraries of
+`verify` passes for the 18,098 functions and 1,784 structs that blood-bindgen binds in the 77 libraries of
 [tests/libraries.txt](tests/libraries.txt), on Ubuntu 24.04 x86-64 with clang 18.1.3, Blood 0.0.25 and the headers of
 SDL 3.2.0. The CI installs all of them but SDL3.
 

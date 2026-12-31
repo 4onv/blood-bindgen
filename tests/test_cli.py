@@ -8,6 +8,8 @@ import time
 import pytest
 
 from blood_bindgen.cli import Parser, arguments
+from blood_bindgen.header import Reader
+from blood_bindgen.model import Failure
 
 HEADER = """
 #define ANSWER 42
@@ -441,6 +443,7 @@ def test_a_missing_lib_is_mentioned(args, warned, header, tmp_path):
 def test_variadic_must_name_a_function_and_its_types(shape, error, header, tmp_path):
     code, out, _ = cli("generate", header, "--name", "geo", "-o", tmp_path / "out", "--variadic", shape)
     assert (code, out["error"]) == (2, error), out
+    assert ("--allow" in out["fix"]) == ("no variadic" in error), out
 
 
 def test_a_shape_has_the_comment_of_the_function(tmp_path):
@@ -493,8 +496,10 @@ def test_link_finds_what_the_library_lacks(tmp_path):
     assert cli(*generate, cwd=tmp_path)[0] == 0
     code, out, _ = cli("verify", "out", "--link", cwd=tmp_path)
     assert (code, out["error"]) == (1, "the library could not be linked"), out
+    assert "" not in out["details"] and len(set(out["details"])) == len(out["details"]), out
     code, out, _ = cli("verify", "out", "--link", "-L", "lib", cwd=tmp_path)
     assert (code, out["error"], out["details"]) == (1, "the library does not have some functions", ["gone"]), out
+    assert "--exclude" in out["fix"], out
     assert cli(*generate, "--allow", "there", "--allow", "twice", "--allow", "level", cwd=tmp_path)[0] == 0
     code, out, _ = cli("verify", "out", "--link", "-L", "lib", cwd=tmp_path)
     assert (code, out["linked"]) == (0, 4), out
@@ -621,6 +626,28 @@ def test_help_describes_every_argument(command, monkeypatch):
     for names, options in mine:
         assert options.get("help"), names
         assert (options.get("action") == "append") == ("repeatable" in options["help"]), names
+
+
+@pytest.mark.parametrize("given", ["demo/demo.h", "/usr/include/demo/demo.h"])
+def test_a_header_in_another_folder_is_named(given, monkeypatch, tmp_path):
+    header = tmp_path / "x86_64-linux-gnu/demo/demo.h"
+    header.parent.mkdir(parents=True)
+    header.touch()
+    monkeypatch.setattr("blood_bindgen.header.FOLDERS", (str(tmp_path), f"{tmp_path}/*-linux-gnu"))
+    with pytest.raises(Failure) as e:
+        Reader(given, [], [], [], [])
+    assert e.value.fix.endswith(f"such as {header}")
+
+
+def test_functions_of_included_headers_are_mentioned(tmp_path):
+    (tmp_path / "all.h").write_text('#include <stdlib.h>\n#include "easy.h"\nint f(void);\nint again(void);\n')
+    (tmp_path / "easy.h").write_text("int easy_init(void);\nint again(void);\nint easy_exit(void);\n")
+    generate = ("generate", tmp_path / "all.h", "--name", "x", "--lib", "x", "--dry-run")
+    code, out, r = cli(*generate)
+    assert (code, out["functions"]) == (0, 2)
+    some = "2 functions, such as easy_init, are in headers that this one includes"
+    assert r.stderr == f"blood-bindgen: {some}: bind them by name with --allow\n"
+    assert cli(*generate, "--allow", "f")[2].stderr == cli(*generate, "--exclude", "easy_*")[2].stderr == ""
 
 
 def test_a_missing_header_suggests_pkg_config(tmp_path):

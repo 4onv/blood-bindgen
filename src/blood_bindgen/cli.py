@@ -179,6 +179,9 @@ def generate(a) -> dict:
     for pattern in dict.fromkeys(a.exclude):
         if pattern not in reader.excluded_used:
             print(f"blood-bindgen: --exclude {pattern!r} matches nothing", file=sys.stderr)
+    if left_out := reader.left_out():
+        some = f"{len(left_out)} functions, such as {left_out[0]}, are in headers that this one includes"
+        print(f"blood-bindgen: {some}: bind them by name with --allow", file=sys.stderr)
     if not a.lib and lib.functions:
         print("blood-bindgen: no --lib, so the package links no library (only libc is there)", file=sys.stderr)
     files, report = blood.package(a.name, reader.header, reader.cflags, a.lib, lib)

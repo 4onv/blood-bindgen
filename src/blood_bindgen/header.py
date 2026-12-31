@@ -2,6 +2,7 @@
 
 import contextlib
 import fnmatch
+import glob
 import os
 import re
 import subprocess
@@ -108,6 +109,16 @@ def shapes(variadic: list[str]) -> dict[str, list[tuple]]:
     return found
 
 
+# Where libraries put their headers. Debian keeps some, like curl's, in a folder of the processor.
+FOLDERS = ("/usr/include", "/usr/include/*-linux-gnu", "/usr/local/include", "/opt/homebrew/include")
+
+
+def elsewhere(header: str) -> str | None:
+    """The same header in another of FOLDERS, for `zlib.h` or `/usr/include/curl/curl.h`."""
+    name = header.removeprefix("/usr/include/").lstrip("/")
+    return next((p for d in FOLDERS for p in sorted(glob.glob(f"{d}/{glob.escape(name)}")) if os.path.isfile(p)), None)
+
+
 class Reader:
     def __init__(
         self,
@@ -123,9 +134,8 @@ class Reader:
         exclude: list[str] = (),
     ):
         if not os.path.isfile(header):
-            raise Failure(
-                "header not found", "pass the path of an existing C header, such as /usr/include/zlib.h", [header]
-            )
+            fix = "pass the path of an existing C header, such as " + (elsewhere(header) or "/usr/include/zlib.h")
+            raise Failure("header not found", fix, [header])
         # Absolute, because the C probes are compiled from other folders.
         self.header = os.path.abspath(header)
         # Both go inside `#include "..."`, where a quote would end the name and include another file.
@@ -237,6 +247,17 @@ class Reader:
             self.used.update(found)
             return bool(found)
         return c.location.file is not None and c.location.file.name == self.header
+
+    def left_out(self) -> list[str]:
+        """Without --allow: the functions of the headers of the same library that this one includes."""
+        folder, name = os.path.split(self.header)
+        if any(fnmatch.fnmatchcase(folder, d) for d in FOLDERS) or folder.endswith("/usr/include"):
+            folder = os.path.join(folder, os.path.splitext(name)[0])  # the rest there is of other libraries
+        functions = [c for c in self.top if c.kind == K.FUNCTION_DECL and c.location.file]
+        bound = {c.spelling for c in functions if self.allowed(c)}
+        near = dict.fromkeys(c.spelling for c in functions if c.location.file.name.startswith(folder + os.sep))
+        skipped = [n for n in near if n not in bound and not any(fnmatch.fnmatchcase(n, p) for p in self.exclude)]
+        return [] if self.allow else skipped
 
     def declared(self, cursor):
         """Every global name, including the tags and constants declared inside records."""
@@ -714,10 +735,16 @@ class Reader:
         for c in variables:
             self.variable(c)
         if unused := [x for x in self.shapes if x not in self.matched]:
-            raise Failure("no variadic function for --variadic", "write its name as in the header", unused)
+            fix = "write its name as in the header, and pass it to --allow too if an included header declares it"
+            raise Failure("no variadic function for --variadic", fix, unused)
         if unused := [x for x, _ in self.overrides if x not in self.matched]:
             fix = "write function.parameter as in bindings.blood, without r#; * matches any text"
-            raise Failure("no parameter matches --pointer or --array", fix, unused)
+            wanted = [x.rpartition(".")[0] for x in unused]
+            for f in self.lib.functions:
+                given = [p.name for p in f.params if p.how not in ("value", "move")]
+                if given and any(fnmatch.fnmatchcase(f.name, x) for x in wanted):
+                    unused.append(f"the pointers of {f.name} are {', '.join(given)}")
+            raise Failure("no parameter matches --pointer or --array", fix, unused[:10])
         self.compile_wrappers()
         self.constants(macros, seen)
         lib = self.lib

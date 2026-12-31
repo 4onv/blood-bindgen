@@ -369,3 +369,18 @@ def test_action_yml_declares_new_inputs_and_outputs():
     assert "id: check" in text
     for name in ("ok", "correct", "incorrect", "unchecked"):
         assert f"steps.check.outputs.{name}" in text, name
+
+
+def test_the_example_of_the_readme(tmp_path):
+    example = (ROOT / "README.md").read_text().split("```yaml\n")[1].split("```")[0].split("with:\n")[1]
+    given = {k: v.strip('"') for k, v in re.findall(r"^    ([\w-]+): (\".*?\"|[^#\n]*[^#\s])", example, re.M)}
+    assert all(f"\n  {k}:\n" in (ROOT / "action.yml").read_text() for k in given)
+    (tmp_path / "native").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "native/shim.h").write_text("enum color { RED };\nvoid paint(enum color c);\n")
+    (tmp_path / "src/x.blood").write_text(
+        "@repr(u32)\nenum Color { Red = 0 }\nextern service L {\n    fn paint(c: Color)\n    fn legacy_f()\n}\n"
+    )
+    env = {k.upper().replace("-", "_"): v for k, v in given.items()}
+    code, lines = step(tmp_path, env["BINDINGS"], env["ARGS"], env)
+    assert code == 0 and lines[-1] == "2 correct, 0 incorrect, 1 unchecked", lines

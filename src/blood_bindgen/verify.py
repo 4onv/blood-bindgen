@@ -153,10 +153,14 @@ def link(header: str, cflags: list[str], libs: list[str], folders: list[str], li
         return len(names)
     if absent := sorted({a or b for a, b in MISSING.findall(stderr)}):
         more = [f"and {len(absent) - 20} more"] if len(absent) > 20 else []
-        fix = "pass the header of the installed version, or generate again with each --lib that it needs"
+        fix = (
+            "if you do not need them, generate again with --exclude; otherwise pass the header of the installed "
+            "version, or each --lib that it needs"
+        )
         raise Failure("the library does not have some functions", fix, absent[:20] + more, code=1)
-    fix = "install the library, pass its folder with -L, or generate again with the right --lib"
-    raise Failure("the library could not be linked", fix, stderr.strip().splitlines()[-10:], code=1)
+    fix = "install the library, pass its folder with -L, or generate again with the right --lib, as z for libz.so"
+    lines = list(dict.fromkeys(filter(None, stderr.splitlines())))  # both programs may say the same
+    raise Failure("the library could not be linked", fix, lines[-10:], code=1)
 
 
 def compare(text: str, head: str, name: str, header: str, cflags: list[str], lib: Library):

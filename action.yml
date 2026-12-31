@@ -33,7 +33,7 @@ inputs:
     description: Language standard of the header, such as c++20 or c23 (passed as --std)
     default: ""
   struct:
-    description: Space-separated BLOOD=C pairs to confirm a guessed struct pairing (passed as --struct)
+    description: Space-separated BLOOD=C pairs, quoted if they have a space, to confirm a guessed pairing (passed as --struct)
     default: ""
 outputs:
   ok:

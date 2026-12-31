@@ -99,6 +99,11 @@ def test_every_reason_is_in_the_table():
     assert {re.sub(r"\{.+?\}", "NAME", why) for why in found} == set(re.findall(r"`(.+?)`", "".join(rows)))
 
 
+def test_the_number_of_libraries():
+    lines = (ROOT / "tests/libraries.txt").read_text().splitlines()
+    assert set(re.findall(r"(\d+) libraries", README)) == {str(sum(not x.startswith("#") for x in lines))}
+
+
 def test_links_to_headings_exist():
     anchors = {re.sub(r"[^\w -]", "", h).lower().replace(" ", "-") for h in re.findall(r"^#+ (.+)$", README, re.M)}
     assert set(re.findall(r"\]\(#([^)]+)\)", README)) <= anchors

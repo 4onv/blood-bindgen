@@ -39,7 +39,7 @@ def test_a_pattern_that_matches_nothing_is_an_error(tmp_path):
     code, out, _ = cli("generate", "o.h", "--name", "o", "--pointer", "stop.*", "-o", "out", cwd=tmp_path)
     assert (code, out["details"]) == (2, ["stop.*"])
     code, out, _ = cli("generate", "o.h", "--name", "o", "--array", "put.size", "-o", "out", cwd=tmp_path)
-    assert code == 2, out
+    assert (code, out["details"]) == (2, ["put.size", "the pointers of put are text"]), out
     (tmp_path / "o.h").write_text("struct opaque;\nvoid f(struct opaque *a);\n")
     code, out, _ = cli("generate", "o.h", "--name", "o", "--array", "f.a", "-o", "out", cwd=tmp_path)
     assert (code, out["error"], out["details"]) == (2, "--pointer or --array cannot apply here", ["f.a"]), out
