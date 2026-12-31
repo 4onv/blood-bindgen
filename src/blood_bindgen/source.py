@@ -1959,7 +1959,14 @@ def _match_arms(tokens: list[str]) -> list[tuple[list[str], list[str]]] | None:
         if last < 0:
             return None
         start = last - 1 if last > 0 and tokens[last - 1] in ("-", "+") else last
+        while start > 0 and tokens[start - 1] == "|":
+            last = start - 2
+            if last < 0 or tokens[last] in ("|", ",", ">"):
+                return None
+            start = last - 1 if last > 0 and tokens[last - 1] in ("-", "+") else last
         starts.append(start)
+    if starts[0] != 0:
+        return None
     arms: list[tuple[list[str], list[str]]] = []
     for k, arrow in enumerate(arrows):
         end = starts[k + 1] if k + 1 < len(arrows) else len(tokens)
@@ -1973,6 +1980,17 @@ def _match_arms(tokens: list[str]) -> list[tuple[list[str], list[str]]] | None:
             return None
         arms.append((pattern, expr))
     return arms
+
+
+def _split_or_pattern(tokens: list[str]) -> list[list[str]]:
+    """Split an arm's pattern into its alternatives (`1i32 | 2i32`)."""
+    alternatives: list[list[str]] = [[]]
+    for tok in tokens:
+        if tok == "|":
+            alternatives.append([])
+        else:
+            alternatives[-1].append(tok)
+    return alternatives
 
 
 def _match_chosen(tokens: list[str]) -> list[str] | None:
@@ -2031,7 +2049,8 @@ def _match_chosen(tokens: list[str]) -> list[str] | None:
     if arms is None:
         return None
     cases: dict[object, list[str]] = {}
-    for pattern, expr in arms:
+    alternatives = [(pattern, expr) for alts, expr in arms for pattern in _split_or_pattern(alts)]
+    for pattern, expr in alternatives:
         if pattern == ["_"]:
             key: object = None
         elif cond_bool is not None:
