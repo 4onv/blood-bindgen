@@ -180,7 +180,9 @@ def doc(lib: Library, *key: str, indent: str = "") -> str:
 
 def omission(c) -> str | None:
     """Why a constant cannot be written in Blood."""
-    return unwritable(c.name) or ("string that is not UTF-8" if constant_value(c) is None else None)
+    if why := unwritable(c.name):
+        return why
+    return "string that is not UTF-8" if constant_value(c) is None else None
 
 
 def declaration_of_constant(lib, c) -> str:

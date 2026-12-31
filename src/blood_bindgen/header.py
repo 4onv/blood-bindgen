@@ -567,7 +567,7 @@ class Reader:
                 continue
             width = INTS.get(t.get_canonical().kind)
             if not width:
-                self.skip(e, f"type {t.spelling}", kind="enum")
+                self.skip(e, Skip(f"type {t.spelling}"), kind="enum")
                 continue
             # Not `enum_value`: libclang may be another version than clang, which `__clang_major__` tells.
             macros[name] = e  # the declaration behind each value, including the enum constants
@@ -577,11 +577,11 @@ class Reader:
             if name not in defined or name in widths or name in self.seen:  # a macro may shadow a real function
                 continue
             if function_like(macro):
-                self.skip(macro, "function-like macro", kind="macro")
+                self.skip(macro, Skip("function-like macro"), kind="macro")
             elif len(list(macro.get_tokens())) == 1:
                 continue
             elif not balanced(name, self.macros, brackets):
-                self.skip(macro, "not a value", kind="macro")  # it would break the lines after it in C
+                self.skip(macro, Skip("not a value"), kind="macro")  # it would break the lines after it in C
             else:
                 values.append(name)
         constants, rejected = probes.evaluate_constants(self.header, self.cflags, values)
@@ -667,16 +667,16 @@ class Reader:
         self.drop(gone, "a macro replaces the name")
         self.drop(wrap.rejected(self.header, self.cflags, self.lib.functions), "C cannot compile the wrapper")
 
-    def variants(self, f: Function) -> list[Function]:
+    def variants(self, f: Function, c) -> list[Function]:
         """One function for each shape of the call that the user wants: Blood declares the arguments after `...`."""
         found = []
         for shape in self.shapes[f.name]:
             name = "_".join([f.name, *shape])
             if name in self.taken or any(x.name == name for x in self.lib.functions):
-                self.skip(self.seen[f.name], "the name is taken", name)
+                self.skip(c, Skip("the name is taken"), name)
                 continue
             if names.unwritable(name):
-                self.skip(self.seen[f.name], "symbol that Blood cannot write", name)
+                self.skip(c, Skip("symbol that Blood cannot write"), name)
                 continue
             used = {p.name for p in f.params}
             more = names.unique([f"arg{i}" for i in range(len(shape))], used)
@@ -711,6 +711,7 @@ class Reader:
     def read(self, docs: bool = True) -> Library:
         if self.language != "c":
             raise Failure("not a C header", "only `check` reads C++ and Objective-C", [self.header])
+        lib = self.lib
         self.seen, macros, variables = {}, {}, []
         for c in self.top:
             name = c.spelling
@@ -730,18 +731,17 @@ class Reader:
                     elif name in self.shapes:
                         raise Failure("--variadic cannot apply here", "the function has no `...`", [name])
                     reasons = (
-                        ("variadic", variadic and name not in self.shapes),
-                        ("inline", not static and c.get_definition()),
+                        (Skip("variadic"), variadic and name not in self.shapes),
+                        (Skip("inline"), not static and c.get_definition()),
                         # The library does not export a hidden one.
-                        ("hidden symbol", not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1),
-                        ("unavailable", c.availability == cindex.AvailabilityKind.NOT_AVAILABLE),
-                        ("Blood has its own function with this symbol", not static and symbol in names.RUNTIME),
-                        ("calling convention", not static and not c_convention(c.type.get_canonical())),
-                        ("symbol without the _ prefix", symbol is None),
+                        (Skip("hidden symbol"), not static and cindex.conf.lib.clang_getCursorVisibility(c) == 1),
+                        (Skip("unavailable"), c.availability == cindex.AvailabilityKind.NOT_AVAILABLE),
+                        (Skip("Blood has its own function with this symbol"), not static and symbol in names.RUNTIME),
+                        (Skip("calling convention"), not static and not c_convention(c.type.get_canonical())),
+                        (Skip("symbol without the _ prefix"), symbol is None),
                     )
-                    for why, holds in reasons:
-                        if holds:
-                            raise Skip(why)
+                    if why := next((why for why, holds in reasons if holds), None):
+                        raise why
                     d = c.get_definition() if static else c  # a prototype may leave the parameters unnamed
                     f = Function(name, symbol, pointers.params(self, d), self.result(c.result_type))
                     arguments = list(d.get_arguments())
@@ -760,7 +760,7 @@ class Reader:
                     # `__asm__` can give any string; Blood takes less, and a quote would end the literal.
                     if names.unwritable(name) or not re.fullmatch(r"[A-Za-z_][\w.]*", f.symbol, re.ASCII):
                         raise Skip("symbol that Blood cannot write")
-                    self.lib.functions += self.variants(f) if name in self.shapes else [f]
+                    lib.functions += self.variants(f, c) if name in self.shapes else [f]
                 elif (tag and c.is_definition()) or (
                     c.kind == K.TYPEDEF_DECL
                     and c.underlying_typedef_type.get_canonical().kind == T.RECORD
@@ -784,19 +784,18 @@ class Reader:
         if unused := [x for x, _ in self.overrides if x not in self.matched]:
             fix = "write function.parameter as in bindings.blood, without r#; * matches any text"
             wanted = [x.rpartition(".")[0] for x in unused]
-            for f in self.lib.functions:
+            for f in lib.functions:
                 given = [p.name for p in f.params if p.how not in ("value", "move")]
                 if given and any(fnmatch.fnmatchcase(f.name, x) for x in wanted):
                     unused.append(f"the pointers of {f.name} are {', '.join(given)}")
             raise Failure("no parameter matches --pointer or --array", fix, unused[:10])
         self.compile_wrappers()
         # Not the names of macros: `(f)` would be what `#define f g` says.
-        plain = [f for f in self.lib.functions if not (f.body or f.variadic or f.name in self.lib.macros)]
+        plain = [f for f in lib.functions if not (f.body or f.variadic or f.name in lib.macros)]
         test = "sizeof(&({x}))"  # an overloaded function has no one address
         usable = set(probes.compiling(self.header, self.cflags, [f.name for f in plain], test))
         self.drop([f for f in plain if f.name not in usable], "name that C cannot refer to")
         self.constants(macros)
-        lib = self.lib
         used = names.reserved(self.taken) | {*lib.structs, *lib.opaque}  # types come first
         for c, blood in zip(lib.constants, names.unique([c.name for c in lib.constants], used), strict=True):
             c.blood = blood
@@ -815,4 +814,4 @@ class Reader:
                     lib.docs["function", f.name] = f"{doc}\n{extra}" if doc else extra
                 if f.variadic and (doc := lib.docs.get(("function", f.variadic))):
                     lib.docs["function", f.name] = doc
-        return self.lib
+        return lib
