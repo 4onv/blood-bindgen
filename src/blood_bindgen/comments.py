@@ -1,11 +1,12 @@
 """Which comment documents which declaration: a missing one is better than a wrong one."""
 
 import bisect
+import ctypes
 import re
 import textwrap
 from collections import Counter, defaultdict
 
-from clang.cindex import AvailabilityKind
+from clang import cindex
 from clang.cindex import CursorKind as K
 
 # Strings and numbers are matched so that a `//` in one, or the `'` of `1'000`, does not hide a comment.
@@ -589,18 +590,25 @@ def describe(source: Source, cursor, kind: str) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def deprecation_message(cursor) -> str:
+    # Ask clang for the message after macro expansion and string concatenation.
+    message = cindex._CXString()
+    cindex.conf.lib.clang_getCursorPlatformAvailability(cursor, None, ctypes.byref(message), None, None, None, 0)
+    return printable(cindex._CXString.from_result(message) or "").lstrip()
+
+
 def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[str], records: dict) -> dict[tuple, str]:
     """{(kind, name) or ("field", struct, field): text}, for the functions, constants and structs in `names`."""
     sources: dict[str, Source] = {}
     docs: dict[tuple, str] = {}
-    deprecated: set[tuple] = set()
+    deprecated: dict[tuple, str] = {}
 
     def add(key: tuple, cursor, kind: str):
         file = cursor.extent.start.file
         if not file or key[1] not in names:
             return
-        if cursor.availability == AvailabilityKind.DEPRECATED:
-            deprecated.add(key)
+        if cursor.availability == cindex.AvailabilityKind.DEPRECATED and not deprecated.get(key):
+            deprecated[key] = deprecation_message(cursor)
         if key in docs:
             return
         if file.name not in sources:
@@ -646,9 +654,15 @@ def collect(tu, typedefs: dict[str, str], fields: dict[int, tuple], names: set[s
     markers = Counter(v for k, v in docs.items() if k[0] == "function" and " " not in v)
     found = {k: v for k, v in docs.items() if k[0] != "function" or markers[v] < 3}
     # Add the note after filtering so three deprecated functions do not lose it as a build marker.
-    for key in sorted(deprecated):
+    for key, message in sorted(deprecated.items()):
         doc = found.get(key, "")
-        if "Deprecated:" in doc or any(line.startswith("Deprecated.") for line in doc.splitlines()):
+        lines = doc.splitlines()
+        note = f"Deprecated: {message}" if message else "Deprecated."
+        if "Deprecated:" in doc or any(line.startswith("Deprecated.") and line != "Deprecated." for line in lines):
             continue
-        found[key] = f"{doc}\nDeprecated." if doc else "Deprecated."
+        if "Deprecated." in lines:
+            lines[lines.index("Deprecated.")] = note
+        else:
+            lines.append(note)
+        found[key] = "\n".join(lines)
     return found

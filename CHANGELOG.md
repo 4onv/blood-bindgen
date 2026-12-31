@@ -5,6 +5,7 @@
 - Internal: the reader of C headers has one skip path and `check` one callback comparator; no output changes.
 - A test fails if the source of `src` grows in lines or tokens; `.github/size.json` is the ceiling.
 - Internal: `verify` writes its temporary packages with one helper; no output changes.
+- `generate` keeps the message from a C `deprecated` attribute in the Blood documentation (by @mmelika).
 - `check` fails with a usage error when an `--only` pattern matches nothing (by @Kummorrii).
 - Internal: one compiler for constants of C and C++, one cursor walk and one filter in `check`; no bindings change.
 - `check` reports the same constant mismatch for relative and absolute `--include` paths (by @mmelika).
