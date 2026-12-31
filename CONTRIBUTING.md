@@ -82,3 +82,4 @@ To add a library, add a line to `tests/libraries.txt` and its package to `tests/
 - Every fix has a test that fails without it.
 - The same input gives the same output, byte for byte.
 - One change per pull request.
+- Keep `src/` from growing without need: `tests/test_size.py` enforces the ceiling in `.github/size.json`; lower it when you simplify code.
