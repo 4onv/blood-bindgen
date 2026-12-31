@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.4
 
 - `check` evaluates `.len()` on fixed-size constant arrays and inline array literals (by @SuNeK9).
 - `check` evaluates nested `std.num.min`/`max`/`clamp` calls in constant expressions.
