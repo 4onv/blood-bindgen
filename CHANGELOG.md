@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The tests run in parallel with `pytest -n auto`, and the CI fails when it skips a test that it expects to run.
 - `tests/test_oracle.py` checks the values of constants against Blood 0.0.25.
 - `generate` says how many functions are in headers that the given one includes, and so are not bound without `--allow`.
 - "header not found" names the header if it is in another folder, such as `/usr/include/x86_64-linux-gnu`.

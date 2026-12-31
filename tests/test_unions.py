@@ -101,14 +101,15 @@ def generate(tmp_path):
     (tmp_path / "unions.h").write_text(HEADER)
     code, out, _ = cli("generate", "unions.h", "--name", "unions", "-o", "out", cwd=tmp_path)
     assert (code, out["skipped"]) == (0, {}), out
-    code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 0, out
     return tmp_path / "out"
 
 
 @needs_blood
 def test_union_calls(tmp_path):
-    blood_test(generate(tmp_path), "unions", HEADER, SOURCE, TESTS)
+    package = generate(tmp_path)
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+    blood_test(package, "unions", HEADER, SOURCE, TESTS)
 
 
 @needs_blood

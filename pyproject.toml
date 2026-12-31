@@ -23,7 +23,7 @@ Repository = "https://github.com/DiegoCraft26/blood-bindgen"
 Changelog = "https://github.com/DiegoCraft26/blood-bindgen/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-test = ["pytest"]
+test = ["pytest", "pytest-xdist"]
 
 [project.scripts]
 blood-bindgen = "blood_bindgen.cli:main"
@@ -33,6 +33,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["blood: it runs Blood"]
 
 [tool.ruff]
 line-length = 120

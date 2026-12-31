@@ -354,6 +354,7 @@ def test_verify_rejects_a_wrong_accessor(tmp_path, old, new):
     assert (code, out["error"]) == (1, "struct layouts differ from C"), out
 
 
+@needs_blood
 def test_verify_tells_apart_what_blood_refuses(tmp_path):
     (tmp_path / "s.h").write_text("struct s { int a; };\nint f(struct s *x);\n")
     code, out, _ = cli("generate", "s.h", "--name", "case", "-o", "out", cwd=tmp_path)

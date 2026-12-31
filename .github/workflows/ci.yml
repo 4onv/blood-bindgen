@@ -19,7 +19,7 @@ concurrency:
 jobs:
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40  # it takes 10 to 20; a test that hangs would hold the machine for 6 hours
+    timeout-minutes: 20  # a test that hangs would hold the machine for 6 hours
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +47,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood --version
       - run: pip install '.[test]'
-      - run: pytest -rs
+      - run: pytest -rs -n auto --fail-on-skip
       - run: pip install ruff && ruff check . && ruff format --check .
 
   action:
@@ -84,7 +84,7 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood --version
       - run: pip install '.[test]'
-      - run: pytest -rs
+      - run: pytest -rs -n auto
 
   latest-blood:
     # Early warning only: it never runs on a push or a pull request, so it blocks nothing. A failure must turn the
@@ -105,4 +105,4 @@ jobs:
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood --version
       - run: pip install '.[test]'
-      - run: pytest -rs
+      - run: pytest -rs -n auto --fail-on-skip

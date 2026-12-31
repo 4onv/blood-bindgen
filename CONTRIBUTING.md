@@ -20,11 +20,14 @@ Without it, install git, clang and [Blood](README.md#install) 0.0.25. On Ubuntu 
 git clone https://github.com/DiegoCraft26/blood-bindgen && cd blood-bindgen
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e '.[test]' ruff
-pytest -rs
+pytest -rs -n auto
 ruff check . && ruff format --check .  # the CI runs it too
 ```
 
-Tests that need Blood or a system library are skipped if it is missing. A skipped test is not a pass.
+`pytest -n auto -m "not blood"` runs most of the tests in under a minute. It needs clang, but not Blood.
+
+Tests that need Blood or a system library are skipped if it is missing. A skipped test is not a pass: the CI fails if
+it skips one that `tests/conftest.py` does not expect.
 
 `pytest tests/test_comments.py` needs only Python. If you cannot run them all, open the
 pull request anyway and say so: the CI runs them on Linux. macOS is tested once a day and before each release.

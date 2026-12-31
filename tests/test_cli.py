@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -7,7 +9,7 @@ import time
 
 import pytest
 
-from blood_bindgen.cli import Parser, arguments
+from blood_bindgen.cli import Parser, arguments, main
 from blood_bindgen.header import Reader
 from blood_bindgen.model import Failure
 
@@ -20,22 +22,36 @@ int move_point(point *p, const char *why, long delta);
 point origin(void);
 void log_all(const char *fmt, ...);
 """
+WRAPPED = """extern int counter; extern int other;
+static inline int add(int a, int b) { return a - b; }
+int (*pick(void))(int);
+"""
 
 # What `verify` says, by the check that fails.
 LAYOUTS, REJECTED = "struct layouts differ from C", "Blood rejects the bindings"
 SIGNATURES, EDITED = "function signatures differ from C", "the package is not what generate writes"
 
-needs_blood = pytest.mark.skipif(shutil.which("blood") is None, reason="blood is not on PATH")
+
+def needs_blood(test):
+    """Skipped without Blood, and left out by `-m "not blood"`."""
+    return pytest.mark.blood(pytest.mark.skipif(shutil.which("blood") is None, reason="blood is not on PATH")(test))
 
 
 def cli(*args, env=None, cwd=None):
-    r = subprocess.run(
-        [sys.executable, "-m", "blood_bindgen", *map(str, args)],
-        capture_output=True,
-        text=True,
-        env={**os.environ, **(env or {})},
-        cwd=cwd,
-    )
+    """Runs a command in this process, because starting Python takes longer than most tests. With `env`, even an empty
+    one, the command gets a process of its own."""
+    args = [str(a) for a in args]
+    if env is None:
+        out, err = io.StringIO(), io.StringIO()
+        streams = contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)
+        with contextlib.chdir(cwd or "."), streams[0], streams[1], pytest.raises(SystemExit) as e:
+            main(args)
+        if e.value.code == 130:  # Ctrl-C is for pytest
+            raise KeyboardInterrupt
+        r = subprocess.CompletedProcess(args, e.value.code, out.getvalue(), err.getvalue())
+    else:
+        command = [sys.executable, "-m", "blood_bindgen", *args]
+        r = subprocess.run(command, capture_output=True, text=True, env={**os.environ, **env}, cwd=cwd)
     return r.returncode, json.loads(r.stdout), r  # stdout must be exactly one JSON value
 
 
@@ -164,6 +180,16 @@ def test_verify_with_include_and_define(tmp_path):
 
 
 @needs_blood
+def test_verify_accepts_what_generate_writes(header, tmp_path):
+    cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
+    code, out, _ = cli("verify", tmp_path / "out")
+    assert (code, out) == (0, {"ok": True, "structs_checked": 1, "functions_checked": 2})
+    generated(WRAPPED, tmp_path, "--wrap", "--name", "w")
+    code, out, _ = cli("verify", "out", cwd=tmp_path)
+    assert code == 0, out
+
+
+@needs_blood
 @pytest.mark.parametrize(
     "good, bad, error",
     [
@@ -181,8 +207,6 @@ def test_verify_with_include_and_define(tmp_path):
 )
 def test_verify_rejects_a_wrong_binding(good, bad, error, header, tmp_path):
     cli("generate", header, "--name", "geo", "-o", tmp_path / "out")
-    code, out, _ = cli("verify", tmp_path / "out")
-    assert (code, out) == (0, {"ok": True, "structs_checked": 1, "functions_checked": 2})
     edit(tmp_path / "out/src/bindings.blood", good, bad)
     code, out, _ = cli("verify", tmp_path / "out")
     assert (code, out["error"]) == (1, error) and out["details"] and out["fix"], out
@@ -201,13 +225,7 @@ def test_verify_rejects_a_wrong_binding(good, bad, error, header, tmp_path):
     ids=["variable", "arguments", "symbol", "callback", "not compiled"],
 )
 def test_verify_rejects_a_wrong_wrapper(file, good, bad, error, tmp_path):
-    source = """extern int counter; extern int other;
-static inline int add(int a, int b) { return a - b; }
-int (*pick(void))(int);
-"""
-    generated(source, tmp_path, "--wrap", "--name", "w")
-    code, out, _ = cli("verify", "out", cwd=tmp_path)
-    assert code == 0, out
+    generated(WRAPPED, tmp_path, "--wrap", "--name", "w")
     edit(tmp_path / "out" / file, good, bad)
     code, out, _ = cli("verify", "out", cwd=tmp_path)
     assert (code, out["error"]) == (1, error) and out["details"] and out["fix"], out

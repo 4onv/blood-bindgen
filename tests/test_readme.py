@@ -31,7 +31,7 @@ def run(command: str, folder) -> dict:
         command = command.replace(path[0], str(find(path[1])))
     program, *args = shlex.split(command)
     assert program == "blood-bindgen", command
-    code, out, _ = cli(*args, cwd=folder)
+    code, out, _ = cli(*args, cwd=folder, env={})
     assert (code, out["ok"]) == (0, True), out
     return out
 
