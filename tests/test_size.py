@@ -7,8 +7,15 @@ import tokenize
 
 SRC = pathlib.Path(__file__).parent.parent / "src/blood_bindgen"
 PUNCT = {"(", ")", "[", "]", "{", "}", ","}
-SKIP = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER,
-        tokenize.ENCODING}
+SKIP = {
+    tokenize.COMMENT,
+    tokenize.NL,
+    tokenize.NEWLINE,
+    tokenize.INDENT,
+    tokenize.DEDENT,
+    tokenize.ENDMARKER,
+    tokenize.ENCODING,
+}
 
 
 def tokens(path: pathlib.Path) -> int:
