@@ -8,6 +8,7 @@
 - `check` leaves guarded `match` constants unchecked instead of using the last token of a guard as the pattern (by @jamalstingray).
 - `check` evaluates `match` arms with or-patterns like `1i32 | 2i32 => 1` (by @sar-kaar).
 - Keep surrounding text and Markdown code spans when dropping inline Doxygen raw-format blocks such as `@htmlonly` (by @jamalstingray).
+- `check` evaluates fields of named tuple constants such as `T.0` and `T.1` (by @mmelika).
 
 ## 0.6.5
 
