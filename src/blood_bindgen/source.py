@@ -298,69 +298,68 @@ def service(t: Tokens, name: str) -> list[Function]:
     return found
 
 
-def struct(t: Tokens, name: str, layout: str) -> Struct:
-    s = Struct(name, layout, [])
+class Uncompared(Exception):
+    """Why a declaration that can be read is not compared."""
+
+
+def member(body: Tokens, s: Struct):
+    while body.peek() in ("pub", "priv"):
+        s.private |= body.take() == "priv"
+    name = body.take().removeprefix("r#")
+    body.take(":")
+    s.fields.append((name, body.type()))
+    if body.accept("="):
+        body.value()
+
+
+def variant(body: Tokens, e: Enum):
+    while body.peek().startswith("@"):
+        body.take()
+        if body.accept("("):
+            body.block()
+    name = body.take().removeprefix("r#")
+    if body.peek() in ("(", "{"):
+        raise Uncompared("enum has payload variants")
+    value = e.variants[-1][1] + 1 if e.variants else 0
+    if body.accept("="):
+        found = evaluated(body, Type(next((x for x in e.repr.split() if x in BITS), "i64")))
+        if not found:
+            raise Uncompared(f"variant {name} has a non-literal discriminant")
+        value = found.data
+    e.variants.append((name, value))
+
+
+# keyword -> (its class, what reads one item of the body, how messages call the items, what it is without a body)
+COMPOSITES = {
+    "struct": (Struct, member, "fields", "not a struct with named fields"),
+    "enum": (Enum, variant, "variants", "not an enum with variants"),
+}
+
+
+def composite(t: Tokens, keyword: str, layout: str) -> Struct | Enum:
+    """The struct or enum whose name comes next."""
+    kind, read_item, items, bare = COMPOSITES[keyword]
+    at = t.place()
+    name = f"{t.space}.{t.take()}".replace("r#", "")
+    found = kind(t.labels.get(name, name), layout, [], at=at)
     if t.accept("<"):
-        s.problem = "generic struct"
+        found.problem = f"generic {keyword}"
         while t.take() != ">":
             pass
     if not t.accept("{"):
-        s.problem = "not a struct with named fields"
-        return s
+        found.problem = bare
+        return found
     body = Tokens("", t.labels, space=t.space)
     body.items = [*t.block(), "}"]
     try:
         while not body.accept("}"):
-            while body.peek() in ("pub", "priv"):
-                s.private |= body.take() == "priv"
-            field = body.take().removeprefix("r#")
-            body.take(":")
-            s.fields.append((field, body.type()))
-            if body.accept("="):
-                body.value()
+            read_item(body, found)
             body.accept(",")
+    except Uncompared as e:
+        found.problem = str(e)
     except Unreadable as e:
-        s.problem = f"could not read the fields: {e}"
-    return s
-
-
-def enum(t: Tokens, name: str, layout: str) -> Enum:
-    e = Enum(name, layout, [])
-    if t.accept("<"):
-        e.problem = "generic enum"
-        while t.take() != ">":
-            pass
-    if not t.accept("{"):
-        e.problem = "not an enum with variants"
-        return e
-    body = Tokens("", t.labels, space=t.space)
-    body.items = [*t.block(), "}"]
-    next_value = 0
-    try:
-        while not body.accept("}"):
-            while body.peek().startswith("@"):
-                body.take()
-                if body.accept("("):
-                    body.block()
-            variant = body.take().removeprefix("r#")
-            if body.peek() in ("(", "{"):
-                e.problem = "enum has payload variants"
-                return e
-            if body.accept("="):
-                kind = next((x for x in layout.split() if x in BITS), None)
-                found = evaluated(body, Type(kind)) if kind else evaluated(body, Type("i64"))
-                if not found:
-                    e.problem = f"variant {variant} has a non-literal discriminant"
-                    return e
-                value = found.data
-            else:
-                value = next_value
-            e.variants.append((variant, value))
-            next_value = value + 1
-            body.accept(",")
-    except Unreadable as exc:
-        e.problem = f"could not read the variants: {exc}"
-    return e
+        found.problem = f"could not read the {items}: {e}"
+    return found
 
 
 def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct], dict[str, Enum]]:
@@ -402,26 +401,14 @@ def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct
             for f in found:
                 f.problem = INDIRECT if "@indirect" in seen else f.problem
             functions += [] if "off" in seen else found
-        elif token == "struct" and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
-            at = t.place()
-            name = f"{t.space}.{t.take()}".replace("r#", "")
-            s = struct(t, t.labels.get(name, name), layout)
-            s.at = at
-            if "@align" in seen:
-                s.problem = "@align changes its layout"
+        elif token in COMPOSITES and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
+            found, known = composite(t, token, layout), structs if token == "struct" else enums
+            if "@align" in seen and token == "struct":
+                found.problem = "@align changes its layout"
             if "off" not in seen:
-                if structs.get(s.name, s) != s:
-                    s.problem = "declared more than once, with differences"
-                structs[s.name] = s
-        elif token == "enum" and re.fullmatch(r"[A-Za-z_r][\w.#]*", t.peek()):
-            at = t.place()
-            name = f"{t.space}.{t.take()}".replace("r#", "")
-            e = enum(t, t.labels.get(name, name), layout)
-            e.at = at
-            if "off" not in seen:
-                if enums.get(e.name, e) != e:
-                    e.problem = "declared more than once, with differences"
-                enums[e.name] = e
+                if known.get(found.name, found) != found:
+                    found.problem = "declared more than once, with differences"
+                known[found.name] = found
         layout, seen = "", set()
 
 

@@ -1,11 +1,9 @@
 """Compare the constants of Blood files with the macros and enumerators of a C header."""
 
 import math
-import os
 import pathlib
 import re
 import struct
-import tempfile
 from dataclasses import replace
 
 from clang import cindex
@@ -76,44 +74,11 @@ static void bindgen_one(bool) {}
 """
 
 
-def compile_cpp(reader: Reader, exprs: list[str], macro: str, moved: bool = False) -> dict:
-    """As `probes.compile_constants`, in the C++ of the file. What fails is left out."""
-    head = f'#include "{reader.header}"\n{CPP}'
-    epoch = "86401" if os.environ.get("SOURCE_DATE_EPOCH") == "0" else "0"
-    env = {**os.environ, "SOURCE_DATE_EPOCH": epoch} if moved else None
-    with tempfile.TemporaryDirectory() as tmp:
-        unit = pathlib.Path(tmp, "constants.mm" if reader.language.startswith("objective") else "constants.cpp")
-        lines_file = pathlib.Path(tmp, "elsewhere.h") if moved else unit
-        first_line = 9000 if moved else head.count("\n") + 1
-
-        def build(some):
-            body = "".join(f"{macro}({i}, {x})\n" for i, x in enumerate(some))
-            if moved:
-                unit.write_text(head + 'enum { bindgen_moved = __COUNTER__ };\n#include "elsewhere.h"\n')
-                lines_file.write_text("#line 9000\n" + body)
-            else:
-                unit.write_text(head + body)
-            args = ["-ferror-limit=0", *reader.cflags, "-S", "-emit-llvm", "-O0", str(unit), "-o", "-"]
-            return probes.clang(*args, env=env)
-
-        # An error on no line of ours, as before C++11: nothing can be told.
-        left, r = probes.drop_failing(exprs, build, str(lines_file), first_line, lambda some, _: some)
-        if not left:
-            return {}
-        # Name the variables as `read_constants` knows those of C.
-        ours = r"^@(bindgen_[kv]\d+) = (?:dso_local )?"
-        ir = re.sub(ours, r"@bindgen_constants.\1 = internal ", r.stdout, flags=re.M)
-        return probes.read_constants(ir, left, macro)
-
-
 def evaluate_cpp(reader: Reader, exprs: list[str]) -> dict:
-    """{expression: Constant} of those that are one number or string."""
-    values = {}
-    for macro in ("BINDGEN_NUMBER", "BINDGEN_STRING"):
-        first = compile_cpp(reader, [x for x in exprs if x not in values], macro)
-        again = compile_cpp(reader, list(first), macro, moved=True)  # `__LINE__` and friends are not constants
-        values |= {x: c for x, c in first.items() if again.get(x) == c}
-    return values
+    """{expression: Constant} of those that are one number or string, in the C++ of the file."""
+    suffix = ".mm" if reader.language.startswith("objective") else ".cpp"
+    values, moved = probes.evaluate(reader.header, reader.cflags, exprs, cpp=(suffix, CPP))
+    return {x: c for x, c in values.items() if x not in moved}
 
 
 def cpp_names(reader: Reader, wanted: list, macros: dict):
@@ -195,7 +160,7 @@ def constants(reader: Reader, ours: list[source.Constant]):
     if cpp:
         theirs, exprs, rejected = cpp_names(reader, wanted, theirs)
     else:
-        for e in (e for c in reader.enums(reader.tu.cursor) for e in c.get_children()):
+        for e in (e for c in reader.enums() for e in c.get_children()):
             if e.spelling in wanted:
                 theirs.setdefault(e.spelling, e)
         for c in reader.top:

@@ -16,7 +16,7 @@ from clang.cindex import CursorKind as K
 from clang.cindex import TypeKind as T
 
 from . import comments, layout, names, pointers, probes, target, wrap
-from .comments import kind
+from .comments import RECORDS, SCOPES, kind, walk
 from .ctype import (
     ARRAY_TYPES,
     CHARS,
@@ -157,7 +157,7 @@ class Reader:
         suffix = os.path.splitext(self.header)[1]
         self.language = LANGUAGES.get(suffix) or LANGUAGES.get(suffix.lower(), "c")  # `.C` is C++, and `.c` is C
         self.tu = self.parse()
-        self.top = list(self.global_scope(self.tu.cursor))
+        self.top = self.global_scope()
         self.typedefs: dict[str, str] = {}  # struct USR -> typedef name
         self.aliased: dict[str, str] = {}  # typedef name of a struct -> its USR
         self.lent: set[str] = set()  # USRs of structs that C hands out by pointer
@@ -259,25 +259,17 @@ class Reader:
         skipped = [n for n in near if n not in bound and not any(fnmatch.fnmatchcase(n, p) for p in self.exclude)]
         return [] if self.allow else skipped
 
-    def declared(self, cursor):
-        """Every global declaration, including the tags and constants declared inside records."""
-        for c in cursor.get_children():
-            yield c
-            if kind(c) in (K.STRUCT_DECL, K.UNION_DECL, K.ENUM_DECL):
-                yield from self.declared(c)
-
-    def global_scope(self, cursor):
+    def global_scope(self) -> list:
         """What a C header declares at the top, and in C++ also what is in a namespace or `extern "C"`."""
-        for c in cursor.get_children():
-            if "++" not in self.language:
-                yield c
-            elif kind(c) in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL, K.NAMESPACE):
-                yield from self.global_scope(c)
-            elif kind(c) and (c.kind != K.FUNCTION_DECL or target.symbol(c.mangled_name) == c.spelling):
-                yield c  # any other function has a mangled name, which Blood does not write
+        if "++" not in self.language:
+            return list(self.tu.cursor.get_children())
+        found = [c for c in walk(self.tu.cursor.get_children(), SCOPES) if kind(c) not in (None, *SCOPES)]
+        # Any other function has a mangled name, which Blood does not write.
+        return [c for c in found if c.kind != K.FUNCTION_DECL or target.symbol(c.mangled_name) == c.spelling]
 
     def scan(self):
-        for c in self.declared(self.tu.cursor):
+        # Every global declaration, including the tags and constants declared inside records.
+        for c in walk(self.tu.cursor.get_children(), (*RECORDS, K.ENUM_DECL)):
             self.taken.add(c.spelling)
             self.outside.add(c.hash)
         heads = Counter()  # struct USR -> how many structs start with it
@@ -527,20 +519,17 @@ class Reader:
 
     # Walk
 
-    def enums(self, cursor):
+    def enums(self) -> list:
         """Also the enums declared inside structs, which are global in C."""
-        for c in cursor.get_children():
-            if kind(c) == K.ENUM_DECL and c.is_definition():
-                yield c
-            elif kind(c) in (K.STRUCT_DECL, K.UNION_DECL):
-                yield from self.enums(c)
+        found = walk(self.tu.cursor.get_children(), RECORDS)
+        return [c for c in found if kind(c) == K.ENUM_DECL and c.is_definition()]
 
     def constants(self, macros: dict, seen: set):
         """Enum constants, and the object-like macros that are still defined after the header."""
         definitions = {c.spelling: c for c in self.top if c.kind == K.MACRO_DEFINITION}
         enumerators = [
             (e, c.enum_type)
-            for c in self.enums(self.tu.cursor)
+            for c in self.enums()
             for e in c.get_children()
             if kind(e) == K.ENUM_CONSTANT_DECL and self.allowed(e)
         ]

@@ -26,6 +26,7 @@ POINTERS = ("Ptr", "MutPtr", "CFn")
 C_POINTERS = (T.POINTER, T.OBJCOBJECTPOINTER, T.OBJCID, T.OBJCCLASS)
 REFERENCES = (T.LVALUEREFERENCE, T.RVALUEREFERENCE)
 FOREIGN = (*REFERENCES, T.MEMBERPOINTER, T.NULLPTR, T.BLOCKPOINTER)  # they hold an address, but are no pointers of C
+CLASSES = (*comments.RECORDS, K.CLASS_DECL)
 UNTYPED = (Type("()"), Type("u8"), Type("i8"))
 BYTES = (*CHARS, T.SCHAR, T.UCHAR)
 UNION = "C , union"  # as source reads `@repr(C, union)`
@@ -112,13 +113,9 @@ def copied(t) -> bool:
     return all(copied(x) for x, _ in (innermost(c.type) for c in parts) if x.kind == T.RECORD)
 
 
-def functions(cursor):
+def functions(cursor) -> list:
     """Every global function, also in a namespace or `extern "C"`, and also one that `__asm__` renames."""
-    for c in cursor.get_children():
-        if comments.kind(c) == K.FUNCTION_DECL:
-            yield c
-        elif comments.kind(c) in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL, K.NAMESPACE):
-            yield from functions(c)
+    return [c for c in comments.walk(cursor.get_children(), comments.SCOPES) if comments.kind(c) == K.FUNCTION_DECL]
 
 
 class Standard(Reader):
@@ -152,18 +149,14 @@ def plain(t) -> bool:
 def homonyms(cursor) -> set[str]:
     """The names that two struct or union definitions have, as a tag or as a typedef, unless all are `plain`."""
     found: dict[str, dict] = {}
-    todo = [cursor]
-    while todo:
-        for c in todo.pop().get_children():
-            kind, t = comments.kind(c), None
-            if kind in (K.STRUCT_DECL, K.UNION_DECL, K.CLASS_DECL) and c.is_definition():
-                t = c.type
-            elif kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
-                t = c.underlying_typedef_type
-            if t and c.spelling:
-                found.setdefault(c.spelling, {})[t.get_canonical().get_declaration().hash] = t
-            if kind in (K.LINKAGE_SPEC, K.UNEXPOSED_DECL, K.NAMESPACE, K.STRUCT_DECL, K.UNION_DECL, K.CLASS_DECL):
-                todo.append(c)
+    for c in comments.walk(cursor.get_children(), (*comments.SCOPES, *CLASSES)):
+        kind, t = comments.kind(c), None
+        if kind in CLASSES and c.is_definition():
+            t = c.type
+        elif kind == K.TYPEDEF_DECL and c.underlying_typedef_type.get_canonical().kind == T.RECORD:
+            t = c.underlying_typedef_type
+        if t and c.spelling:
+            found.setdefault(c.spelling, {})[t.get_canonical().get_declaration().hash] = t
     return {name for name, records in found.items() if len(records) > 1 and not all(map(plain, records.values()))}
 
 
@@ -315,7 +308,13 @@ class Checker:
                 self.variables.update(filter(None, (c.spelling, target.symbol(c.mangled_name))))
             elif c.kind == K.MACRO_DEFINITION and c.location.file:
                 self.macros.add(c.spelling)
-        self.scan_tags(reader.top, tags)
+        for c in comments.walk(reader.top, CLASSES):  # those declared inside others are global in C too
+            tagged = comments.kind(c) == K.ENUM_DECL and c.spelling
+            if comments.kind(c) in CLASSES:
+                # A struct that only a typedef names has no tag, but newer libclang spells it like one.
+                tagged = "++" in reader.language or c.type.spelling.startswith(("struct ", "union "))
+            if tagged:
+                add(tags, c.spelling, c.type.get_canonical())
         # Names that several C++ records have, in two namespaces or classes.
         self.homonyms = homonyms(reader.tu.cursor) if "++" in reader.language else set()
         typedefs, tags = ({n: t for n, t in names.items() if t} for names in (typedefs, tags))
@@ -351,18 +350,6 @@ class Checker:
         self.compared: dict = {}  # their results
         self.ours: set = set()  # Blood structs that C only sees as `void *`
         self.notes: list = []  # what a declaration does not state, so nothing could be compared
-
-    def scan_tags(self, cursors, tags: dict):
-        """Also the structs, unions and enums declared inside others, which are global in C."""
-        for c in cursors:
-            kind = comments.kind(c)
-            if kind in (K.STRUCT_DECL, K.UNION_DECL, K.CLASS_DECL):
-                # A struct that only a typedef names has no tag, but newer libclang spells it like one.
-                if "++" in self.reader.language or c.type.spelling.startswith(("struct ", "union ")):
-                    add(tags, c.spelling, c.type.get_canonical())
-                self.scan_tags(c.get_children(), tags)
-            elif kind == K.ENUM_DECL and c.spelling:
-                add(tags, c.spelling, c.type.get_canonical())
 
     def named(self, name: str) -> list:
         """The records that the name points to: any similar one by hand, and only the chosen one if `strict`."""
@@ -1233,14 +1220,21 @@ class Checker:
 
     def enum(self, e: source.Enum) -> tuple[str, dict]:
         c = self.chosen_enums[e.name]
-        entry = {"c": c.spelling, "matched_by": "--struct"}
+        return self.judge({"c": c.spelling, "matched_by": "--struct"}, partial(self.compare_enum, e, c))
+
+    def judge(self, entry: dict, compare, guess: bool = False) -> tuple[str, dict]:
+        """The kind of an entry and the rest of it, from what `compare` raises."""
+        self.notes = []
         try:
-            self.compare_enum(e, c)
-        except (Unknown, ValueError) as exc:
-            return "unchecked", {**entry, "why": str(exc)}
-        except Wrong as exc:
-            return "incorrect", {**entry, "differences": [str(exc)]}
-        return "correct", entry
+            compare()
+        except (Unknown, ValueError) as e:
+            return "unchecked", {**entry, "why": str(e)}
+        except Wrong as e:
+            if guess:
+                why = f"differs, but the pair is a guess: {e}. Confirm it with --struct"
+                return "unchecked", {**entry, "why": why}
+            return "incorrect", {**entry, "differences": [str(e)]}
+        return "correct", entry | stated(self.notes)
 
     def struct(self, s: source.Struct) -> tuple[str, dict]:
         if self.placeholder(s.name):
@@ -1250,8 +1244,8 @@ class Checker:
             why = "no C struct with a matching name" if not found else "more than one C struct could be this one"
             return "unchecked", {"why": f"{why}: pass --struct {s.name}=NAME"}
         entry = {"c": " and ".join(sorted(c.spelling for c in found)), "matched_by": how}
-        self.notes = []
-        try:
+
+        def compare():
             for c in found:
                 self.needed = [(s.name, c)]
                 self.settle()
@@ -1259,14 +1253,8 @@ class Checker:
                 theirs = [norm(p[-1]) for *_, p in self.members(found[0]) if p]
                 if [norm(p[-1]) for *_, p in self.layout_of(Type(s.name))[2] if p] != theirs:
                     raise Unknown("the pair is a guess and the field names differ. Confirm it with --struct")
-        except (Unknown, ValueError) as e:
-            return "unchecked", {**entry, "why": str(e)}
-        except Wrong as e:
-            if how in ("similar name", "end of the name"):
-                why = f"differs, but the pair is a guess: {e}. Confirm it with --struct"
-                return "unchecked", {**entry, "why": why}
-            return "incorrect", {**entry, "differences": [str(e)]}
-        return "correct", entry | stated(self.notes)
+
+        return self.judge(entry, compare, guess=how in ("similar name", "end of the name"))
 
 
 def contradictions(reader: Reader, lib, text: str) -> list[str]:

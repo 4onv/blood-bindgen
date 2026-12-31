@@ -45,16 +45,22 @@ void bindgen_constants(void) {
 VARIABLE = r"^@bindgen_constants\.bindgen_{}(\d+) = internal (?:global|constant) "
 
 
-def evaluate_constants(header: str, cflags: list[str], names: list[str]):
-    """Returns ([Constant], {rejected_name: why}). clang computes every value and its type."""
+def evaluate(header: str, cflags: list[str], names: list[str], cpp: tuple = ()) -> tuple[dict, set]:
+    """({name: Constant} of what is one number or string, the names whose value depends on where they are)."""
     values, checks = {}, []
     with ThreadPoolExecutor() as pool:  # each run of clang reads the whole header again
         for macro in ("BINDGEN_NUMBER", "BINDGEN_STRING"):
-            first = compile_constants(header, cflags, [n for n in names if n not in values], macro)
+            first = compile_constants(header, cflags, [n for n in names if n not in values], macro, cpp=cpp)
             values |= first
             # A second time, as if from another file, line and day: `__LINE__` and friends are not constants.
-            checks.append((first, pool.submit(compile_constants, header, cflags, list(first), macro, moved=True)))
-        moved = {n for first, again in checks for n, c in first.items() if again.result().get(n) != c}
+            again = pool.submit(compile_constants, header, cflags, list(first), macro, moved=True, cpp=cpp)
+            checks.append((first, again))
+        return values, {n for first, again in checks for n, c in first.items() if again.result().get(n) != c}
+
+
+def evaluate_constants(header: str, cflags: list[str], names: list[str]):
+    """Returns ([Constant], {rejected_name: why}). clang computes every value and its type."""
+    values, moved = evaluate(header, cflags, names)
     rejected = rejection_reasons(header, cflags, [n for n in names if n not in values])
     rejected |= dict.fromkeys([n for n in names if n in moved], "depends on where it is used")
     return [values[n] for n in names if n in values and n not in moved], rejected
@@ -82,27 +88,36 @@ def drop_failing(
     return items, None
 
 
-def compile_constants(header: str, cflags: list[str], names: list[str], macro: str, moved: bool = False) -> dict:
-    """Compile one line per name, drop the lines that fail, and read the values of the rest."""
-    head = f'#include "{header}"\n' + GLOBALS
+def compile_constants(
+    header: str, cflags: list[str], names: list[str], macro: str, moved: bool = False, cpp: tuple = ()
+) -> dict:
+    """Compile one line per name, drop the lines that fail, and read the values of the rest.
+
+    `cpp`, for a C++ header, is the suffix of its language and what defines the macros there."""
+    suffix, macros = cpp or (".c", GLOBALS)
+    head = f'#include "{header}"\n{macros}'
+    # `GLOBALS` opens a function, and the lines of C++ are global.
+    shift, foot = ("enum { bindgen_moved = __COUNTER__ };", "") if cpp else ("(void)__COUNTER__;", "}\n")
     epoch = "86401" if os.environ.get("SOURCE_DATE_EPOCH") == "0" else "0"
     env = {**os.environ, "SOURCE_DATE_EPOCH": epoch} if moved else None
     with tempfile.TemporaryDirectory() as tmp:
-        source = pathlib.Path(tmp, "constants.c")
+        source = pathlib.Path(tmp, f"constants{suffix}")
         # Moved, the lines are in an included file: another `__INCLUDE_LEVEL__`, `__FILE__` and `__LINE__`.
         lines_file = pathlib.Path(tmp, "elsewhere.h") if moved else source
         first_line = 9000 if moved else head.count("\n") + 1
 
         def build(some):
-            body = "".join(f"{macro}({i}, {n})\n" for i, n in enumerate(some)) + "}\n"
+            body = "".join(f"{macro}({i}, {n})\n" for i, n in enumerate(some)) + foot
             if moved:
-                source.write_text(head + '(void)__COUNTER__;\n#include "elsewhere.h"\n')
+                source.write_text(f'{head}{shift}\n#include "elsewhere.h"\n')
                 lines_file.write_text("#line 9000\n" + body)
             else:
                 source.write_text(head + body)
             return clang("-ferror-limit=0", *cflags, "-S", "-emit-llvm", "-O0", str(source), "-o", "-", env=env)
 
         def orphans(some, r):
+            if cpp:  # as before C++11: nothing can be told
+                return some
             raise Failure(
                 "could not evaluate constants",
                 "check that the header compiles on its own with clang",
@@ -110,7 +125,13 @@ def compile_constants(header: str, cflags: list[str], names: list[str], macro: s
             )
 
         left, r = drop_failing(names, build, str(lines_file), first_line, orphans)
-        return read_constants(r.stdout, left, macro) if left else {}
+        if not left:
+            return {}
+        ir = r.stdout
+        if cpp:  # name the variables as `read_constants` knows those of C
+            ours = r"^@(bindgen_[kv]\d+) = (?:dso_local )?"
+            ir = re.sub(ours, r"@bindgen_constants.\1 = internal ", ir, flags=re.M)
+        return read_constants(ir, left, macro)
 
 
 def read_constants(ir: str, names: list[str], macro: str) -> dict:

@@ -219,39 +219,39 @@ def verify(a) -> dict:
     return done
 
 
+KINDS = ("correct", "incorrect", "unchecked")
+
+
 def entry_name(entry: dict) -> str:
     return entry.get("function") or entry.get("struct") or entry.get("enum") or entry["constant"]
+
+
+def matches(entry: dict, patterns: list[str]) -> list[str]:
+    """The globs that name the entry."""
+    return [p for p in patterns if fnmatch.fnmatchcase(entry_name(entry), p)]
 
 
 def check(a) -> dict:
     pkg_config(a)
     report = module("check").check(a.header, a.bindings, a.include, a.define, a.before, a.struct, a.std)
-    names = [entry_name(entry) for kind in ("correct", "incorrect", "unchecked") for entry in report[kind]]
-    for option in ("only", "exclude"):
-        for pattern in dict.fromkeys(getattr(a, option)):
-            if not any(fnmatch.fnmatchcase(name, pattern) for name in names):
+
+    def warn(option: str, patterns: list[str], entries: list[dict]):
+        used = {p for entry in entries for p in matches(entry, patterns)}
+        for pattern in dict.fromkeys(patterns):
+            if pattern not in used:
                 print(f"blood-bindgen: --{option} {pattern!r} matches nothing", file=sys.stderr)
-    if a.only or a.exclude:
-        for kind in ("correct", "incorrect", "unchecked"):
-            report[kind] = [
-                entry
-                for entry in report[kind]
-                if (not a.only or any(fnmatch.fnmatchcase(entry_name(entry), p) for p in a.only))
-                and not any(fnmatch.fnmatchcase(entry_name(entry), p) for p in a.exclude)
-            ]
-    used: set[str] = set()
-    remaining = []
+
+    every = [entry for kind in KINDS for entry in report[kind]]
+    warn("only", a.only, every)
+    warn("exclude", a.exclude, every)
+    for kind in KINDS:
+        named = [entry for entry in report[kind] if not a.only or matches(entry, a.only)]
+        report[kind] = [entry for entry in named if not matches(entry, a.exclude)]
+    warn("allow-unchecked", a.allow_unchecked, report["unchecked"])
     for entry in report["unchecked"]:
-        name = entry_name(entry)
-        matched = [p for p in a.allow_unchecked if fnmatch.fnmatchcase(name, p)]
-        if matched:
-            used.update(matched)
+        if matches(entry, a.allow_unchecked):
             entry["allowed"] = True
-        else:
-            remaining.append(entry)
-    for pattern in dict.fromkeys(a.allow_unchecked):
-        if pattern not in used:
-            print(f"blood-bindgen: --allow-unchecked {pattern!r} matches nothing", file=sys.stderr)
+    remaining = [entry for entry in report["unchecked"] if not entry.get("allowed")]
     report["ok"] = not report["incorrect"] and not (a.fail_on_unchecked and remaining)
     return report
 
@@ -266,28 +266,24 @@ def say(stream, *lines: str) -> bool:
     return True
 
 
-def _visible_unchecked(report: dict, quiet: bool, fail_on_unchecked: bool) -> list[dict]:
-    if not quiet:
-        return report["unchecked"]
-    return [e for e in report["unchecked"] if not e.get("allowed")] if fail_on_unchecked else []
+def _row(entry: dict) -> tuple[str, str, str, bool]:
+    """The place, the name, why it is not correct, and whether that is allowed."""
+    why = "; ".join(entry["differences"]) if "differences" in entry else entry["why"]
+    return f"{entry['file']}:{entry['line']}", entry_name(entry), why, bool(entry.get("allowed"))
 
 
-def _place(entry: dict) -> str:
-    return f"{entry['file']}:{entry['line']}"
+def _rows(report: dict, quiet: bool, fail_on_unchecked: bool) -> tuple[list[tuple], list[tuple]]:
+    """The rows of the incorrect entries, and those of the unchecked ones to show."""
+    unchecked = [e for e in report["unchecked"] if not quiet or fail_on_unchecked and not e.get("allowed")]
+    return [_row(e) for e in report["incorrect"]], [_row(e) for e in unchecked]
 
 
 def format_check_text(report: dict, *, quiet: bool = False, fail_on_unchecked: bool = False) -> list[str]:
-    unchecked = _visible_unchecked(report, quiet, fail_on_unchecked)
-    lines = [
-        *(f"{_place(e)}: {entry_name(e)}: {'; '.join(e['differences'])}" for e in report["incorrect"]),
-        *(
-            f"{_place(e)}: {entry_name(e)}: {'unchecked, allowed' if e.get('allowed') else 'unchecked'} ({e['why']})"
-            for e in unchecked
-        ),
-    ]
-    if not quiet:
-        lines.append(", ".join(f"{len(report[k])} {k}" for k in ("correct", "incorrect", "unchecked")))
-    return lines
+    incorrect, unchecked = _rows(report, quiet, fail_on_unchecked)
+    lines = [f"{place}: {name}: {why}" for place, name, why, _ in incorrect]
+    for place, name, why, allowed in unchecked:
+        lines.append(f"{place}: {name}: {'unchecked, allowed' if allowed else 'unchecked'} ({why})")
+    return lines if quiet else [*lines, ", ".join(f"{len(report[k])} {k}" for k in KINDS)]
 
 
 def _md_code(text: str) -> str:
@@ -299,77 +295,41 @@ def _md_code(text: str) -> str:
 
 
 def format_check_markdown(report: dict, *, quiet: bool = False, fail_on_unchecked: bool = False) -> list[str]:
-    unchecked = _visible_unchecked(report, quiet, fail_on_unchecked)
-    if quiet and not report["incorrect"] and not unchecked:
-        return []
-    lines = ["### blood-bindgen check"]
+    incorrect, unchecked = _rows(report, quiet, fail_on_unchecked)
+    lines = []
     if not quiet:
-        lines += [
-            "",
-            "| Status | Count |",
-            "| --- | ---: |",
-            *(f"| {k} | {len(report[k])} |" for k in ("correct", "incorrect", "unchecked")),
-        ]
-    if report["incorrect"]:
-        lines += [
-            "",
-            "| Declaration | Location | Differences |",
-            "| --- | --- | --- |",
-            *(
-                f"| {_md_code(entry_name(e))} | {_md_code(_place(e))} | {_md_code('; '.join(e['differences']))} |"
-                for e in report["incorrect"]
-            ),
-        ]
-    if unchecked:
-        lines += [
-            "",
-            "| Declaration | Location | Reason |",
-            "| --- | --- | --- |",
-            *(
-                f"| {_md_code(entry_name(e))} | {_md_code(_place(e))} "
-                f"| {_md_code(e['why'])}{' (allowed)' if e.get('allowed') else ''} |"
-                for e in unchecked
-            ),
-        ]
-    return lines
+        lines += ["", "| Status | Count |", "| --- | ---: |", *(f"| {k} | {len(report[k])} |" for k in KINDS)]
+    for title, rows in (("Differences", incorrect), ("Reason", unchecked)):
+        if rows:
+            lines += ["", f"| Declaration | Location | {title} |", "| --- | --- | --- |"]
+        for place, name, why, allowed in rows:
+            mark = " (allowed)" if allowed else ""
+            lines.append(f"| {_md_code(name)} | {_md_code(place)} | {_md_code(why)}{mark} |")
+    return ["### blood-bindgen check", *lines] if lines else []
 
 
 def main(argv=None):
-    code = 0
-    fmt = "json"
-    quiet = False
-    fail_on_unchecked = False
+    failure = None
     try:
         a = arguments(argv)
-        fmt = getattr(a, "format", "json")
-        quiet = getattr(a, "quiet", False)
-        fail_on_unchecked = getattr(a, "fail_on_unchecked", False)
         result = {"generate": generate, "verify": verify, "check": check}[a.command](a)
-        code = 1 if a.command == "check" and not result["ok"] else 0
     except Failure as e:
-        code, result = e.code, {"ok": False, "error": e.error, "details": e.details, "fix": e.fix}
+        failure = e
     except KeyboardInterrupt:
-        code, result = 130, {"ok": False, "error": "interrupted", "details": [], "fix": "run the command again"}
+        failure = Failure("interrupted", "run the command again", code=130)
     except subprocess.TimeoutExpired as e:
-        code, result = 2, {"ok": False, "error": "timed out", "details": [str(e)], "fix": "bind less with --allow"}
+        failure = Failure("timed out", "bind less with --allow", [str(e)])
     except Exception as e:  # the caller always gets JSON
-        code, result = (
-            2,
-            {
-                "ok": False,
-                "error": "unexpected error",
-                "details": [f"{type(e).__name__}: {e}"],
-                "fix": "check paths and permissions; otherwise report a blood-bindgen bug",
-            },
-        )
-    if "error" in result:
-        say(sys.stderr, f"blood-bindgen: {result['error']}. {result['fix']}", *result["details"])
-    if "error" not in result and fmt == "text":
-        out_lines = format_check_text(result, quiet=quiet, fail_on_unchecked=fail_on_unchecked)
-    elif "error" not in result and fmt == "markdown":
-        out_lines = format_check_markdown(result, quiet=quiet, fail_on_unchecked=fail_on_unchecked)
+        fix = "check paths and permissions; otherwise report a blood-bindgen bug"
+        failure = Failure("unexpected error", fix, [f"{type(e).__name__}: {e}"])
+    if failure:
+        code, write = failure.code, None
+        say(sys.stderr, f"blood-bindgen: {failure.error}. {failure.fix}", *failure.details)
+        result = {"ok": False, "error": failure.error, "details": failure.details, "fix": failure.fix}
     else:
-        out_lines = [json.dumps(result)]
+        code = 1 if a.command == "check" and not result["ok"] else 0
+        write = {"text": format_check_text, "markdown": format_check_markdown}.get(getattr(a, "format", "json"))
+    out_lines = write(result, quiet=a.quiet, fail_on_unchecked=a.fail_on_unchecked) if write else [json.dumps(result)]
     if out_lines and not say(sys.stdout, *out_lines):
         code = code or 2
     sys.exit(code)

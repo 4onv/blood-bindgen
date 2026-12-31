@@ -47,6 +47,18 @@ def kind(c) -> K | None:
         return None
 
 
+SCOPES = (K.LINKAGE_SPEC, K.UNEXPOSED_DECL, K.NAMESPACE)  # what C++ has around a global declaration
+RECORDS = (K.STRUCT_DECL, K.UNION_DECL)
+
+
+def walk(cursors, into: tuple):
+    """Each cursor, and right after it what is inside those of the kinds `into`, at any depth."""
+    for c in cursors:
+        yield c
+        if kind(c) in into:
+            yield from walk(c.get_children(), into)
+
+
 class Source:
     """One C file, split into lines of code and comments. Offsets are in bytes, as in libclang."""
 
