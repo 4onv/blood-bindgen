@@ -4178,6 +4178,26 @@ def test_string_length_expressions(kind, expr, expected):
     assert values["X"] == expected
 
 
+@pytest.mark.parametrize(
+    "expr, expected",
+    [
+        ("S.byte(1u64)", 98),
+        ('"abc".byte(1u64)', 98),
+        ('"é".byte(1u64)', 0xA9),
+        ("S.byte(S.len() - 1u64)", 99),
+        ("S.byte(3u64)", None),
+        ('"".byte(0u64)', None),
+        ("S.byte(-1i32)", None),
+        ("S.byte()", None),
+        ("S.byte(0u64, 1u64)", None),
+    ],
+)
+def test_string_byte_expressions(expr, expected):
+    src = f'const S: str = "abc"\nconst X: u8 = {expr}\n'
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] == expected
+
+
 def test_duplicate_string_names_stay_unchecked():
     src = 'const S: str = "abc"\nconst X: u64 = S.len()\n'
     values = {c.name: c.value for c in source.constants([src, 'const S: str = "de"\n'])}
