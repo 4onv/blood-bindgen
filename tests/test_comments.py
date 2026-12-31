@@ -593,6 +593,31 @@ def test_doxygen_display_math_blocks(prefix):
 
 
 @pytest.mark.parametrize("prefix", ["@", "\\"])
+def test_doxygen_inline_math(prefix):
+    formula = f"{prefix}f$ x_0 {prefix}f$"
+    gradient = f"{prefix}f$\\nabla f{prefix}f$"
+    assert comments.translated([f"Use {formula} and {gradient}."]) == ["Use `x_0` and `\\nabla f`."]
+    assert comments.translated([f"`{formula}`.", f"{formula} itself."]) == [
+        f"`{formula}`.",
+        "`x_0` itself.",
+    ]
+    unmatched = f"An unmatched {prefix}f$x."
+    assert comments.translated([unmatched]) == [unmatched]
+    empty = f"{prefix}f${prefix}f$"
+    assert comments.translated([f"{empty} and {formula}"]) == [f"{empty} and `x_0`"]
+    assert comments.clean(["@code", formula, "@endcode"]) == "\n".join(["```c", formula, "```"])
+    for fence in ("```", "~~~"):
+        example = [fence + "text", formula, fence]
+        assert comments.translated([*example, formula]) == [*example, "`x_0`"]
+
+
+def test_doxygen_inline_math_mixed_prefixes():
+    assert comments.translated([r"The size is @f$1@f$ and the rate is \f$r\f$."]) == [
+        "The size is `1` and the rate is `r`."
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["@", "\\"])
 def test_doxygen_latex_math_env_blocks(prefix):
     block = [f"{prefix}f{{eqnarray*}}{{", r"x &= 1 \\", f"{prefix}f}}"]
     assert comments.translated(["Before.", *block, "After."]) == ["Before.", "After."]
