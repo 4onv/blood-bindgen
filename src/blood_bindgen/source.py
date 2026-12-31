@@ -794,10 +794,13 @@ def _string_value(token: str) -> str | None:
     escapes = list(ESCAPE.finditer(inside))
     if any(m[3] and m[3] not in PLAIN or m[4] and m[4] != "$" for m in escapes):
         return None
-    return ESCAPE.sub(
-        lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else PLAIN[m[3]] if m[3] else "$",
-        inside,
-    )
+    try:
+        return ESCAPE.sub(
+            lambda m: chr(int(m[1] or m[2], 16)) if m[1] or m[2] else PLAIN[m[3]] if m[3] else "$",
+            inside,
+        )
+    except ValueError:  # an escape past the last code point, like \u{110000}
+        return None
 
 
 _LEN_SUFFIX = re.compile(r"\s*\.\s*len\s*\(\s*\)")
