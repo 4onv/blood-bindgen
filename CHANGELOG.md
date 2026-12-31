@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Keep the surrounding text when dropping inline Doxygen raw-format blocks such as `@htmlonly` (by @jamalstingray).
+- `check` leaves guarded `match` constants unchecked instead of using the last token of a guard as the pattern (by @jamalstingray).
+- Keep surrounding text and Markdown code spans when dropping inline Doxygen raw-format blocks such as `@htmlonly` (by @jamalstingray).
 
 ## 0.6.5
 
