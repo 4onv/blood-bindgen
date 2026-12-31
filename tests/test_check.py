@@ -3626,6 +3626,17 @@ def test_nonfinite_comparisons_match_and_block_constants(kind, expr, expected):
         ("i32", "match 2i32 { 2i32 => 20, 2i32 => 30, _ => 0 }", None),
         ("i32", "match 2i32 { _ => 3 }", 3),
         ("i32", "match 2i32 { 1i32 => 10 }", None),
+        ("i32", "match 1i32 {\n    1i32 | 2i32 => 1\n    _ => 0\n}", 1),
+        ("i32", "match 2i32 {\n    1i32 | 2i32 => 1\n    _ => 0\n}", 1),
+        ("i32", "match 3i32 {\n    1i32 | 2i32 => 1\n    _ => 0\n}", 0),
+        ("i32", "match 4i32 {\n    1i32 | 2i32 => 1\n    3i32 | -4i32 | 4i32 => 2\n    _ => 0\n}", 2),
+        ("i32", "match -2i32 { -1i32 | -2i32 => 1, _ => 0 }", 1),
+        ("i32", "match 5i32 { 1i32 | _ => 1 }", 1),
+        ("i32", "match 1i32 { 1i32 | 2i64 => 1, _ => 0 }", None),
+        ("i32", "match 1i32 { (1i32 | 2i32) => 1, _ => 0 }", None),
+        ("i32", "match 1i32 { | 1i32 | 2i32 => 1, _ => 0 }", None),
+        ("i32", "match true { true | false => 4 }", 4),
+        ("i32", "match false { true | false => 4 }", 4),
         ("u32", "(-5i32).unsigned_abs()", 5),
         ("u64", "(-5i64).unsigned_abs()", 5),
         ("u32", "5i32.unsigned_abs()", 5),
@@ -3637,6 +3648,20 @@ def test_nonfinite_comparisons_match_and_block_constants(kind, expr, expected):
 def test_integer_match_and_unsigned_abs_constants(kind, expr, expected):
     (constant,) = source.constants([f"const A: {kind} = {expr};\n"])
     assert constant.value == expected
+
+
+@pytest.mark.parametrize(
+    "arms",
+    [
+        "x if x > 1i32 => 1 _ => 0",
+        "x if x > 2i32 => 1, _ => 0",
+        "0i32 => 0, x if x == 2i32 => 1, _ => 3",
+        "2i32 => 1, x if x < 0i32 => 2, _ => 3",
+    ],
+)
+def test_guarded_match_is_unchecked(arms):
+    (constant,) = source.constants([f"const X: i32 = match 2i32 {{ {arms} }};\n"])
+    assert constant.value is None
 
 
 @pytest.mark.parametrize(
@@ -3805,6 +3830,8 @@ def test_to_bits_inside_integer_expressions(kind, expr, expected):
         ("match Color.Red {\n    Color.Red => 1\n    _ => 0\n}", 1),
         ("match Color.Green {\n    Color.Red => 1\n    _ => 0\n}", 0),
         ("match Color.Red {\n    Color.Red => 1\n}", None),
+        ("match Color.Red { Color.Red | Color.Green => 5 }", 5),
+        ("match Color.Green { Color.Red | Color.Green => 5 }", 5),
         ("(match Color.Red { Color.Red => 2i32, Color.Green => 3i32 }) + 1i32", 3),
     ],
 )
@@ -3992,6 +4019,9 @@ def test_std_num_constant_calls(kind, expr, expected):
         ("i32", 'match "b" { "a" => 1, "b" => 2, _ => 3 }', 2),
         ("i32", 'match "c" { "a" => 1, "b" => 2, _ => 3 }', 3),
         ("i32", 'match "a" { "a" => 1, "b" => 2 }', None),
+        ("i32", 'match "a" { "a" | "b" => 1, _ => 3 }', 1),
+        ("i32", 'match "b" { "a" | "b" => 1, _ => 3 }', 1),
+        ("i32", 'match "c" { "a" | "b" => 1, _ => 3 }', 3),
     ],
 )
 def test_string_match_constants(kind, expr, expected):

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `check` evaluates `.len()` on string literals and named `str` constants as the byte length (by @Saksham576).
+- `check` leaves guarded `match` constants unchecked instead of using the last token of a guard as the pattern (by @jamalstingray).
 
 ## 0.6.5
 
