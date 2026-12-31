@@ -3926,12 +3926,19 @@ def test_array_length_expressions(kind, expr, expected):
         ("i32", "S.len()", None),
         ("u64", '"${S}".len()', None),
         ("u64", r'"\u{110000}".len()', None),  # past the last code point
+        ("u32", "'é'.to_u32()", None),  # non-ASCII outside a string
     ],
 )
 def test_string_length_expressions(kind, expr, expected):
     src = f'const S: str = "abc"\nconst Empty: str = ""\nconst N: i32 = 1i32\nconst X: {kind} = {expr}\n'
     values = {c.name: c.value for c in source.constants([src])}
     assert values["X"] == expected
+
+
+def test_non_ascii_constant_name():
+    src = "const é: i32 = 1i32\nconst X: i32 = é + 1i32\n"
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] == 2
 
 
 @pytest.mark.parametrize(
