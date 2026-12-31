@@ -3888,15 +3888,11 @@ def test_array_length_expressions(kind, expr, expected):
         ("u64", "S.len(1u64)", None),
         ("i32", "S.len()", None),
         ("u64", '"${S}".len()', None),
+        ("u64", r'"\u{110000}".len()', None),  # past the last code point
     ],
 )
 def test_string_length_expressions(kind, expr, expected):
-    src = (
-        'const S: str = "abc"\n'
-        'const Empty: str = ""\n'
-        "const N: i32 = 1i32\n"
-        f"const X: {kind} = {expr}\n"
-    )
+    src = f'const S: str = "abc"\nconst Empty: str = ""\nconst N: i32 = 1i32\nconst X: {kind} = {expr}\n'
     values = {c.name: c.value for c in source.constants([src])}
     assert values["X"] == expected
 
