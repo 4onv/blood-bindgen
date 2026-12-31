@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `tests/test_oracle.py` checks the values of constants against Blood 0.0.25.
 - `generate` says how many functions are in headers that the given one includes, and so are not bound without `--allow`.
 - "header not found" names the header if it is in another folder, such as `/usr/include/x86_64-linux-gnu`.
 - A `--pointer` or `--array` that matches nothing lists the pointers of that function.
