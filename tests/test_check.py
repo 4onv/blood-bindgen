@@ -3640,6 +3640,20 @@ def test_integer_match_and_unsigned_abs_constants(kind, expr, expected):
 
 
 @pytest.mark.parametrize(
+    "arms",
+    [
+        "x if x > 1i32 => 1 _ => 0",
+        "x if x > 2i32 => 1, _ => 0",
+        "0i32 => 0, x if x == 2i32 => 1, _ => 3",
+        "2i32 => 1, x if x < 0i32 => 2, _ => 3",
+    ],
+)
+def test_guarded_match_is_unchecked(arms):
+    (constant,) = source.constants([f"const X: i32 = match 2i32 {{ {arms} }};\n"])
+    assert constant.value is None
+
+
+@pytest.mark.parametrize(
     "kind, expr, expected",
     [
         ("f64", "5i32.to_f64() + 2.0f64", 7.0),
