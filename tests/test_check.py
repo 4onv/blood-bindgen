@@ -3982,6 +3982,67 @@ def test_inline_array_and_tuple_indexing(kind, expr, expected):
 @pytest.mark.parametrize(
     "kind, expr, expected",
     [
+        ("i32", "T.0", 1),
+        ("i32", "T.1", 2),
+        ("i32", "T.0 + T.1 * 2i32", 5),
+        ("i32", "std.num.max(T.0, T.1)", 2),
+        ("i32", "T.2", None),
+        ("i32", "T.10", None),
+        ("u32", "T.0", None),
+        ("i32", "M.0", -3),
+        ("bool", "M.0", None),
+        ("bool", "(M.0)", None),
+        ("i32", "((M.2))", None),
+        ("f32", "T.0", None),
+        ("i32", "M.2", None),
+        ("i32", "-M.0.abs()", -3),
+        ("f32", "M.1 + 0.5f32", 1.75),
+        ("f32", "M.3", -2.5),
+        ("bool", "M.2", 1),
+        ("bool", "M.0 < T.0", 1),
+        ("i32", "other.T.0", None),
+    ],
+)
+def test_named_tuple_constant_fields(kind, expr, expected):
+    src = (
+        "const T: (i32, i32) = (1i32, 2i32)\n"
+        "// const T: (i32, i32) = (8i32, 9i32)\n"
+        "const M: (i32, f32, bool, f32) = (-3i32, 1.25f32, true, -2.5f32)\n"
+        f"const X: {kind} = {expr}\n"
+    )
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] == expected
+
+
+@pytest.mark.parametrize("body", ["(1i32, 2i32, 3i32)", "(1i32, unknown)", "(1i32, 2u32)", "(1i32, true)"])
+def test_unsupported_tuple_constant_stays_unchecked(body):
+    src = f"const T: (i32, i32) = {body}\nconst X: i32 = T.0\n"
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["X"] is None
+
+
+def test_duplicate_tuple_constant_stays_unchecked():
+    src = "const T: (i32, i32) = (1i32, 2i32)\nconst X: i32 = T.0\n"
+    values = {c.name: c.value for c in source.constants([src, "const T: (i32, i32) = (3i32, 4i32)\n"])}
+    assert values["X"] is None
+
+
+def test_tuple_fields_require_a_valid_earlier_declaration():
+    src = (
+        "const A: i32 = T.0\n"
+        "const T: (i32, i32) = (1i32, 2i32)\n"
+        "const B: (bool, i32) = (2i32, 7i32)\n"
+        "const X: i32 = B.1\n"
+        "const F: (f32, i32) = (1i32, 2i32)\n"
+        "const Y: i32 = F.1\n"
+    )
+    values = {c.name: c.value for c in source.constants([src])}
+    assert values["A"] is None and values["X"] is None and values["Y"] is None
+
+
+@pytest.mark.parametrize(
+    "kind, expr, expected",
+    [
         ("i32", "std.num.max(1i32, 2i32)", 2),
         ("i32", "std.num.clamp(5i32, 0i32, 3i32)", 3),
         ("f64", "std.num.min(1.5f64, 2.5f64)", 1.5),

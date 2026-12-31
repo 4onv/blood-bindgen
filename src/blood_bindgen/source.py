@@ -2397,6 +2397,74 @@ def typed(tokens: list[str], kind: str) -> int | float | str | bytes | None:
     return value if kind in ("", "bool") or isinstance(value, str) else None
 
 
+@dataclass
+class _ConstTuple:
+    first_use: int  # index of the first constant after this declaration
+    fields: dict[str, tuple[str, int | float]]
+
+
+def _tuple_fields(t: Tokens, text: str) -> dict[str, tuple[str, int | float]]:
+    """Read a typed tuple literal, retaining each field's own numeric suffix."""
+    start = t.at
+    try:
+        t.take()  # name
+        t.take(":")
+        t.take("(")
+        types = t.arguments()
+        t.take("=")
+        items = _collect_const_tokens(t, text)
+    finally:
+        t.at = start
+    if len(types) < 2 or not items or items[0] != "(" or items[-1] != ")":
+        return {}
+    parts = _split_tokens(items[1:-1], ",")
+    if parts is None:
+        return {}
+    if not parts[-1]:
+        parts.pop()
+    if len(parts) != len(types):
+        return {}
+    fields = {}
+    for i, ((mode, ty), part) in enumerate(zip(types, parts, strict=True)):
+        if mode or not part or (ty.name not in FORMATS and ty.name != "bool"):
+            return {}
+        literal = "".join(part)
+        if ty.name == "bool":
+            if part not in (["true"], ["false"]):
+                return {}
+        elif not NUMBER.fullmatch(literal) or Tokens(literal).items != part:
+            return {}
+        if (element := _eval_element(literal)) is not None and element[0] != ty.name:
+            return {}
+        value = typed(part, ty.name)
+        if not isinstance(value, (int, float)):
+            return {}
+        fields[str(i)] = ty.name, value
+    return fields
+
+
+def _replace_tuple_fields(items: list[str], tuples: dict[str, _ConstTuple], idx: int, kind: str) -> list[str]:
+    # A field on its own must have the destination type, even inside parentheses.
+    direct = sum(token not in ("(", ")") for token in items) == 3
+    out = []
+    i = 0
+    while i < len(items):
+        if i + 2 < len(items) and items[i + 1] == "." and (i == 0 or items[i - 1] != "."):
+            entry = tuples.get(items[i])
+            if entry and entry.first_use <= idx and (field := entry.fields.get(items[i + 2])) is not None:
+                if direct and kind and kind != field[0]:
+                    return items
+                tokens = Tokens(_format_element(*field)).items
+                if i + 3 < len(items) and items[i + 3] == ".":
+                    tokens = ["(", *tokens, ")"]
+                out.extend(tokens)
+                i += 3
+                continue
+        out.append(items[i])
+        i += 1
+    return out
+
+
 def _substitute_consts(items: list[str], env: dict[str, tuple[str, int | float]]) -> tuple[list[str], bool]:
     """Replace bare identifier tokens matching already-resolved numeric/bool constants."""
     changed = False
@@ -2428,6 +2496,8 @@ def _substitute_consts(items: list[str], env: dict[str, tuple[str, int | float]]
 def constants(texts: list[str]) -> list[Constant]:
     """The `const NAME: TYPE = VALUE` that are not inside a function."""
     found: list[Constant] = []
+    tuples: dict[str, _ConstTuple] = {}
+    declarations: collections.Counter[str] = collections.Counter()
     pending: list[tuple[int, list[str]]] = []
     for i, text in enumerate(texts):
         t, off, depth = Tokens(text, file=i), False, 0
@@ -2439,14 +2509,22 @@ def constants(texts: list[str]) -> list[Constant]:
             elif depth or token in (")", "]", "}", "pub", "priv"):
                 continue
             elif token == "const":
-                with contextlib.suppress(Unreadable):  # of a type that no constant of C has, such as a tuple
+                if not off:
+                    declarations[t.peek().removeprefix("r#")] += 1
+                try:
                     constant(t, text, found, off, pending)
+                except Unreadable:
+                    # Tuple types are not C declarations, but their fields can be used by one.
+                    if not off and t.items[t.at + 1 : t.at + 3] == [":", "("]:
+                        with contextlib.suppress(Unreadable):
+                            tuples[t.peek().removeprefix("r#")] = _ConstTuple(len(found), _tuple_fields(t, text))
                 off = False
             elif not token.startswith("@"):
                 off = False
     # Resolve references to earlier scalar constants in a single declaration-order pass
     # so forward and cyclic references stay unchecked.
     env: dict[str, tuple[str, int | float]] = {}
+    tuples = {name: entry for name, entry in tuples.items() if declarations[name] == 1}
     pending_by_idx = dict(pending)
     global _ENUM_CTX, _ARRAY_CTX, _STRUCT_CTX
     try:
@@ -2477,6 +2555,8 @@ def constants(texts: list[str]) -> list[Constant]:
         for idx, c in enumerate(found):
             if c.value is None and idx in pending_by_idx:
                 items = pending_by_idx[idx]
+                if tuples and "." in items:
+                    items = _replace_tuple_fields(items, tuples, idx, c.type)
                 sub_items, changed = _substitute_consts(items, env)
                 resolved_items = sub_items if changed else items
                 if _STRUCT_CTX is not None and c.type in _STRUCT_CTX:
