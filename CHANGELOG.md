@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A test fails if the source of `src` grows in lines or tokens; `.github/size.json` is the ceiling.
 - Internal: `verify` writes its temporary packages with one helper; no output changes.
 - `check` fails with a usage error when an `--only` pattern matches nothing (by @Kummorrii).
 - Internal: one compiler for constants of C and C++, one cursor walk and one filter in `check`; no bindings change.
