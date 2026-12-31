@@ -2537,7 +2537,9 @@ def test_int_const_methods(tmp_path):
         "#define ABS_NEG 5\n"
         "#define ABS_POS 5\n"
         "#define ABS_ZERO 0\n"
-        "#define ABS_PREC (-5)\n"
+        "#define ABS_PREC 5\n"
+        "#define ABS_NEXT 6\n"
+        "#define ABS_PARENS (-5)\n"
         "#define CHAINED 9u\n"
         "#define CAST_RECV 0xFFFFFFFFu\n"
         "#define WRONG 10u\n"
@@ -2569,6 +2571,8 @@ def test_int_const_methods(tmp_path):
         "const ABS_POS: i32 = 5i32.abs()\n"
         "const ABS_ZERO: i32 = 0i32.abs()\n"
         "const ABS_PREC: i32 = -5i32.abs()\n"
+        "const ABS_NEXT: i32 = -5i32.abs() + 1i32\n"
+        "const ABS_PARENS: i32 = -(5i32).abs()\n"
         "const CHAINED: u32 = 1u32.wrapping_add(2u32).wrapping_mul(3u32)\n"
         "const CAST_RECV: u32 = (1 as u32).wrapping_sub(2u32)\n"
         "const WRONG: u32 = 1u32.wrapping_add(2u32)\n"
@@ -2608,6 +2612,8 @@ def test_int_const_methods(tmp_path):
             "ABS_POS",
             "ABS_ZERO",
             "ABS_PREC",
+            "ABS_NEXT",
+            "ABS_PARENS",
             "CHAINED",
             "CAST_RECV",
         ],

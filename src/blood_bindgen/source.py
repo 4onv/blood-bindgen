@@ -1092,16 +1092,19 @@ def _eval_int_expr_typed(text: str) -> tuple[int, str | None] | None:
             return ~val, ty
         if peek() == "-":
             idx += 1
+            # As with floats, the sign belongs to a bare literal, but not to a group.
+            if peek() == "NUM":
+                val, ty = parse_primary()
+                return parse_postfix(-val, ty)
             val, ty = parse_unary()
             return -val, ty
         if peek() == "+":
             idx += 1
             return parse_unary()
-        return parse_postfix()
+        return parse_postfix(*parse_primary())
 
-    def parse_postfix() -> tuple[int, str | None]:
+    def parse_postfix(val: int, ty: str | None) -> tuple[int, str | None]:
         nonlocal idx
-        val, ty = parse_primary()
         while peek() == "METHOD":
             method: str = toks[idx][1]  # type: ignore[assignment]
             idx += 1
