@@ -159,7 +159,8 @@ INLINE = [
     (rf"(?<!\w){LINK}", target),
     (rf"(?<!\w){REF}", target),
     (r"\\([%#])", r"\1"),
-    (r"<(?P<tag>tt|code|c)>(.*?)</(?P=tag)>", r"`\2`"),
+    # Not around a code span, nor over a blank line.
+    (rf"(?i)<(?P<tag>tt|code|c)>\s*((?:(?!{BLANK})[^`{ASIDE}])+?)\s*</(?P=tag)>", r"`\2`"),
 ]
 
 
@@ -242,7 +243,7 @@ def regions(lines: list[str]) -> tuple[str, list[str]]:
 
 
 def line_breaks(lines: list[str]) -> list[str]:
-    """Doxygen `\\n` and `@n` as line breaks."""
+    """Doxygen `\\n` and `@n`, and `<br>`, as line breaks."""
     out = []
     for line in LINE_BREAK.sub(lambda m: CUT if m["command"] else m[0], "\n".join(lines)).split("\n"):
         # The break replaces the spaces around it; the new line keeps the indent of the old.

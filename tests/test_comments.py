@@ -1232,3 +1232,22 @@ def test_html_inline_code_tags():
     assert doxygen.translated(["keep `<tt>0</tt>` literal"]) == ["keep `<tt>0</tt>` literal"]
     assert doxygen.translated(["```html", "<code>x</code>", "```"]) == ["```html", "<code>x</code>", "```"]
     assert doxygen.clean(["@code", "<tt>x</tt>", "@endcode"]) == "```c\n<tt>x</tt>\n```"
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("Use <code>@c foo</code> now.", "Use <code>`foo`</code> now."),
+        ("<tt>a `b` c</tt>", "<tt>a `b` c</tt>"),
+        ("<code>x\n\ny</code>", "<code>x\n\ny</code>"),
+        ("<TT> x </TT>", "`x`"),
+        (r"Prints <tt>\%d</tt>.", "Prints `%d`."),
+        ("<tt></tt>", "<tt></tt>"),
+        ("std::vector<c>& a", "std::vector<c>& a"),
+        ("One.<br>\nTwo.", "One.\nTwo."),
+        ("@param x one<br/>two", "`x`: one\ntwo"),
+        ('Prints "a<br>b".', 'Prints "a<br>b".'),
+    ],
+)
+def test_html_beside_other_marks(source, expected):
+    assert doxygen.clean(source.split("\n")) == expected
