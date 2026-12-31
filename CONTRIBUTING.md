@@ -8,6 +8,9 @@ working on it. Please keep at most **4 open issues or pull requests at a time pe
 too. Each one has the smallest case, what should happen and where the code is. If something is not clear, ask
 there, or open a draft pull request.
 
+**Six hours.** An issue with no pull request 6 hours after it was opened may be solved by the maintainer, also if
+somebody said they are working on it. To keep it, open the pull request early, as a draft if it is not finished.
+
 ## Set up
 
 The quickest way, also on Windows, is the dev container: open the repository in GitHub Codespaces, or in VS Code with
