@@ -1437,9 +1437,9 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
             continue
         if ch == ".":
             m = re.match(
-                r"\.(abs|floor|ceil|round|trunc|sqrt|cbrt|exp|exp2|expm1|erf|erfc|ln|log2|log10|log1p|"
+                r"\.(abs|floor|ceil|round|round_ties_even|trunc|sqrt|cbrt|exp|exp2|expm1|erf|erfc|ln|log2|log10|log1p|"
                 r"sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|"
-                r"fract|signum|min|max|hypot|copysign|clamp|pow|rem_euclid|lerp|fma|smoothstep|"
+                r"fract|signum|min|max|minimum|maximum|hypot|copysign|clamp|pow|rem_euclid|lerp|fma|smoothstep|"
                 r"to_(?:[iu](?:8|16|32|64|size)|f32|f64))\s*\(",
                 text[pos:],
             )
@@ -1631,12 +1631,21 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                     raise ValueError
                 idx += 1
                 val = narrow(max(lo, min(hi, val)))
-            elif name in ("min", "max", "hypot", "copysign", "atan2", "pow", "rem_euclid"):
+            elif name in ("min", "max", "minimum", "maximum", "hypot", "copysign", "atan2", "pow", "rem_euclid"):
                 rhs = parse_add()
                 if peek() != ")":
                     raise ValueError
                 idx += 1
-                if name == "hypot":
+                if name in ("minimum", "maximum"):
+                    choose = min if name == "minimum" else max
+                    if math.isnan(val) or math.isnan(rhs):
+                        val = math.nan
+                    elif val == rhs == 0.0:
+                        # IEEE minimum and maximum order -0.0 before +0.0.
+                        val = math.copysign(0.0, choose(math.copysign(1.0, val), math.copysign(1.0, rhs)))
+                    else:
+                        val = narrow(choose(val, rhs))
+                elif name == "hypot":
                     val = narrow(math.hypot(val, rhs))
                 elif name == "atan2":
                     val = narrow(math.atan2(val, rhs))
@@ -1734,6 +1743,7 @@ def _eval_float_expr_typed(text: str, *, allow_nonfinite: bool = False) -> tuple
                         "floor": math.floor,
                         "ceil": math.ceil,
                         "round": round_half_away,
+                        "round_ties_even": lambda x: round(x, 0),
                         "trunc": math.trunc,
                         "cbrt": cbrt_exact,
                     }[name]  # type: ignore[index]
