@@ -1204,7 +1204,7 @@ def test_each_command_has_one_meaning():
 
 
 def test_other_doxygen_escapes_in_prose():
-    assert doxygen.translated([r'\&x \$HOME \"a\" \. \= \--']) == ['&x $HOME "a" . = --']
+    assert doxygen.translated([r"\&x \$HOME \"a\" \. \= \--"]) == ['&x $HOME "a" . = --']
     # Markdown needs these escapes to avoid an HTML tag, a quote or a table cell.
     assert doxygen.translated([r"\<T\> \|", r"\> text"]) == [r"\<T\> \|", r"\> text"]
     assert doxygen.translated([r"`\&x`", "```c", r"\$HOME", "```"]) == [r"`\&x`", "```c", r"\$HOME", "```"]
