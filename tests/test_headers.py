@@ -93,3 +93,28 @@ def test_result_must_use_doc_lines(tmp_path):
     ]
     plain = lines.index('    fn plain() -> i32 = "plain"')
     assert "result must be used" not in lines[plain - 1]
+def test_nonnull_parameter_doc_lines(tmp_path):
+    """nonnull, nonnull(1, 3) and _Nonnull add doc lines without changing the signature."""
+    header = pathlib.Path(__file__).parent / "headers" / "nonnull_parameter_doc.h"
+    code, out, _ = cli("generate", header, "--name", "case", "-o", tmp_path)
+    assert code == 0, out
+    lines = (tmp_path / "src/bindings.blood").read_text().splitlines()
+    stripped = {s.lstrip() for s in lines}
+    for line in (
+        "/// `a` must not be null.",
+        "/// `b` must not be null.",
+        "/// `c` must not be null.",
+        "/// `p` must not be null.",
+    ):
+        assert line in stripped
+    nn = lines.index('    fn nn(@ptr a: Option<[i32]>, @ptr b: Option<[i32]>) -> i32 = "nn"')
+    assert lines[nn - 2 : nn] == ["    /// `a` must not be null.", "    /// `b` must not be null."]
+    some = lines.index(
+        "    fn nn_some(@ptr a: Option<[i32]>, flag: i32, @ptr b: Option<[i32]>, "
+        '@ptr c: Option<[i32]>) -> i32 = "nn_some"'
+    )
+    assert lines[some - 2 : some] == ["    /// `a` must not be null.", "    /// `c` must not be null."]
+    under = lines.index('    fn nn_underscore(@ptr p: Option<[i32]>, @ptr q: Option<[i32]>) -> i32 = "nn_underscore"')
+    assert lines[under - 1] == "    /// `p` must not be null."
+    plain = lines.index('    fn nn_plain(@ptr a: Option<[i32]>) -> i32 = "nn_plain"')
+    assert "must not be null" not in lines[plain - 1]
