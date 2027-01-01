@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 from blood_bindgen.cli import entry_name as name
-from blood_bindgen.cli import format_check_markdown
+from blood_bindgen.cli import format_check_markdown, format_check_sarif
 
 
 def escape(text: str) -> str:
@@ -46,6 +46,16 @@ def write_summary(out: dict):
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a", encoding="utf-8") as f:
             f.write("\n".join(format_check_markdown(out)) + "\n")
+
+
+def write_sarif(out: dict, fail_on_unchecked: bool):
+    path = os.environ.get("SARIF", "").strip()
+    if not path:
+        return
+    if parent := os.path.dirname(path):
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(format_check_sarif(out, fail_on_unchecked=fail_on_unchecked)) + "\n")
 
 
 def main():
@@ -115,6 +125,7 @@ def main():
     write_output(out)
     if os.environ.get("SUMMARY", "true").strip().lower() != "false":
         write_summary(out)
+    write_sarif(out, fail_on_unchecked)
     print(", ".join(f"{len(out[k])} {k}" for k in ("correct", "incorrect", "unchecked")))
     sys.exit(r.returncode)
 
