@@ -130,9 +130,65 @@ def test_a_name_means_the_constant_of_its_namespace():
         ("SIZE", 5),
         ("TOTAL", 15),
         ("FAR", 1),
-        ("EARLY", None),
+        ("EARLY", 1),
         ("LATE", 1),
     ]
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # Forward and backward references, chains, diamonds, and struct/array/tuple forward refs.
+        ("const X: u32 = A | 2; const A: u32 = 1", {"X": 3, "A": 1}),
+        ("const A: u32 = 1; const X: u32 = A | 2", {"A": 1, "X": 3}),
+        ("const C: u32 = B << 1; const B: u32 = A + 1; const A: u32 = 2", {"C": 6, "B": 3, "A": 2}),
+        (
+            "const D: i32 = B + C; const B: i32 = A * 2; const C: i32 = A + 3; const A: i32 = 4",
+            {"D": 15, "B": 8, "C": 7, "A": 4},
+        ),
+        (
+            "const X: i32 = A.x; const A: Point = Point { x: B, y: 2 }; const B: i32 = 5\n"
+            "struct Point { x: i32, y: i32 }",
+            {"X": 5, "A": None, "B": 5},
+        ),
+        # Cycles stay unknown instead of recursing forever.
+        ("const A: u32 = A", {"A": None}),
+        ("const A: u32 = B; const B: u32 = A", {"A": None, "B": None}),
+        ("const A: u32 = B; const B: u32 = C; const C: u32 = B", {"A": None, "B": None, "C": None}),
+        # Unknown identifiers, type mismatches, overflow, division by zero, duplicates, and non-finite floats.
+        ("const X: u32 = MISSING | 2", {"X": None}),
+        ("const X: u32 = A + 1; const A: u32 = MISSING", {"X": None, "A": None}),
+        ("const X: u32 = A | 2; const A: i32 = 1", {"X": None, "A": 1}),
+        ("const X: u8 = A + 1; const A: u8 = 255", {"X": None, "A": 255}),
+        ("const X: i32 = 10 / A; const A: i32 = 0", {"X": None, "A": 0}),
+        ("const X: f64 = A; const A: f64 = 1.0 / 0.0", {"X": None, "A": None}),
+        ("const X: u32 = A | 2; const A: u32 = 1; const A: u32 = 4", {"X": None, "A": 4}),
+        # Forward reference does not leak caller locals into callee constant.
+        ("const X: i32 = { let a: i32 = 5; A }; const A: i32 = a", {"X": None, "A": None}),
+        # Shadowing self-cycle must not fall back to the root constant.
+        ("const A: i32 = 10\nnamespace s\nconst X: i32 = A\nconst A: i32 = A + 1", {"A": None, "X": None}),
+    ],
+)
+def test_forward_constant_references(text, expected):
+    assert values(text) == expected
+
+
+def test_cross_namespace_forward_references():
+    got = source.constants(
+        [
+            "namespace a\nconst X: u32 = b.A | 2\n",
+            "namespace b\nconst A: u32 = C\nconst C: u32 = 1\n",
+        ]
+    )
+    assert [(c.name, c.value) for c in got] == [("X", 3), ("A", 1), ("C", 1)]
+
+
+def test_deep_reversed_chain_does_not_poison_earlier_constants():
+    n = 1200
+    text = "".join(f"const C{i}: i32 = C{i - 1} + 1\n" for i in range(n, 0, -1)) + "const C0: i32 = 1\n"
+    got = values(text)
+    assert got["C0"] == 1
+    assert got[f"C{n}"] is None
 
 
 # Blood has these methods too. `check` does not compute them: no bindings that we found use one.
