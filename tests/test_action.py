@@ -1,5 +1,6 @@
 """action.yml: what its step prints for the pull request."""
 
+import json
 import os
 import pathlib
 import re
@@ -366,9 +367,57 @@ def test_outputs_are_written_to_github_output(tmp_path):
 def test_action_yml_declares_new_inputs_and_outputs():
     text = (ROOT / "action.yml").read_text()
     assert "STD: ${{ inputs.std }}" in text and "STRUCT: ${{ inputs.struct }}" in text
+    assert "SARIF: ${{ inputs.sarif }}" in text
     assert "id: check" in text
     for name in ("ok", "correct", "incorrect", "unchecked"):
         assert f"steps.check.outputs.{name}" in text, name
+
+
+def test_sarif_input_writes_log_on_failure_and_skips_when_unset(tmp_path):
+    (tmp_path / "x.h").write_text("int f(int a);\nint g(int a);\n")
+    (tmp_path / "x.blood").write_text(
+        "extern service L {\n    fn f(a: i64) -> i32\n    fn g(a: i32) -> i32\n    fn h()\n}\n"
+    )
+    # Without the sarif input (unset or empty), no SARIF file is written.
+    code_unset, lines_unset = step(tmp_path, "x.blood")
+    assert code_unset == 1
+    assert list(tmp_path.rglob("*.sarif")) == []
+    code_empty, lines_empty = step(tmp_path, "x.blood", extra_env={"SARIF": ""})
+    assert code_empty == 1 and lines_empty == lines_unset
+    assert list(tmp_path.rglob("*.sarif")) == []
+
+    out_file = tmp_path / "outputs.txt"
+    sarif_file = tmp_path / "reports/blood-bindgen.sarif"
+    code, lines = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"SARIF": "reports/blood-bindgen.sarif", "GITHUB_OUTPUT": str(out_file)},
+    )
+    assert code == 1 and lines == lines_unset
+    assert lines[0] == "::error file=x.blood,line=2::L.f: a: Blood has i64, C has int"
+    assert lines[1].startswith("not checked: L.h (x.blood:4): ")
+    assert lines[2:] == ["1 correct, 1 incorrect, 1 unchecked"]
+    assert out_file.read_text().splitlines() == ["ok=false", "correct=1", "incorrect=1", "unchecked=1"]
+
+    log = json.loads(sarif_file.read_text(encoding="utf-8"))
+    assert log["version"] == "2.1.0"
+    results = log["runs"][0]["results"]
+    assert len(results) == 1
+    assert results[0]["ruleId"] == "incorrect"
+    assert results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "x.blood"
+    assert results[0]["locations"][0]["physicalLocation"]["region"]["startLine"] == 2
+    assert "L.f" in results[0]["message"]["text"]
+
+    # With fail-on-unchecked, unchecked failures are also written to SARIF.
+    sarif_fail_unchecked = tmp_path / "unchecked.sarif"
+    code_u, _ = step(
+        tmp_path,
+        "x.blood",
+        extra_env={"SARIF": str(sarif_fail_unchecked), "FAIL_ON_UNCHECKED": "true"},
+    )
+    assert code_u == 1
+    u_results = json.loads(sarif_fail_unchecked.read_text(encoding="utf-8"))["runs"][0]["results"]
+    assert [r["ruleId"] for r in u_results] == ["incorrect", "unchecked"]
 
 
 def test_the_example_of_the_readme(tmp_path):
