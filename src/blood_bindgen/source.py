@@ -362,20 +362,26 @@ def composite(t: Tokens, keyword: str, layout: str) -> Struct | Enum:
     return found
 
 
-def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct], dict[str, Enum]]:
-    functions, structs, enums = [], {}, {}
+def read(texts: list[str]) -> tuple[list[Function], dict[str, Struct], dict[str, Enum], dict[str, Type | None]]:
+    functions, structs, enums, refined = [], {}, {}, {}
     names = labels(texts)
     for i, text in enumerate(texts):
         t = Tokens(text, names, i)
         try:
-            declarations(t, functions, structs, enums)
+            declarations(t, functions, structs, enums, refined)
         except Unreadable as e:
             e.at = t.place()
             raise
-    return functions, structs, enums
+    return functions, structs, enums, refined
 
 
-def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct], enums: dict[str, Enum]):
+def declarations(
+    t: Tokens,
+    functions: list[Function],
+    structs: dict[str, Struct],
+    enums: dict[str, Enum],
+    refined: dict[str, Type | None],
+):
     layout, seen, align = "", set(), []  # the attributes of the declaration that follows them
     while t.peek():
         token = t.take()
@@ -394,6 +400,14 @@ def declarations(t: Tokens, functions: list[Function], structs: dict[str, Struct
             continue
         if token == "namespace":
             t.space = f".{t.take()}".replace("r#", "")
+        elif token == "type" and "off" not in seen:
+            # A single named base. Leave conflicting declarations unresolved.
+            match t.items[t.at : t.at + 4]:
+                case [_, "=", _, "where"]:
+                    name = t.type().name
+                    t.take("=")
+                    base = t.type()
+                    refined[name] = base if refined.get(name, base) == base else None
         elif token == "extern" and t.accept("service"):
             name = t.take()
             if t.accept("default"):  # its layer
@@ -478,7 +492,7 @@ def constant(t: Tokens, scope: Scope) -> tuple[Constant, Value | None] | None:
 def constants(texts: list[str]) -> list[Constant]:
     """The `const NAME: TYPE = VALUE` that are not inside a function. A value can use the constants before it."""
     names = labels(texts)
-    _, structs, enums = read(texts)
+    _, structs, enums, _ = read(texts)
     scope = Scope()
     for full, name in names.items():
         if s := structs.get(name):

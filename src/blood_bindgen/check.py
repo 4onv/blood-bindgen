@@ -252,8 +252,11 @@ def stated(notes: list) -> dict:
 
 
 class Checker:
-    def __init__(self, reader: Reader, structs: dict, enums: dict, chosen: dict, tokens: list, strict: bool = False):
+    def __init__(
+        self, reader: Reader, structs: dict, enums: dict, bases: dict, chosen: dict, tokens: list, strict: bool = False
+    ):
         self.reader, self.structs, self.enums = reader, structs, enums
+        self.refined = bases
         self.strict = strict  # for a file that `generate` wrote
         SCALARS["CNfds"] = SCALARS["u32" if target.apple() else "u64"]
         self.tokens = "\0".join(["", *tokens, ""])
@@ -702,6 +705,8 @@ class Checker:
             size, align, leaves = self.layout_of(t.args[0], seen)
             inside = [(i * size + o, x, (str(i), *p)) for i in elements(t.extra) for o, x, p in leaves]
             return size * t.extra, align, inside
+        if not t.args and (base := self.refined.get(t.name)) and base.name in SCALARS:
+            t = base
         if t.name in SCALARS:
             return SCALARS[t.name][1], SCALARS[t.name][1], [(0, t, ())]
         if t.name in self.enums:
@@ -1257,9 +1262,9 @@ class Checker:
 
 def contradictions(reader: Reader, lib, text: str) -> list[str]:
     """What the declarations of a generated file say that the header, read a second way, does not."""
-    functions, structs, enums = source.read([text])
+    functions, structs, enums, refined = source.read([text])
     pairs = {blood: c if typedef else f"struct {c}" for (typedef, c), blood in reader.named.items()}
-    checker = Checker(reader, structs, enums, pairs, source.Tokens(text).items, strict=True)
+    checker = Checker(reader, structs, enums, refined, pairs, source.Tokens(text).items, strict=True)
     bound = {key: f for f in lib.functions for key in (f.symbol, (f.symbol, f.name))}
     declared = {c.spelling: c for c in reader.top if c.kind in (K.FUNCTION_DECL, K.VAR_DECL)}
     wrong = []
@@ -1319,14 +1324,14 @@ def check(header: str, files: list[str], include, define, before, pairs: list[st
     if duplicates := [n for n in chosen if names.count(n) > 1]:
         raise Failure("duplicate --struct", "pair each Blood type with one C type", duplicates)
     try:
-        functions, structs, enums = source.read(texts)
+        functions, structs, enums, refined = source.read(texts)
         ours = source.constants(texts)
     except source.Unreadable as e:
         raise Failure(
             "could not read the Blood file", "check it with `blood check`", [f"{files[e.at[0]]}:{e.at[1]}: {e}"]
         ) from e
     reader = Reader(header, [], include, define, before, std=std)
-    checker = Checker(reader, structs, enums, chosen, [t for x in texts for t in source.Tokens(x).items])
+    checker = Checker(reader, structs, enums, refined, chosen, [t for x in texts for t in source.Tokens(x).items])
     report = {"ok": True, "correct": [], "incorrect": [], "unchecked": []}
 
     def place(at: tuple) -> dict:
