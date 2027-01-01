@@ -2118,6 +2118,38 @@ def test_overflowing_from_bits_enum_discriminant(tmp_path):
     assert "non-literal discriminant" in out["unchecked"][0]["why"], out
 
 
+@pytest.mark.parametrize(
+    "fields, tail, expected",
+    [
+        ("n: i64", "char", "incorrect"),
+        ("n: f32", "char", "incorrect"),
+        ("n: i32", "char", "unchecked"),
+        ("n: i32", "double", "unchecked"),  # the array changes the alignment of the C struct
+        ("n: f32, extra: i32", "char", "incorrect"),
+        ("n: i32, extra: i32", "char", "unchecked"),
+    ],
+)
+def test_fixed_fields_before_flexible_array(tmp_path, fields, tail, expected):
+    c = f"struct msg {{ int n; {tail} data[]; }}; void f(struct msg *m);"
+    result = judge(tmp_path, c, struct("msg", fields) + one("fn f(mut m: msg)"))
+    for entry in ("msg", "S.f"):
+        verdict, why = result[entry]
+        assert verdict == expected, result
+        if expected == "unchecked":
+            assert "flexible array member data" in why, result
+        else:
+            assert "byte 0" in why, result
+
+
+@pytest.mark.parametrize("fields", ["n: i32", "n: i32, flags: f32"])
+def test_second_fixed_field_missing_or_wrong(tmp_path, fields):
+    c = "struct msg { int n, flags; char data[]; }; void f(struct msg *m);"
+    result = judge(tmp_path, c, struct("msg", fields) + one("fn f(mut m: msg)"))
+    for entry in ("msg", "S.f"):
+        verdict, why = result[entry]
+        assert verdict == "incorrect" and "byte 4" in why, result
+
+
 def test_oversized_opaque_buffer_behind_pointer(tmp_path):
     c = (
         "typedef struct { char opaque[80]; } actions_t;\n"
