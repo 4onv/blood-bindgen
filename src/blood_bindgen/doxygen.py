@@ -158,7 +158,7 @@ INLINE = [
     (rf"\[([^\[\]]+)\]\({REF}\)", r"\1"),
     (rf"(?<!\w){LINK}", target),
     (rf"(?<!\w){REF}", target),
-    (r"\\([%#])", r"\1"),
+    (r"\\(--|[%#&$\x22.=])", r"\1"),
     # Not around a code span, nor over a blank line.
     (rf"(?i)<(?P<tag>tt|code|c)>\s*((?:(?!{BLANK})[^`{ASIDE}])+?)\s*</(?P=tag)>", r"`\2`"),
 ]
