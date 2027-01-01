@@ -7,7 +7,7 @@
 - `generate` turns `<tt>`, `<code>` and `<c>` of a comment into code spans and `<br>` into a line break, and drops the backslash of `\%` and `\#` (by @nikhiljangid120).
 - `generate` says in the documentation how many elements C declares for an array parameter, and the least for `[static N]`.
 - `check` compares the layout of a struct with `@align`, and knows `std.ffi.CNfds`.
-- `check` compares struct fields of refined scalar types using their base type.
+- `check` compares struct fields of refined scalar types using their base type (by @mmelika).
 - `check --format sarif` prints a log for GitHub code scanning.
 
 ## 1.0.0 (released 2026-12-31)
