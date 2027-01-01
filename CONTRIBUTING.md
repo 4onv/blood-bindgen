@@ -8,8 +8,9 @@ working on it. Please keep at most **4 open issues or pull requests at a time pe
 too. Each one has the smallest case, what should happen and where the code is. If something is not clear, ask
 there, or open a draft pull request.
 
-**Six hours.** An issue with no pull request 6 hours after it was opened may be solved by the maintainer, also if
-somebody said they are working on it. To keep it, open the pull request early, as a draft if it is not finished.
+**One hour.** Issues move fast here: one that has no pull request an hour after it was opened is solved by the maintainer,
+also if somebody said they are working on it. To keep it, open the pull request early, as a draft if it is not finished.
+Pull requests are looked at when they arrive. If yours lacks something, it may be completed here, with your commits.
 
 ## Set up
 
