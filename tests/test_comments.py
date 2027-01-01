@@ -1268,3 +1268,20 @@ def test_html_lists_with_optional_end_tags():
     literal = "<li>one</li>"
     assert doxygen.translated(["`<li>`", "```html", literal, "```"]) == ["`<li>`", "```html", literal, "```"]
     assert doxygen.clean(["@code", literal, "@endcode"]) == "```c\n<li>one</li>\n```"
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("<b>Not</b> thread safe, <em>see</em> below.", "**Not** thread safe, *see* below."),
+        ("Use <STRONG> one word </strong> or <i> two </i>.", "Use **one word** or *two*."),
+        ("<em>first\nsecond</em>", "*first\nsecond*"),
+        ("<b>missing and <b>paired</b>", "<b>missing and **paired**"),
+        ("<b>wrong</strong> and <i>open", "<b>wrong</strong> and <i>open"),
+        ("<b></b> and <em>   </em>", "<b></b> and <em>   </em>"),
+        ("<strong>one\n\ntwo</strong>", "<strong>one\n\ntwo</strong>"),
+        ("Keep `<b>literal</b>` but <i>translate</i>.", "Keep `<b>literal</b>` but *translate*."),
+        ("@code\n<em>literal</em>\n@endcode", "```c\n<em>literal</em>\n```"),
+        ("```html\n<strong>literal</strong>\n```", "```html\n<strong>literal</strong>\n```"),
+    ],
+)
+def test_html_emphasis(source, expected):
+    assert doxygen.clean(source.split("\n")) == expected
