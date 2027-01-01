@@ -2118,6 +2118,30 @@ def test_overflowing_from_bits_enum_discriminant(tmp_path):
     assert "non-literal discriminant" in out["unchecked"][0]["why"], out
 
 
+@pytest.mark.parametrize("c_type, expected", [("int", "correct"), ("float", "incorrect")])
+def test_refined_struct_field(tmp_path, c_type, expected):
+    blood = "type Percent = i32 where self <= 100\n" + struct("Score", "a: Percent")
+    result = judge(
+        tmp_path, f"struct Score {{ {c_type} a; }}; void f(struct Score s);", blood + one('fn f(move s: Score) = "f"')
+    )
+    assert result["Score"][0] == result["S.f"][0] == expected, result
+
+
+def test_refined_struct_field_in_namespace(tmp_path):
+    blood = (
+        "namespace first\ntype Value = f32 where self >= 0.0f32\n"
+        "namespace second\n" + struct("Pair", "x: first.Value, y: Value") + "type Value = i32 where self >= 0\n"
+    )
+    result = judge(tmp_path, "struct Pair { float x; int y; };", blood)
+    assert result["Pair"][0] == "correct", result
+
+
+def test_non_scalar_refined_struct_field(tmp_path):
+    blood = struct("Point", "x: i32") + "type Positive = Point where self.x > 0\n" + struct("Box", "p: Positive")
+    result = judge(tmp_path, "struct Point { int x; }; struct Box { struct Point p; };", blood)
+    assert result["Box"][0] == "unchecked", result
+
+
 @pytest.mark.parametrize(
     "fields, tail, expected",
     [
