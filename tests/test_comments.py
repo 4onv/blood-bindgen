@@ -1203,6 +1203,14 @@ def test_each_command_has_one_meaning():
     assert not doxygen.DROPPED & doxygen.STARTS.keys()
 
 
+def test_other_doxygen_escapes_in_prose():
+    assert doxygen.translated([r'\&x \$HOME \"a\" \. \= \--']) == ['&x $HOME "a" . = --']
+    # Markdown needs these escapes to avoid an HTML tag, a quote or a table cell.
+    assert doxygen.translated([r"\<T\> \|", r"\> text"]) == [r"\<T\> \|", r"\> text"]
+    assert doxygen.translated([r"`\&x`", "```c", r"\$HOME", "```"]) == [r"`\&x`", "```c", r"\$HOME", "```"]
+    assert doxygen.clean(["@code", r"\&x", "@endcode"]) == "```c\n\\&x\n```"
+
+
 def test_doxygen_percent_and_hash_escapes():
     assert doxygen.translated([r"returns \%Foo and \#define"]) == ["returns %Foo and #define"]
     assert doxygen.translated([r"keep `\%Foo` and `\#define`"]) == [r"keep `\%Foo` and `\#define`"]
