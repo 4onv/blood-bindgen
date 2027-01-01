@@ -1,5 +1,6 @@
 """Read a C header with libclang into the model."""
 
+import ast
 import contextlib
 import fnmatch
 import glob
@@ -149,6 +150,69 @@ def parameter_note(name: str, t) -> str | None:
         return None
     elements = "1 element" if count == 1 else f"{count} elements"
     return f"`{name}` needs at least {elements}." if least else f"C declares `{name}` with {elements}."
+
+
+def _result_must_use_note(tokens) -> str | None:
+    """The doc line for warn_unused_result or C23 nodiscard, with an optional message."""
+    words = [t.spelling for t in tokens]
+    for i, word in enumerate(words):
+        if word not in ("warn_unused_result", "nodiscard"):
+            continue
+        message = ""
+        if i + 1 < len(words) and words[i + 1] == "(":
+            parts = []
+            j = i + 2
+            while j < len(words) and words[j].startswith('"') and words[j].endswith('"'):
+                parts.append(words[j])
+                j += 1
+            if parts:
+                try:
+                    message = "".join(ast.literal_eval(p) for p in parts)
+                except (SyntaxError, ValueError):
+                    message = " ".join(p.strip('"') for p in parts)
+        if message:
+            return f"The result must be used: {message.rstrip('.')}."
+        return "The result must be used."
+    return None
+
+
+def result_must_use_notes(tu, cursors) -> list[tuple[str, int, int, str]]:
+    """(file, start, end, note) for each declaration carrying a nodiscard attribute."""
+    spans: dict[str, tuple[object, int]] = {}
+    for c in cursors:
+        file = c.extent.start.file
+        if not file:
+            continue
+        name = file.name
+        end = max(spans[name][1], c.extent.end.offset) if name in spans else c.extent.end.offset
+        spans[name] = (file, end)
+    out: list[tuple[str, int, int, str]] = []
+    for name, (file, end) in spans.items():
+        start = cindex.SourceLocation.from_offset(tu, file, 0)
+        stop = cindex.SourceLocation.from_offset(tu, file, end)
+        tokens = list(tu.get_tokens(extent=cindex.SourceRange.from_locations(start, stop)))
+        begin = 0
+        for i, token in enumerate(tokens):
+            if token.spelling != ";":
+                continue
+            statement = tokens[begin:i]
+            begin = i + 1
+            note = _result_must_use_note(statement)
+            if note is None or not statement:
+                continue
+            out.append((name, statement[0].extent.start.offset, token.extent.end.offset, note))
+    return out
+
+
+def result_must_use_for(notes: list[tuple[str, int, int, str]], c) -> str | None:
+    """The nodiscard note of the declaration statement that contains cursor c."""
+    file = c.extent.start.file
+    name = file.name if file else ""
+    offset = c.extent.start.offset
+    for f, start, end, note in notes:
+        if f == name and start <= offset <= end:
+            return note
+    return None
 
 
 class Reader:
@@ -727,6 +791,8 @@ class Reader:
             raise Failure("not a C header", "only `check` reads C++ and Objective-C", [self.header])
         lib = self.lib
         self.seen, macros, variables = {}, {}, []
+        self.result_notes: dict[str, str] = {}
+        must_use = result_must_use_notes(self.tu, self.top)
         for c in self.top:
             name = c.spelling
             tag = c.kind in (K.STRUCT_DECL, K.UNION_DECL)  # tags are a namespace of their own in C
@@ -735,6 +801,8 @@ class Reader:
             try:
                 if c.kind == K.FUNCTION_DECL:
                     self.seen[name] = c
+                    if note := result_must_use_for(must_use, c):
+                        self.result_notes[name] = note
                     symbol, static = self.symbols[name], c.storage_class == cindex.StorageClass.STATIC
                     if static and not (self.package and c.get_definition()):
                         raise Skip("static inline")
@@ -822,6 +890,9 @@ class Reader:
                     doc = lib.docs.get(("function", f.name))
                     extra = "\n".join(lines)
                     lib.docs["function", f.name] = f"{doc}\n{extra}" if doc else extra
+                if note := self.result_notes.get(f.name):
+                    doc = lib.docs.get(("function", f.name))
+                    lib.docs["function", f.name] = f"{doc}\n{note}" if doc else note
                 if f.variadic and (doc := lib.docs.get(("function", f.variadic))):
                     lib.docs["function", f.name] = doc
         return lib
