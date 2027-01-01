@@ -10,3 +10,5 @@ int wur_msg(void) __attribute__((warn_unused_result("must check")));
 /// Already documented.
 [[nodiscard]] int nd_documented(void);
 int plain(void);
+#define MUST __attribute__((warn_unused_result))
+MUST int through_macro(void);

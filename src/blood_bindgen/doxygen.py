@@ -153,7 +153,7 @@ def target(m: re.Match) -> str:
 def emphasis(m: re.Match) -> str:
     mark = "**" if m["tag"].lower() in ("b", "strong") else "*"
     words = m[2].strip()
-    return f"{mark}{words}{mark}" if words else m[0]
+    return f"{mark}{words}{mark}" if words and "*" not in words else m[0]
 
 
 # (pattern, what to write), in this order. Code spans, formulas and escapes such as `@@` are already set aside.

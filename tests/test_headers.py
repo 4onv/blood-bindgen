@@ -93,6 +93,8 @@ def test_result_must_use_doc_lines(tmp_path):
     ]
     plain = lines.index('    fn plain() -> i32 = "plain"')
     assert "result must be used" not in lines[plain - 1]
+
+
 def test_nonnull_parameter_doc_lines(tmp_path):
     """nonnull, nonnull(1, 3) and _Nonnull add doc lines without changing the signature."""
     header = pathlib.Path(__file__).parent / "headers" / "nonnull_parameter_doc.h"

@@ -229,7 +229,7 @@ In GitHub Actions, this checks the bindings on each push, and marks what is wron
 To upload the SARIF log to GitHub code scanning even when the check fails:
 
 ```yaml
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4  # the job needs `permissions: {security-events: write}`
   if: always()
   with:
     sarif_file: blood-bindgen.sarif

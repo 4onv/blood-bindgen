@@ -1268,6 +1268,8 @@ def test_html_lists_with_optional_end_tags():
     literal = "<li>one</li>"
     assert doxygen.translated(["`<li>`", "```html", literal, "```"]) == ["`<li>`", "```html", literal, "```"]
     assert doxygen.clean(["@code", literal, "@endcode"]) == "```c\n<li>one</li>\n```"
+
+
 @pytest.mark.parametrize(
     "source, expected",
     [

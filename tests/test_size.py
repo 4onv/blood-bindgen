@@ -1,4 +1,4 @@
-"""`src` may shrink, not grow: `.github/size.json` is the ceiling, lowered after each accepted cut."""
+"""`.github/size.json` is the ceiling of `src`: room for features, but not for copies and accidents."""
 
 import io
 import json
@@ -32,5 +32,5 @@ def test_src_does_not_grow():
     )
     lines = sum(len(p.read_text(errors="replace").splitlines()) for p in files)
     count = sum(tokens(p) for p in files if p.suffix == ".py")
-    assert lines <= cap["lines"], f"src has {lines} lines, ceiling {cap['lines']}: shrink it or lower a cut"
+    assert lines <= cap["lines"], f"src has {lines} lines, ceiling {cap['lines']}: look for code that repeats"
     assert count <= cap["tokens"], f"src has {count} tokens, ceiling {cap['tokens']}"

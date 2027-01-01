@@ -1,9 +1,9 @@
 """Read a C header with libclang into the model."""
 
-import ast
 import contextlib
 import fnmatch
 import glob
+import itertools
 import os
 import re
 import subprocess
@@ -138,6 +138,37 @@ def enum_param_type(t) -> str | None:
     return "anonymous enum"
 
 
+def attributes(c, name: str) -> list[list[str]]:
+    """The arguments, as tokens, of each attribute of this name. In a macro they may be names that say nothing here."""
+    found = ([t.spelling for t in a.get_tokens()] for a in c.get_children() if a.kind.is_attribute())
+    words = [w for w in found if w and w[0].strip("_") == name]
+    return [list(itertools.takewhile(lambda x: x != ")", w[2:])) if w[1:2] == ["("] else [] for w in words]
+
+
+def must_use_note(c) -> list[str]:
+    """What `warn_unused_result` and `[[nodiscard]]` ask for, also through a macro, with the message if it is plain."""
+    if not any(a.kind == K.WARN_UNUSED_RESULT_ATTR for a in c.get_children()):
+        return []
+    said = [w for name in ("warn_unused_result", "nodiscard") for words in attributes(c, name) for w in words]
+    message = "".join(w[1:-1] for w in said if w.startswith('"')).strip().rstrip(".")
+    return [f"The result must be used: {message}." if message and "\\" not in message else "The result must be used."]
+
+
+def nonnull_notes(c, parameters: list, given: list[str]) -> list[str]:
+    """The pointers that `nonnull` or `_Nonnull` says that must not be null."""
+    marked = set()
+    for words in attributes(c, "nonnull"):  # without numbers, all of them
+        numbers = [int(w) for w in words if w.isdigit()]
+        if all(w == "," or w.isdigit() for w in words):
+            marked |= set(numbers or range(1, len(parameters) + 1))
+    notes = []
+    for i, (p, name) in enumerate(zip(parameters, given, strict=True), 1):
+        own = attributes(p, "nonnull") or any(t.spelling == "_Nonnull" for t in p.get_tokens())
+        if (own or i in marked) and p.type.get_canonical().kind in (T.POINTER, *ARRAY_TYPES):
+            notes.append(f"`{name}` must not be null.")
+    return notes
+
+
 def parameter_note(name: str, t) -> str | None:
     """What C says of a parameter and its type in Blood does not: the enum, or how many elements the array has."""
     if enum := enum_param_type(t):
@@ -150,117 +181,6 @@ def parameter_note(name: str, t) -> str | None:
         return None
     elements = "1 element" if count == 1 else f"{count} elements"
     return f"`{name}` needs at least {elements}." if least else f"C declares `{name}` with {elements}."
-
-
-def _result_must_use_note(tokens) -> str | None:
-    """The doc line for warn_unused_result or C23 nodiscard, with an optional message."""
-    words = [t.spelling for t in tokens]
-    for i, word in enumerate(words):
-        if word not in ("warn_unused_result", "nodiscard"):
-            continue
-        message = ""
-        if i + 1 < len(words) and words[i + 1] == "(":
-            parts = []
-            j = i + 2
-            while j < len(words) and words[j].startswith('"') and words[j].endswith('"'):
-                parts.append(words[j])
-                j += 1
-            if parts:
-                try:
-                    message = "".join(ast.literal_eval(p) for p in parts)
-                except (SyntaxError, ValueError):
-                    message = " ".join(p.strip('"') for p in parts)
-        if message:
-            return f"The result must be used: {message.rstrip('.')}."
-        return "The result must be used."
-    return None
-
-
-def result_must_use_notes(tu, cursors) -> list[tuple[str, int, int, str]]:
-    """(file, start, end, note) for each declaration carrying a nodiscard attribute."""
-_NO_NONNULL = object()
-
-
-def _declaration_statements(tu, cursors) -> list[tuple[str, int, int, list[str]]]:
-    """(file, start, end, spellings) for each semicolon-terminated statement in the header."""
-    spans: dict[str, tuple[object, int]] = {}
-    for c in cursors:
-        file = c.extent.start.file
-        if not file:
-            continue
-        name = file.name
-        end = max(spans[name][1], c.extent.end.offset) if name in spans else c.extent.end.offset
-        spans[name] = (file, end)
-    out: list[tuple[str, int, int, str]] = []
-    out: list[tuple[str, int, int, list[str]]] = []
-    for name, (file, end) in spans.items():
-        start = cindex.SourceLocation.from_offset(tu, file, 0)
-        stop = cindex.SourceLocation.from_offset(tu, file, end)
-        tokens = list(tu.get_tokens(extent=cindex.SourceRange.from_locations(start, stop)))
-        begin = 0
-        for i, token in enumerate(tokens):
-            if token.spelling != ";":
-                continue
-            statement = tokens[begin:i]
-            begin = i + 1
-            note = _result_must_use_note(statement)
-            if note is None or not statement:
-                continue
-            out.append((name, statement[0].extent.start.offset, token.extent.end.offset, note))
-    return out
-
-
-def result_must_use_for(notes: list[tuple[str, int, int, str]], c) -> str | None:
-    """The nodiscard note of the declaration statement that contains cursor c."""
-    file = c.extent.start.file
-    name = file.name if file else ""
-    offset = c.extent.start.offset
-    for f, start, end, note in notes:
-        if f == name and start <= offset <= end:
-            return note
-    return None
-            if statement:
-                out.append(
-                    (name, statement[0].extent.start.offset, token.extent.end.offset, [t.spelling for t in statement])
-                )
-    return out
-
-
-def _nonnull_indices(words: list[str]):
-    """1-based parameter indices from __attribute__((nonnull(...))); None = plain nonnull."""
-    for i, word in enumerate(words):
-        if word not in ("nonnull", "__nonnull__"):
-            continue
-        if i + 1 >= len(words) or words[i + 1] != "(":
-            return None
-        indices: set[int] = set()
-        j = i + 2
-        while j < len(words) and words[j] != ")":
-            if words[j].isdigit():
-                indices.add(int(words[j]))
-            j += 1
-        return indices
-    return _NO_NONNULL
-
-
-def nonnull_parameters(statements, c, arguments) -> set[int]:
-    """1-based indices of pointer parameters that C declares must not be null."""
-    file = c.extent.start.file
-    name = file.name if file else ""
-    offset = c.extent.start.offset
-    attr = _NO_NONNULL
-    for f, start, end, words in statements:
-        if f == name and start <= offset <= end:
-            attr = _nonnull_indices(words)
-            break
-    out: set[int] = set()
-    for idx, arg in enumerate(arguments, 1):
-        if arg.type.get_canonical().kind != T.POINTER:
-            continue
-        marked = any(t.spelling in ("_Nonnull", "__nonnull", "__nonnull__") for t in arg.get_tokens())
-        if marked or (attr is not _NO_NONNULL and (attr is None or idx in attr)):
-            out.add(idx)
-    return out
 
 
 class Reader:
@@ -839,9 +759,6 @@ class Reader:
             raise Failure("not a C header", "only `check` reads C++ and Objective-C", [self.header])
         lib = self.lib
         self.seen, macros, variables = {}, {}, []
-        self.result_notes: dict[str, str] = {}
-        must_use = result_must_use_notes(self.tu, self.top)
-        statements = _declaration_statements(self.tu, self.top)
         for c in self.top:
             name = c.spelling
             tag = c.kind in (K.STRUCT_DECL, K.UNION_DECL)  # tags are a namespace of their own in C
@@ -850,8 +767,6 @@ class Reader:
             try:
                 if c.kind == K.FUNCTION_DECL:
                     self.seen[name] = c
-                    if note := result_must_use_for(must_use, c):
-                        self.result_notes[name] = note
                     symbol, static = self.symbols[name], c.storage_class == cindex.StorageClass.STATIC
                     if static and not (self.package and c.get_definition()):
                         raise Skip("static inline")
@@ -877,13 +792,8 @@ class Reader:
                     f = Function(name, symbol, pointers.params(self, d), self.result(c.result_type))
                     arguments = list(d.get_arguments())
                     given = names.parameters([a.spelling for a in arguments])
-                    nonnull = nonnull_parameters(statements, c, arguments)
-                    notes = [
-                        note
-                        for i, (x, a) in enumerate(zip(given, arguments, strict=True), 1)
-                        for note in (parameter_note(x, a.type), f"`{x}` must not be null." if i in nonnull else None)
-                        if note
-                    ]
+                    notes = [note for x, a in zip(given, arguments, strict=True) if (note := parameter_note(x, a.type))]
+                    notes += nonnull_notes(c, arguments, given) + must_use_note(c)
                     if notes:
                         self.parameter_notes[name] = notes
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):
@@ -945,9 +855,6 @@ class Reader:
                     doc = lib.docs.get(("function", f.name))
                     extra = "\n".join(lines)
                     lib.docs["function", f.name] = f"{doc}\n{extra}" if doc else extra
-                if note := self.result_notes.get(f.name):
-                    doc = lib.docs.get(("function", f.name))
-                    lib.docs["function", f.name] = f"{doc}\n{note}" if doc else note
                 if f.variadic and (doc := lib.docs.get(("function", f.variadic))):
                     lib.docs["function", f.name] = doc
         return lib
