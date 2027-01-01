@@ -14,3 +14,4 @@ __attribute__((returns_nonnull)) int *nn_result(int *q);
 // has: /// `through` must not be null.
 // has: /// `own` must not be null.
 // skipped: nn_body: static inline
+// skipped: ALL_SET: not a value

@@ -2627,7 +2627,7 @@ def test_integer_references_preserve_the_declared_type(tmp_path):
     assert out["incorrect"] == out["unchecked"] == []
 
 
-def test_const_references_earlier_consts(tmp_path):
+def test_const_references_other_consts(tmp_path):
     (tmp_path / "x.h").write_text(
         "#define READ (1 << 0)\n"
         "#define WRITE (1 << 1)\n"
@@ -2658,9 +2658,9 @@ def test_const_references_earlier_consts(tmp_path):
         [e["constant"] for e in out["unchecked"]],
     ) == (
         0,
-        ["READ", "WRITE", "RW", "BASE", "TWICE", "LATER"],
+        ["READ", "WRITE", "RW", "BASE", "TWICE", "FWD", "LATER"],
         [],
-        ["FWD", "CYC_A", "CYC_B"],
+        ["CYC_A", "CYC_B"],
     ), out
 
 
@@ -3617,7 +3617,7 @@ def test_duplicate_tuple_constant_stays_unchecked():
     assert values["X"] is None
 
 
-def test_tuple_fields_require_a_valid_earlier_declaration():
+def test_tuple_fields_require_a_valid_declaration():
     src = (
         "const A: i32 = T.0\n"
         "const T: (i32, i32) = (1i32, 2i32)\n"
@@ -3627,7 +3627,7 @@ def test_tuple_fields_require_a_valid_earlier_declaration():
         "const Y: i32 = F.1\n"
     )
     values = {c.name: c.value for c in source.constants([src])}
-    assert values["A"] is None and values["X"] is None and values["Y"] is None
+    assert values["A"] == 1 and values["X"] is None and values["Y"] is None
 
 
 @pytest.mark.parametrize(

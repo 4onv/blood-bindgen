@@ -12,3 +12,4 @@ int wur_msg(void) __attribute__((warn_unused_result("must check")));
 int plain(void);
 #define MUST __attribute__((warn_unused_result))
 MUST int through_macro(void);
+// skipped: MUST: not a value

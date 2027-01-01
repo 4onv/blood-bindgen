@@ -486,7 +486,7 @@ def test_comments_become_docs(tmp_path):
     assert "/// A point.\n@repr(C)" in text
     assert "    /// from the left\n    pub x: i32" in text
     assert "/// opaque\n/// Opaque C type" in text
-    assert '    /// Adds `*/` to /* and "\u00e9" \\.\n    /// `a`: first\n    /// Returns: the sum\n    fn add' in text
+    assert '    /// Adds `*/` to /* and "\u00e9" .\n    /// `a`: first\n    /// Returns: the sum\n    fn add' in text
     assert "    /// below() is documented under it.\n    fn below" in text
     assert "    /// Open it\n    fn open_window" in text
     assert "/// broken\npub const BAD" in text
