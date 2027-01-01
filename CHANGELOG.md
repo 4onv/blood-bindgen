@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `check` reports mismatched fields before a flexible array and names the array when the fixed fields agree (by @mmelika).
 - `generate` turns `<b>` and `<strong>` into bold text and `<i>` and `<em>` into italics in comments (by @4onv).
 - `generate` gives the file and line of each skipped declaration in `report.json` and suggests a fix when available (by @mmelika).
 - `generate` turns `<tt>`, `<code>` and `<c>` of a comment into code spans and `<br>` into a line break, and drops the backslash of `\%` and `\#` (by @nikhiljangid120).

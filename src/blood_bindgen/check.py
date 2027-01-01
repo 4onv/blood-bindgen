@@ -1,5 +1,6 @@
 """Compare Blood declarations with a C header: what cannot be compared is `unchecked`, never `correct`."""
 
+import contextlib
 import difflib
 import os
 import pathlib
@@ -49,6 +50,10 @@ class Wrong(Exception):
 
 class Unknown(Exception):
     pass
+
+
+class FlexibleArray(Unknown):
+    """The preceding fields have known offsets, but the last member has no fixed size."""
 
 
 class Suspect(Unknown):
@@ -734,7 +739,7 @@ class Checker:
                 at = base + i * t.element_type.get_size()
                 yield from self.members(t.element_type, at, True, (*path, str(i)), False)
         elif t.kind == T.INCOMPLETEARRAY:
-            raise Unknown("flexible array member")
+            raise FlexibleArray(f"flexible array member {'.'.join(path)}")
         elif t.kind == T.RECORD and (top or not (is_union(t) or self.packs(t))):
             own = {f.hash for f, *_ in layout.members(t, False)}  # `generate` joined the rest to `t`
             for f in t.get_fields():
@@ -839,9 +844,12 @@ class Checker:
                 return []
             count = size // c_size
             if count > 1 and (size, align) == (count * c_size, c_align):
-                row = [(i * c_size + at, *x) for i in elements(count) for at, *x in self.members(c)]
-                if len(row) == len(ours) and not self.compare_leaves(ours, row):
-                    raise Unknown(f"{name} is {count} {c.spelling} in a row: C must be told how many")
+                # A flexible record has no fixed stride. Compare its prefix below.
+                with contextlib.suppress(FlexibleArray):
+                    fields = list(self.members(c))
+                    row = [(i * c_size + at, *x) for i in elements(count) for at, *x in fields]
+                    if len(row) == len(ours) and not self.compare_leaves(ours, row):
+                        raise Unknown(f"{name} is {count} {c.spelling} in a row: C must be told how many")
         union = s.repr == UNION
         if is_union(c) != union:
             if not union and (size, align) == (c_size, c_align):
@@ -857,7 +865,18 @@ class Checker:
             expected = self.generated(c)
             if expected and any(isinstance(t, Storage) for _, t in expected.fields):
                 return differences or self.compare_stored(s, expected)
-        theirs = list(self.members(c))
+        theirs = []
+        try:
+            theirs.extend(self.members(c))
+        except FlexibleArray:
+            # The tail can change the record's alignment and size. Compare only the fixed fields.
+            common = min(len(ours), len(theirs))
+            for at, t, _, _ in theirs[common:]:
+                if at + t.get_size() > size:
+                    return [f"no room in {name} for {t.spelling} at byte {at}"]
+            if wrong := self.compare_leaves(ours[:common], theirs[:common]):
+                return wrong
+            raise
         if stricter:
             if len(ours) == len(theirs) and (differences := self.compare_leaves(ours, theirs)):
                 return differences

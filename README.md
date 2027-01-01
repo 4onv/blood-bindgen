@@ -202,6 +202,9 @@ pass the `-I` that its includes need. The JSON has three lists: `correct`, `inco
 1 only if something is incorrect, unless you pass `--fail-on-unchecked`: read `unchecked` too. A correct entry says that the types agree, not who frees a
 pointer or how long a buffer lives. [AGENTS.md](AGENTS.md#details) says how `check` pairs functions and structs.
 
+For a C struct ending in a flexible array, `check` reports mismatches in the fields before the array.
+If those fields agree, the struct stays `unchecked` because the Blood declaration leaves out the flexible array.
+
 ### In a pull request
 
 In GitHub Actions, this checks the bindings on each push, and marks what is wrong on its line:
