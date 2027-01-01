@@ -37,7 +37,7 @@ class Value:
 class Scope:
     """What an expression can name, by full name with a dot in front. None is a name whose meaning is not known."""
 
-    values: dict[str, Value | None] = field(default_factory=dict)
+    values: dict[str, Value | tuple | None] = field(default_factory=dict)
     structs: dict[str, tuple[Type, dict[str, Type]] | None] = field(default_factory=dict)
     enums: dict[str, tuple[Type, set[str]] | None] = field(default_factory=dict)
     space: str = ""  # the namespace
@@ -46,6 +46,15 @@ class Scope:
         """Blood looks in the namespace, and then from the root."""
         for full in (f"{self.space}.{name}", f".{name}"):
             if full in table:
+                if table is self.values and isinstance(entry := table[full], tuple):
+                    table[full], before, self.space = None, self.space, entry[2]
+                    try:
+                        table[full] = evaluate(entry[0], entry[1], self)
+                    except RecursionError:
+                        table[full] = entry
+                        raise
+                    finally:
+                        self.space = before
                 if table[full] is None:
                     raise Unknown
                 return table[full]

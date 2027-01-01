@@ -472,8 +472,8 @@ def initializers(t: Tokens) -> Iterator[None]:
             off = False
 
 
-def constant(t: Tokens, scope: Scope) -> tuple[Constant, Value | None] | None:
-    """The `const` whose name comes next, if it has a type that can be read and a value."""
+def constant(t: Tokens) -> tuple[Constant, tuple | None, Type] | None:
+    """The `const` whose name comes next, if it has a type that can be read and an initializer."""
     at, name = t.place(), t.take().removeprefix("r#")
     kind = Type("")
     try:
@@ -483,14 +483,17 @@ def constant(t: Tokens, scope: Scope) -> tuple[Constant, Value | None] | None:
         return None
     if not t.accept("=") or not t.peek():
         return None
-    value = evaluated(t, kind if kind.name else Type("i64"), scope)
+    try:
+        node = Parser(t).expression()
+    except (Unknown, Unreadable, RecursionError):
+        node = None
     if t.peek() not in ("", ";") and "\n" not in t.gap(t.at):
-        value = None
-    return Constant(name, kind.name, plain(value), at), value
+        node = None
+    return Constant(name, kind.name, None, at), node, kind if kind.name else Type("i64")
 
 
 def constants(texts: list[str]) -> list[Constant]:
-    """The `const NAME: TYPE = VALUE` that are not inside a function. A value can use the constants before it."""
+    """The `const NAME: TYPE = VALUE` that are not inside a function. A value can use any other constant."""
     names = labels(texts)
     _, structs, enums, _ = read(texts)
     scope = Scope()
@@ -502,15 +505,24 @@ def constants(texts: list[str]) -> list[Constant]:
     files = [Tokens(text, names, i) for i, text in enumerate(texts)]
     declared = collections.Counter(f"{t.space}.{t.peek()}".replace("r#", "") for t in files for _ in initializers(t))
     scope.values = dict.fromkeys(declared)
-    found = []
+    items = []
     for t in files:
         t.at, t.space = 0, ""
         for _ in initializers(t):
-            scope.space, full = t.space, f"{t.space}.{t.peek()}".replace("r#", "")
-            if not (read_one := constant(t, scope)):
-                continue
-            c, value = read_one
-            found += [c] if c.type != "()" else []
-            if value and declared[full] == 1:
-                scope.values[full] = value
-    return found
+            full = f"{t.space}.{t.peek()}".replace("r#", "")
+            if read_one := constant(t):
+                c, node, want = read_one
+                items.append((full, t.space, c, node, want))
+                if node and declared[full] == 1:
+                    scope.values[full] = (node, want, t.space)
+    for full, space, c, node, want in items:
+        scope.space, entry = space, scope.values[full]
+        try:
+            if declared[full] == 1 and isinstance(entry, tuple):
+                entry = scope.find(scope.values, full[len(space) + 1 :])
+            elif declared[full] != 1:
+                entry = evaluate(node, want, scope) if node else None
+        except (Unknown, RecursionError):
+            entry = None
+        c.value = plain(entry)
+    return [c for _, _, c, _, _ in items if c.type != "()"]

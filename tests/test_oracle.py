@@ -105,6 +105,7 @@ const A: i32 = -5; const X: i32 = -A.to_u8().to_i32()  // -251
 const A: i32 = -5; const X: i32 = - A  // 5
 const A: u8 = 0x0F; const X: u32 = (~A).to_u32()  // 240
 const A: u32 = 1 << 0; const B: u32 = 1 << 1; const X: u32 = A | B  // 3
+const X: u32 = A | 2; const A: u32 = 1  // 3
 const A: f32 = 0.1; const B: f32 = 0.2; const X: f32 = A + B  // 0.30000001192092896
 const A: [i32; 3] = [1, -2, 3]; const X: i32 = -A[1 + 1]  // -3
 const A: [i32; 3] = [1, -2, 3]; const X: i32 = -A[1].to_u8().to_i32()  // -254
@@ -197,7 +198,6 @@ const X: bool = 1 == 1  // refused
 const X: bool = ~0 == 255u8  // refused
 """,
     "it is not read: `check` leaves it unchecked": r"""
-const X: u32 = A | 2; const A: u32 = 1  // 3
 const X: u32 = (std.u32.MAX_U64 - 1).to_u32()  // 4294967294
 const X: u8 = 300.0f64.to_u8()  // 255
 const X: f64 = 1.0 / 0.0  // inf

@@ -3,6 +3,7 @@
 import contextlib
 import fnmatch
 import glob
+import itertools
 import os
 import re
 import subprocess
@@ -135,6 +136,37 @@ def enum_param_type(t) -> str | None:
     if declared.kind == K.TYPEDEF_DECL and declared.spelling:
         return f"enum {declared.spelling}"
     return "anonymous enum"
+
+
+def attributes(c, name: str) -> list[list[str]]:
+    """The arguments, as tokens, of each attribute of this name. In a macro they may be names that say nothing here."""
+    found = ([t.spelling for t in a.get_tokens()] for a in c.get_children() if a.kind.is_attribute())
+    words = [w for w in found if w and w[0].strip("_") == name]
+    return [list(itertools.takewhile(lambda x: x != ")", w[2:])) if w[1:2] == ["("] else [] for w in words]
+
+
+def must_use_note(c) -> list[str]:
+    """What `warn_unused_result` and `[[nodiscard]]` ask for, also through a macro, with the message if it is plain."""
+    if not any(a.kind == K.WARN_UNUSED_RESULT_ATTR for a in c.get_children()):
+        return []
+    said = [w for name in ("warn_unused_result", "nodiscard") for words in attributes(c, name) for w in words]
+    message = "".join(w[1:-1] for w in said if w.startswith('"')).strip().rstrip(".")
+    return [f"The result must be used: {message}." if message and "\\" not in message else "The result must be used."]
+
+
+def nonnull_notes(c, parameters: list, given: list[str]) -> list[str]:
+    """The pointers that `nonnull` or `_Nonnull` says that must not be null."""
+    marked = set()
+    for words in attributes(c, "nonnull"):  # without numbers, all of them
+        numbers = [int(w) for w in words if w.isdigit()]
+        if all(w == "," or w.isdigit() for w in words):
+            marked |= set(numbers or range(1, len(parameters) + 1))
+    notes = []
+    for i, (p, name) in enumerate(zip(parameters, given, strict=True), 1):
+        own = attributes(p, "nonnull") or any(t.spelling == "_Nonnull" for t in p.get_tokens())
+        if (own or i in marked) and p.type.get_canonical().kind in (T.POINTER, *ARRAY_TYPES):
+            notes.append(f"`{name}` must not be null.")
+    return notes
 
 
 def parameter_note(name: str, t) -> str | None:
@@ -761,6 +793,7 @@ class Reader:
                     arguments = list(d.get_arguments())
                     given = names.parameters([a.spelling for a in arguments])
                     notes = [note for x, a in zip(given, arguments, strict=True) if (note := parameter_note(x, a.type))]
+                    notes += nonnull_notes(c, arguments, given) + must_use_note(c)
                     if notes:
                         self.parameter_notes[name] = notes
                     if static or isinstance(f.result, Callback) or any(p.how == "out_callback" for p in f.params):

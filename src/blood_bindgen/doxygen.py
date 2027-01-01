@@ -150,6 +150,12 @@ def target(m: re.Match) -> str:
     return (m[2] or "").strip() or f"`{m[1].lstrip(':#')}`"
 
 
+def emphasis(m: re.Match) -> str:
+    mark = "**" if m["tag"].lower() in ("b", "strong") else "*"
+    words = m[2].strip()
+    return f"{mark}{words}{mark}" if words and "*" not in words else m[0]
+
+
 # (pattern, what to write), in this order. Code spans, formulas and escapes such as `@@` are already set aside.
 INLINE = [
     (r"(?<!\w)[@\\][acp] (\"[^\"\n]*\"|'[^'\n]*'|\*?\w+(?:(?:\.|->)\w+)*)", r"`\1`"),
@@ -158,9 +164,10 @@ INLINE = [
     (rf"\[([^\[\]]+)\]\({REF}\)", r"\1"),
     (rf"(?<!\w){LINK}", target),
     (rf"(?<!\w){REF}", target),
-    (r"\\([%#])", r"\1"),
+    (r"\\(--|[%#&$\x22.=])", r"\1"),
     # Not around a code span, nor over a blank line.
     (rf"(?i)<(?P<tag>tt|code|c)>\s*((?:(?!{BLANK})[^`{ASIDE}])+?)\s*</(?P=tag)>", r"`\2`"),
+    (rf"(?i)<(?P<tag>b|strong|i|em)>((?:(?!{BLANK}|</?(?P=tag)>)[^`{ASIDE}])+)</(?P=tag)>", emphasis),
 ]
 
 
@@ -296,9 +303,23 @@ def block(line: str) -> str | None:
     return line
 
 
+def html_items(lines: list[str]) -> list[str]:
+    """Split HTML list items after code regions have been set aside."""
+    out = []
+    for line in lines:
+        if not re.search(r"</?(?:ul|ol|li)>", line, re.I):
+            out.append(line)
+            continue
+        indent = line[: len(line) - len(line.lstrip())]
+        text = re.sub(r"</?(?:ul|ol)>|</li>", "\n", line, flags=re.I)
+        text = re.sub(r"<li>[ \t]*", "\n- ", text, flags=re.I)
+        out.extend(indent + part.strip() for part in text.splitlines() if part.strip())
+    return out
+
+
 def translated_prose(lines: list[str]) -> list[str]:
     """The text between the regions, first line by line and then inline."""
-    found = [block(part) for line in line_breaks(lines) for part in items(line)]
+    found = [block(part) for line in html_items(line_breaks(lines)) for part in items(line)]
     text = "\n".join(x for x in found if x is not None)
     for pattern, write in INLINE:
         text = re.sub(pattern, write, text, flags=re.S)

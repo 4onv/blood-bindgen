@@ -223,6 +223,16 @@ In GitHub Actions, this checks the bindings on each push, and marks what is wron
     allow-unchecked: "L.legacy_*"  # optional: space-separated globs to allow
     std: c23  # optional: language standard of the header
     struct: "'Color=enum color'"  # optional: BLOOD=C pairs, each in quotes if it has a space
+    sarif: blood-bindgen.sarif  # optional: write a SARIF 2.1.0 log for code scanning
+```
+
+To upload the SARIF log to GitHub code scanning even when the check fails:
+
+```yaml
+- uses: github/codeql-action/upload-sarif@v4  # the job needs `permissions: {security-events: write}`
+  if: always()
+  with:
+    sarif_file: blood-bindgen.sarif
 ```
 
 Its outputs are `ok`, `correct`, `incorrect` and `unchecked`. It needs no Blood: only clang, which the Ubuntu and macOS

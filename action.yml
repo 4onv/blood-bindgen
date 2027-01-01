@@ -35,6 +35,9 @@ inputs:
   struct:
     description: Space-separated BLOOD=C pairs, quoted if they have a space, to confirm a guessed pairing (passed as --struct)
     default: ""
+  sarif:
+    description: Write a SARIF 2.1.0 log to this file (also when the check fails)
+    default: ""
 outputs:
   ok:
     description: "'true' when the check passed, 'false' when it failed"
@@ -65,6 +68,7 @@ runs:
         EXCLUDE: ${{ inputs.exclude }}
         STD: ${{ inputs.std }}
         STRUCT: ${{ inputs.struct }}
+        SARIF: ${{ inputs.sarif }}
       run: |
         # Without -I and -P, Python would import a json.py in the folder of the repository.
         python3 -I -m venv "$RUNNER_TEMP/blood-bindgen"

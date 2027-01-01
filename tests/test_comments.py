@@ -1203,6 +1203,14 @@ def test_each_command_has_one_meaning():
     assert not doxygen.DROPPED & doxygen.STARTS.keys()
 
 
+def test_other_doxygen_escapes_in_prose():
+    assert doxygen.translated([r"\&x \$HOME \"a\" \. \= \--"]) == ['&x $HOME "a" . = --']
+    # Markdown needs these escapes to avoid an HTML tag, a quote or a table cell.
+    assert doxygen.translated([r"\<T\> \|", r"\> text"]) == [r"\<T\> \|", r"\> text"]
+    assert doxygen.translated([r"`\&x`", "```c", r"\$HOME", "```"]) == [r"`\&x`", "```c", r"\$HOME", "```"]
+    assert doxygen.clean(["@code", r"\&x", "@endcode"]) == "```c\n\\&x\n```"
+
+
 def test_doxygen_percent_and_hash_escapes():
     assert doxygen.translated([r"returns \%Foo and \#define"]) == ["returns %Foo and #define"]
     assert doxygen.translated([r"keep `\%Foo` and `\#define`"]) == [r"keep `\%Foo` and `\#define`"]
@@ -1250,4 +1258,32 @@ def test_html_inline_code_tags():
     ],
 )
 def test_html_beside_other_marks(source, expected):
+    assert doxygen.clean(source.split("\n")) == expected
+
+
+def test_html_lists_with_optional_end_tags():
+    assert doxygen.translated(["<ul>", "<li>one</li>", "<li>two", "</ul>"]) == ["- one", "- two"]
+    assert doxygen.translated(["<ol><li>one<li> two</li></ol>"]) == ["- one", "- two"]
+    assert doxygen.translated(["before<li>one</li>after"]) == ["before", "- one", "after"]
+    literal = "<li>one</li>"
+    assert doxygen.translated(["`<li>`", "```html", literal, "```"]) == ["`<li>`", "```html", literal, "```"]
+    assert doxygen.clean(["@code", literal, "@endcode"]) == "```c\n<li>one</li>\n```"
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("<b>Not</b> thread safe, <em>see</em> below.", "**Not** thread safe, *see* below."),
+        ("Use <STRONG> one word </strong> or <i> two </i>.", "Use **one word** or *two*."),
+        ("<em>first\nsecond</em>", "*first\nsecond*"),
+        ("<b>missing and <b>paired</b>", "<b>missing and **paired**"),
+        ("<b>wrong</strong> and <i>open", "<b>wrong</strong> and <i>open"),
+        ("<b></b> and <em>   </em>", "<b></b> and <em>   </em>"),
+        ("<strong>one\n\ntwo</strong>", "<strong>one\n\ntwo</strong>"),
+        ("Keep `<b>literal</b>` but <i>translate</i>.", "Keep `<b>literal</b>` but *translate*."),
+        ("@code\n<em>literal</em>\n@endcode", "```c\n<em>literal</em>\n```"),
+        ("```html\n<strong>literal</strong>\n```", "```html\n<strong>literal</strong>\n```"),
+    ],
+)
+def test_html_emphasis(source, expected):
     assert doxygen.clean(source.split("\n")) == expected
