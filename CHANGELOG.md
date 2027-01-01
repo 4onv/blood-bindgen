@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `generate` decodes Doxygen punctuation escapes in prose while keeping Markdown-sensitive escapes intact. (by @alarape64).
+- `generate` turns HTML list items in comments into Markdown bullets, even when closing tags are omitted. (by @alarape64).
 - `check` reports mismatched fields before a flexible array and names the array when the fixed fields agree (by @mmelika).
 - `generate` gives the file and line of each skipped declaration in `report.json` and suggests a fix when available (by @mmelika).
 - `generate` turns `<tt>`, `<code>` and `<c>` of a comment into code spans and `<br>` into a line break, and drops the backslash of `\%` and `\#` (by @nikhiljangid120).

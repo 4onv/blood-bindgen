@@ -1259,3 +1259,12 @@ def test_html_inline_code_tags():
 )
 def test_html_beside_other_marks(source, expected):
     assert doxygen.clean(source.split("\n")) == expected
+
+
+def test_html_lists_with_optional_end_tags():
+    assert doxygen.translated(["<ul>", "<li>one</li>", "<li>two", "</ul>"]) == ["- one", "- two"]
+    assert doxygen.translated(["<ol><li>one<li> two</li></ol>"]) == ["- one", "- two"]
+    assert doxygen.translated(["before<li>one</li>after"]) == ["before", "- one", "after"]
+    literal = "<li>one</li>"
+    assert doxygen.translated(["`<li>`", "```html", literal, "```"]) == ["`<li>`", "```html", literal, "```"]
+    assert doxygen.clean(["@code", literal, "@endcode"]) == "```c\n<li>one</li>\n```"
